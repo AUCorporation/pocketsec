@@ -27,3 +27,18 @@
 
 ## 4. Phase Gate Policy
 Work strictly phase-by-phase (`docs/ROADMAP.md`). Never advance to the next phase or publish a GitHub Release tag without explicit user approval and passing both auditors + GitHub Actions CI.
+
+## 5. File Editing Hygiene & Delegation Policy
+1. **`edit_file` Read-Before-Edit Rule (Mandatory):** Before calling `edit_file` on any file, read at least **30–50 lines** of current surrounding context directly from disk. NEVER attempt edits from prior chat memory or a single-line snippet. If an `edit_file` call fails with a target mismatch, NEVER blindly retry the same block—re-read the target region from disk and apply the exact replacement in one pass.
+2. **File Ownership & Delegation:** The Leader agent MUST NOT apply direct last-minute edits to growing worker-owned application files (e.g., `ToolDetailScreen.kt`, `DynamicManifestForm.kt`, `AppContainer.kt`). Always delegate edits inside worker directories to the owning agent (`Frontend`, `Backend`, or `Catalog`) with an explicit scope and exact line range.
+
+## 6. Versioning & Android Permission Policy
+1. **Versioning (`0.1.x` Series):** Continue incremental releases on the **`0.1.x`** series unless the user explicitly approves advancing to `0.2.0` or higher.
+2. **Zero New Permissions:** `app/src/main/AndroidManifest.xml` MUST declare strictly **`android.permission.INTERNET`** only. Do not add any additional Android permissions (use permission-free platform APIs such as SAF `ActivityResultContracts.OpenDocument` where needed).
+
+## 7. New Session Bootstrap Protocol
+At the start of every session in a fresh workspace:
+1. Check whether the `AUCorporation/pocketsec` repository already exists in the workspace:
+   - If absent, clone `AUCorporation/pocketsec`.
+   - If present, sync it via `git pull --ff-only origin main`.
+2. Read **only** `AGENTS.md`, `CHANGELOG.md`, and `git log -n 5 --oneline` to orient before starting the requested task.

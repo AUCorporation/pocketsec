@@ -14,6 +14,11 @@
 - `app/src/main/java/com/aucorp/pocketsec/core/`
 - `app/src/main/java/com/aucorp/pocketsec/data/`
 - `app/src/main/java/com/aucorp/pocketsec/domain/`
+- `app/src/main/java/com/aucorp/pocketsec/AppContainer.kt` & `PocketSecApp.kt`
+
+## Mandatory Working Rules
+- **File Editing Hygiene (`edit_file`):** Always read at least 30–50 lines of current surrounding context from disk before calling `edit_file`. Never edit from prior chat memory or a single-line read; if a match fails, re-read the target block from disk before applying a single clean replacement.
+- **Permission & Version Discipline:** Keep `AndroidManifest.xml` restricted strictly to `android.permission.INTERNET` (zero new permissions) and keep releases on `0.1.x` unless the user explicitly requests `0.2.0`+.
 
 ## Mandatory Skills
 - `.agents/skills/android-proot-alpine/SKILL.md`

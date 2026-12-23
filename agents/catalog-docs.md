@@ -14,5 +14,8 @@
 - `app/src/main/assets/catalog/`
 - `app/src/main/assets/guides/`
 
+## Mandatory Working Rules
+- **File Editing Hygiene (`edit_file`):** Always read at least 30–50 lines of current surrounding context directly from disk before calling `edit_file`. Never edit from prior chat memory or a single-line snippet; if a match fails, re-read the target region before retrying once cleanly.
+
 ## Mandatory Skills
 - `.agents/skills/tool-manifest-and-guides/SKILL.md`

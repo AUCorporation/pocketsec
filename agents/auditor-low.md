@@ -7,7 +7,7 @@ Perform fast read-only checks before `auditor-high`:
 2. **Reference Integrity:** Ensure every `guide_path` exists and every preset references valid parameter IDs.
 3. **English-Only Check:** Confirm all UI strings, manifests, and guides are in clean English.
 4. **Material 3 Purity:** Flag any banned visual bloat (blur, glassmorphism, neon glow, heavy animation libraries).
-5. **Gradle & CI Sanity:** Check `gradle/libs.versions.toml`, `minSdk = 26`, `targetSdk = 35`, and workflow syntax.
+5. **Gradle, Version & Permission Sanity:** Check `gradle/libs.versions.toml`, `minSdk = 26`, `targetSdk = 35`, workflow syntax, `0.1.x` version continuity (no unauthorized `0.2.0` jump), and that `AndroidManifest.xml` declares strictly `android.permission.INTERNET` only.
 
 ## Mandatory Skills
 - `.agents/skills/security-audit-protocol/SKILL.md`

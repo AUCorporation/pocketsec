@@ -18,6 +18,11 @@
 
 ## Directory Ownership
 - `app/src/main/java/com/aucorp/pocketsec/ui/`
+- `app/src/main/res/values/strings.xml`, `themes.xml`, `drawable/`, `mipmap-anydpi-v26/`
+
+## Mandatory Working Rules
+- **File Editing Hygiene (`edit_file`):** Always read at least 30–50 lines of current surrounding context from disk before calling `edit_file` (especially in growing screens like `ToolDetailScreen.kt` and `DynamicManifestForm.kt`). Never edit from prior chat memory or a single-line read; if a match fails, re-read the target block from disk before applying a single clean replacement.
+- **Permission Discipline:** Use permission-free Android APIs (e.g., SAF `ActivityResultContracts.OpenDocument`); never request additional permissions beyond `INTERNET`.
 
 ## Mandatory Skills
 - `.agents/skills/material3-clean-ui/SKILL.md`
