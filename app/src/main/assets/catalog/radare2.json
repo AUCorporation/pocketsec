@@ -25,7 +25,7 @@
       },
       "required": true,
       "placeholder": "/work/challenge.elf",
-      "description": "Path to the executable or object file inside /work/ or /usr/share/wordlists/."
+      "description": "Path to the executable or object file inside /work/ (or use Pick File to import a temporary copy)."
     },
     {
       "id": "auto_analyze",

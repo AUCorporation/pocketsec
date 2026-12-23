@@ -27,7 +27,7 @@
       },
       "required": true,
       "placeholder": "/work/hashes.txt",
-      "description": "Path to the file containing password hashes under /work/ or /usr/share/wordlists/."
+      "description": "Path to the file containing password hashes under /work/ (or use Pick File to import a temporary copy)."
     },
     {
       "id": "wordlist",

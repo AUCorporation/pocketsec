@@ -27,7 +27,7 @@
       },
       "required": true,
       "placeholder": "/work/sample.jpg",
-      "description": "Path to the file to inspect inside /work/ or /usr/share/wordlists/."
+      "description": "Path to the file to inspect inside /work/ (or use Pick File to import a temporary copy)."
     },
     {
       "id": "all_tags",

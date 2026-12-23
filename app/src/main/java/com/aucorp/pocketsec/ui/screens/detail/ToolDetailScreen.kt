@@ -45,6 +45,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -154,14 +155,17 @@ fun ToolDetailScreen(
         }
     }
 
-    var pendingPickerParam by remember(manifest.id) { mutableStateOf<ToolParameter?>(null) }
+    var pendingPickerParamId by rememberSaveable(manifest.id) { mutableStateOf<String?>(null) }
     var importingParameterId by remember(manifest.id) { mutableStateOf<String?>(null) }
 
     val openDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
-        val targetParam = pendingPickerParam
-        pendingPickerParam = null
+        val targetParamId = pendingPickerParamId
+        pendingPickerParamId = null
+        val targetParam = targetParamId?.let { id ->
+            manifest.parameters.firstOrNull { it.id == id }
+        }
         if (uri == null || targetParam == null) return@rememberLauncherForActivityResult
         val picker = targetParam.filePicker ?: return@rememberLauncherForActivityResult
         if (importingParameterId != null) return@rememberLauncherForActivityResult
@@ -429,11 +433,11 @@ fun ToolDetailScreen(
                                         return@DynamicManifestForm
                                     }
                                     if (importingParameterId != null) return@DynamicManifestForm
-                                    pendingPickerParam = param
+                                    pendingPickerParamId = param.id
                                     try {
                                         openDocumentLauncher.launch(picker.mimeTypes.toTypedArray())
                                     } catch (_: ActivityNotFoundException) {
-                                        pendingPickerParam = null
+                                        pendingPickerParamId = null
                                         scope.launch {
                                             snackbarHostState.showSnackbar(
                                                 context.getString(R.string.form_file_picker_unavailable)
