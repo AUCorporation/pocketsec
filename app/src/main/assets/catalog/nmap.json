@@ -12,6 +12,13 @@
   "estimated_size_mb": 6.5,
   "requires_root_any": true,
   "guide_path": "guides/nmap.md",
+  "legal": {
+    "license_spdx": "LicenseRef-NPSL-0.95",
+    "upstream_url": "https://nmap.org/",
+    "license_url": "https://nmap.org/npsl/npsl-annotated.html",
+    "distribution": "runtime_download",
+    "attribution": "Nmap is licensed under the Nmap Public Source License (NPSL 0.95) by Nmap Software LLC; downloaded from Alpine Linux at runtime and not bundled in PocketSec."
+  },
   "parameters": [
     {
       "id": "target",

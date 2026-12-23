@@ -11,6 +11,13 @@
   "estimated_size_mb": 2.5,
   "requires_root_any": false,
   "guide_path": "guides/curl.md",
+  "legal": {
+    "license_spdx": "curl",
+    "upstream_url": "https://curl.se/",
+    "license_url": "https://curl.se/docs/copyright.html",
+    "distribution": "runtime_download",
+    "attribution": "cURL by Daniel Stenberg and contributors is licensed under the curl license (MIT/X derivative); downloaded from Alpine Linux at runtime."
+  },
   "parameters": [
     {
       "id": "url",

@@ -25,6 +25,13 @@
   "estimated_size_mb": 8.5,
   "requires_root_any": false,
   "guide_path": "guides/ffuf.md",
+  "legal": {
+    "license_spdx": "MIT",
+    "upstream_url": "https://github.com/ffuf/ffuf",
+    "license_url": "https://github.com/ffuf/ffuf/blob/v2.3.0/LICENSE",
+    "distribution": "runtime_download",
+    "attribution": "ffuf by Joona Hoikkala is licensed under the MIT License; downloaded directly from official GitHub Releases at runtime."
+  },
   "parameters": [
     {
       "id": "url",

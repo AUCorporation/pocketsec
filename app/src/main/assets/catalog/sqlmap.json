@@ -11,6 +11,13 @@
   "estimated_size_mb": 18.0,
   "requires_root_any": false,
   "guide_path": "guides/sqlmap.md",
+  "legal": {
+    "license_spdx": "GPL-2.0-or-later",
+    "upstream_url": "https://sqlmap.org/",
+    "license_url": "https://github.com/sqlmapproject/sqlmap/blob/master/LICENSE",
+    "distribution": "runtime_download",
+    "attribution": "sqlmap is licensed under GPL-2.0-or-later; installed on demand via PyPI inside the Alpine runtime."
+  },
   "parameters": [
     {
       "id": "url",

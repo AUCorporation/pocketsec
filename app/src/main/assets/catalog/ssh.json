@@ -11,6 +11,13 @@
   "estimated_size_mb": 5.5,
   "requires_root_any": false,
   "guide_path": "guides/ssh.md",
+  "legal": {
+    "license_spdx": "SSH-OpenSSH",
+    "upstream_url": "https://www.openssh.com/",
+    "license_url": "https://github.com/openssh/openssh-portable/blob/master/LICENCE",
+    "distribution": "runtime_download",
+    "attribution": "OpenSSH is developed by the OpenBSD Project under the OpenSSH license; downloaded from Alpine Linux at runtime."
+  },
   "parameters": [
     {
       "id": "target",

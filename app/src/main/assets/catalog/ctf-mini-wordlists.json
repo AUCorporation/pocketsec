@@ -15,6 +15,13 @@
   "estimated_size_mb": 3.5,
   "requires_root_any": false,
   "guide_path": "guides/ctf-mini-wordlists.md",
+  "legal": {
+    "license_spdx": "GPL-2.0-or-later",
+    "upstream_url": "https://tracker.debian.org/pkg/dirb",
+    "license_url": "https://salsa.debian.org/pkg-security-team/dirb/-/blob/debian/master/debian/copyright",
+    "distribution": "runtime_download",
+    "attribution": "DIRB wordlists by The Dark Raver are licensed under GPL-2.0-or-later; downloaded from Debian mirrors at runtime."
+  },
   "parameters": [
     {
       "id": "directory",

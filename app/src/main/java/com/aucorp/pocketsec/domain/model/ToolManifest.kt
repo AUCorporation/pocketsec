@@ -201,6 +201,30 @@ data class ToolPreset(
 )
 
 /**
+ * Distribution model describing how a module's binaries or assets reach the device.
+ */
+@Serializable
+enum class LegalDistribution {
+    @SerialName("runtime_download")
+    RUNTIME_DOWNLOAD,
+}
+
+/**
+ * Upstream license and attribution metadata attached to every catalog module.
+ */
+@Serializable
+data class ModuleLegal(
+    @SerialName("license_spdx")
+    val licenseSpdx: String,
+    @SerialName("upstream_url")
+    val upstreamUrl: String,
+    @SerialName("license_url")
+    val licenseUrl: String,
+    val distribution: LegalDistribution,
+    val attribution: String? = null,
+)
+
+/**
  * Full declarative module manifest matching `schemas/module.schema.json`.
  */
 @Serializable
@@ -221,6 +245,7 @@ data class ToolManifest(
     val requiresRootAny: Boolean = false,
     @SerialName("guide_path")
     val guidePath: String,
+    val legal: ModuleLegal,
     val parameters: List<ToolParameter>,
     val presets: List<ToolPreset> = emptyList(),
     @SerialName("output_tips")

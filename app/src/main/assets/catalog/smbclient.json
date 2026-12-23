@@ -11,6 +11,13 @@
   "estimated_size_mb": 14.0,
   "requires_root_any": false,
   "guide_path": "guides/smbclient.md",
+  "legal": {
+    "license_spdx": "GPL-3.0-or-later",
+    "upstream_url": "https://www.samba.org/",
+    "license_url": "https://github.com/samba-team/samba/blob/master/COPYING",
+    "distribution": "runtime_download",
+    "attribution": "Samba (samba-client / smbclient) is licensed under GPL-3.0-or-later; downloaded from Alpine Linux at runtime."
+  },
   "parameters": [
     {
       "id": "list_host",

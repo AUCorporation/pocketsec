@@ -11,6 +11,13 @@
   "estimated_size_mb": 6.0,
   "requires_root_any": false,
   "guide_path": "guides/strings.md",
+  "legal": {
+    "license_spdx": "GPL-3.0-or-later",
+    "upstream_url": "https://www.gnu.org/software/binutils/",
+    "license_url": "https://www.gnu.org/licenses/gpl-3.0.html",
+    "distribution": "runtime_download",
+    "attribution": "GNU strings (GNU Binutils) is licensed under GPL-3.0-or-later; downloaded from Alpine Linux at runtime."
+  },
   "parameters": [
     {
       "id": "file_path",

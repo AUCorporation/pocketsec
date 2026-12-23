@@ -11,6 +11,13 @@
   "estimated_size_mb": 12.0,
   "requires_root_any": false,
   "guide_path": "guides/mariadb.md",
+  "legal": {
+    "license_spdx": "GPL-2.0-or-later",
+    "upstream_url": "https://mariadb.org/",
+    "license_url": "https://github.com/MariaDB/server/blob/main/COPYING",
+    "distribution": "runtime_download",
+    "attribution": "MariaDB client tools are licensed under GPL-2.0-or-later; downloaded from Alpine Linux at runtime."
+  },
   "parameters": [
     {
       "id": "host",

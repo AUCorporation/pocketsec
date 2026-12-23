@@ -11,6 +11,13 @@
   "estimated_size_mb": 0.5,
   "requires_root_any": false,
   "guide_path": "guides/whois.md",
+  "legal": {
+    "license_spdx": "GPL-2.0-or-later",
+    "upstream_url": "https://github.com/rfc1036/whois",
+    "license_url": "https://github.com/rfc1036/whois/blob/master/COPYING",
+    "distribution": "runtime_download",
+    "attribution": "whois by Marco d'Itri is licensed under GPL-2.0-or-later; downloaded from Alpine Linux at runtime."
+  },
   "parameters": [
     {
       "id": "target",

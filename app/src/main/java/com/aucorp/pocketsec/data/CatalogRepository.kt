@@ -2,6 +2,8 @@ package com.aucorp.pocketsec.data
 
 import android.content.Context
 import com.aucorp.pocketsec.domain.model.CatalogIndex
+import com.aucorp.pocketsec.domain.model.LegalDistribution
+import com.aucorp.pocketsec.domain.model.ModuleLegal
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
@@ -59,12 +61,21 @@ class CatalogRepository(
             "Manifest id '${manifest.id}' does not match requested module '$moduleId'."
         }
         validateGuidePath(manifest.guidePath)
+        validateLegal(manifest.id, manifest.legal)
         return manifest
+    }
+
+    fun loadAllManifests(): List<ToolManifest> {
+        return loadIndex().modules.map { entry -> loadManifest(entry.id) }
     }
 
     fun loadGuide(guidePath: String): String {
         validateGuidePath(guidePath)
         return assetReader.readText(guidePath)
+    }
+
+    fun loadThirdPartyLicenses(): String {
+        return assetReader.readText(CatalogConstants.THIRD_PARTY_LICENSES_PATH)
     }
 
     companion object {
@@ -98,5 +109,22 @@ class CatalogRepository(
                 "Invalid guide path '$guidePath': must match ^guides/[a-z0-9-]+\\.md$."
             }
         }
+
+        private fun validateLegal(moduleId: String, legal: ModuleLegal) {
+            require(legal.licenseSpdx.isNotBlank()) {
+                "Manifest '$moduleId' legal.license_spdx must not be blank."
+            }
+            require(legal.upstreamUrl.startsWith(HTTPS_PREFIX) && legal.upstreamUrl.length > HTTPS_PREFIX.length) {
+                "Manifest '$moduleId' legal.upstream_url must be a valid https:// URL."
+            }
+            require(legal.licenseUrl.startsWith(HTTPS_PREFIX) && legal.licenseUrl.length > HTTPS_PREFIX.length) {
+                "Manifest '$moduleId' legal.license_url must be a valid https:// URL."
+            }
+            require(legal.distribution == LegalDistribution.RUNTIME_DOWNLOAD) {
+                "Manifest '$moduleId' legal.distribution must be runtime_download."
+            }
+        }
+
+        private const val HTTPS_PREFIX: String = "https://"
     }
 }

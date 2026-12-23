@@ -11,6 +11,13 @@
   "estimated_size_mb": 0.4,
   "requires_root_any": false,
   "guide_path": "guides/netcat.md",
+  "legal": {
+    "license_spdx": "BSD-3-Clause",
+    "upstream_url": "https://salsa.debian.org/debian/netcat-openbsd",
+    "license_url": "https://salsa.debian.org/debian/netcat-openbsd/-/blob/master/debian/copyright",
+    "distribution": "runtime_download",
+    "attribution": "OpenBSD netcat (netcat-openbsd) is licensed under BSD-3-Clause; downloaded from Alpine Linux at runtime."
+  },
   "parameters": [
     {
       "id": "target",

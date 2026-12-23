@@ -11,6 +11,13 @@
   "estimated_size_mb": 8.0,
   "requires_root_any": false,
   "guide_path": "guides/exiftool.md",
+  "legal": {
+    "license_spdx": "Artistic-1.0-Perl OR GPL-1.0-or-later",
+    "upstream_url": "https://exiftool.org/",
+    "license_url": "https://github.com/exiftool/exiftool/blob/master/README",
+    "distribution": "runtime_download",
+    "attribution": "ExifTool by Phil Harvey is dual-licensed under Artistic-1.0-Perl OR GPL-1.0-or-later; downloaded from Alpine Linux at runtime."
+  },
   "parameters": [
     {
       "id": "file_path",

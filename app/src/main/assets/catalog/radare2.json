@@ -11,6 +11,13 @@
   "estimated_size_mb": 22.0,
   "requires_root_any": false,
   "guide_path": "guides/radare2.md",
+  "legal": {
+    "license_spdx": "LGPL-3.0-or-later",
+    "upstream_url": "https://www.radare.org/",
+    "license_url": "https://github.com/radareorg/radare2/blob/master/COPYING.md",
+    "distribution": "runtime_download",
+    "attribution": "Radare2 is primarily LGPL-3.0-or-later (with optional GPL components); downloaded from Alpine Linux at runtime."
+  },
   "parameters": [
     {
       "id": "file_path",
