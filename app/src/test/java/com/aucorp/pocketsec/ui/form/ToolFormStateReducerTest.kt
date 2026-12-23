@@ -287,6 +287,45 @@ class ToolFormStateReducerTest {
         assertEquals("curl -s https://target.lab/index.html", plainPreview.displayCommand)
     }
 
+    @Test
+    fun exiftoolAcceptsEphemeralWorkspacePathAndRejectsTraversal() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val exiftoolManifest = repository.loadManifest("exiftool")
+
+        var state = reducer.initialState(exiftoolManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        assertTrue(state.preview is CommandPreview.Invalid)
+
+        state = reducer.onTextChanged(state, "file_path", "/work/.ephemeral/exiftool/sample.jpg").state
+        val preview = state.preview as CommandPreview.Ready
+        assertEquals(listOf("exiftool", "/work/.ephemeral/exiftool/sample.jpg"), preview.argv)
+
+        state = reducer.onTextChanged(state, "file_path", "/etc/passwd").state
+        assertTrue(state.preview is CommandPreview.Invalid)
+
+        state = reducer.onTextChanged(state, "file_path", "/work/../etc/passwd").state
+        assertTrue(state.preview is CommandPreview.Invalid)
+    }
+
+    @Test
+    fun ffufAcceptsUserWordlistPathAndBecomesInvalidWhenCleared() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val ffufManifest = repository.loadManifest("ffuf")
+
+        var state = reducer.initialState(ffufManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        state = reducer.onTextChanged(state, "url", "http://10.10.10.10/FUZZ").state
+        state = reducer.onTextChanged(state, "wordlist", "/work/wordlists/user/custom.txt").state
+
+        val preview = state.preview as CommandPreview.Ready
+        assertEquals(
+            listOf("ffuf", "-u", "http://10.10.10.10/FUZZ", "-w", "/work/wordlists/user/custom.txt"),
+            preview.argv,
+        )
+
+        // Simulates deleting the currently selected user wordlist.
+        state = reducer.onTextChanged(state, "wordlist", "").state
+        assertTrue(state.preview is CommandPreview.Invalid)
+    }
+
     private fun resolveAssetsDir(): File {
         val candidates = listOf(
             File("src/main/assets"),

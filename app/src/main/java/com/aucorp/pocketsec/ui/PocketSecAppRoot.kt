@@ -288,6 +288,7 @@ fun PocketSecAppRoot(container: AppContainer) {
                         rootfsDir = container.rootfsDir,
                         executionBackend = container.activeBackend(),
                         outputArchiver = container.outputArchiver,
+                        workspaceFileRepository = container.workspaceFileRepository,
                         snackbarHostState = snackbarHostState,
                         onLockedRootRowClick = { _ -> showRootRequiredSnackbar() },
                         onLogSaved = { container.refreshLogsAndStorage() },

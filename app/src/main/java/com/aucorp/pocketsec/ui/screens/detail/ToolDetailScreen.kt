@@ -1,7 +1,10 @@
 package com.aucorp.pocketsec.ui.screens.detail
 
+import android.content.ActivityNotFoundException
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -52,6 +55,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aucorp.pocketsec.R
 import com.aucorp.pocketsec.core.ExecutionConfig
 import com.aucorp.pocketsec.core.ExecutionMode
@@ -62,11 +66,14 @@ import com.aucorp.pocketsec.core.execution.LogLine
 import com.aucorp.pocketsec.core.execution.OutputArchiver
 import com.aucorp.pocketsec.core.execution.RingBufferLogStore
 import com.aucorp.pocketsec.core.execution.StreamType
+import com.aucorp.pocketsec.data.files.WorkspaceFileRepository
 import com.aucorp.pocketsec.domain.CommandBuildException
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
+import com.aucorp.pocketsec.domain.model.FilePickerMode
 import com.aucorp.pocketsec.domain.model.OutputTip
 import com.aucorp.pocketsec.domain.model.OutputTipLevel
 import com.aucorp.pocketsec.domain.model.ToolManifest
+import com.aucorp.pocketsec.domain.model.ToolParameter
 import com.aucorp.pocketsec.ui.form.DynamicManifestForm
 import com.aucorp.pocketsec.ui.form.FormEffect
 import com.aucorp.pocketsec.ui.form.ToolFormStateReducer
@@ -81,6 +88,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 private const val LOG_FLUSH_INTERVAL_MS = 75L
@@ -100,6 +108,7 @@ fun ToolDetailScreen(
     rootfsDir: File,
     executionBackend: ExecutionBackend,
     outputArchiver: OutputArchiver,
+    workspaceFileRepository: WorkspaceFileRepository,
     snackbarHostState: SnackbarHostState,
     onLockedRootRowClick: (String) -> Unit,
     onLogSaved: () -> Unit,
@@ -127,6 +136,81 @@ fun ToolDetailScreen(
     // Automatically sync execution mode changes (e.g. ROOT -> PROOT clears locked toggles).
     LaunchedEffect(executionMode) {
         formState = reducer.onExecutionModeChanged(formState, executionMode).state
+    }
+
+    val hasWordlistPicker = remember(manifest.id) {
+        manifest.parameters.any { it.filePicker?.mode == FilePickerMode.PERSISTENT_WORDLIST }
+    }
+    val managedWordlists by workspaceFileRepository.wordlists.collectAsStateWithLifecycle()
+    LaunchedEffect(manifest.id, hasWordlistPicker) {
+        if (hasWordlistPicker) {
+            try {
+                workspaceFileRepository.refreshWordlists()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                // Keep previous wordlist snapshot on transient storage error.
+            }
+        }
+    }
+
+    var pendingPickerParam by remember(manifest.id) { mutableStateOf<ToolParameter?>(null) }
+    var importingParameterId by remember(manifest.id) { mutableStateOf<String?>(null) }
+
+    val openDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val targetParam = pendingPickerParam
+        pendingPickerParam = null
+        if (uri == null || targetParam == null) return@rememberLauncherForActivityResult
+        val picker = targetParam.filePicker ?: return@rememberLauncherForActivityResult
+        if (importingParameterId != null) return@rememberLauncherForActivityResult
+
+        importingParameterId = targetParam.id
+        scope.launch {
+            try {
+                val imported = withContext(Dispatchers.IO) {
+                    workspaceFileRepository.importFromUri(
+                        context = context,
+                        mode = picker.mode,
+                        toolId = manifest.id,
+                        uri = uri,
+                    )
+                }
+                formState = reducer.onTextChanged(formState, targetParam.id, imported.guestPath).state
+                val formattedSize = if (imported.sizeBytes >= 1024L * 1024L) {
+                    String.format(
+                        Locale.US,
+                        context.getString(R.string.format_size_mb),
+                        imported.sizeBytes / (1024.0 * 1024.0),
+                    )
+                } else {
+                    String.format(
+                        Locale.US,
+                        context.getString(R.string.format_size_kb),
+                        imported.sizeBytes / 1024.0,
+                    )
+                }
+                snackbarHostState.showSnackbar(
+                    context.getString(
+                        R.string.form_file_imported_snackbar,
+                        imported.sanitizedName,
+                        formattedSize,
+                    )
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                snackbarHostState.showSnackbar(
+                    context.getString(
+                        R.string.form_file_import_failed,
+                        e.message ?: e::class.java.simpleName,
+                    )
+                )
+            } finally {
+                importingParameterId = null
+            }
+        }
     }
 
     val logStore = remember(manifest.id) { RingBufferLogStore(maxLines = RingBufferLogStore.DEFAULT_MAX_LINES) }
@@ -330,6 +414,65 @@ fun ToolDetailScreen(
                                         snackbarHostState.showSnackbar(
                                             context.getString(R.string.form_command_copied)
                                         )
+                                    }
+                                },
+                                managedWordlists = managedWordlists,
+                                importingParameterId = importingParameterId,
+                                onPickFileClick = { param ->
+                                    val picker = param.filePicker ?: return@DynamicManifestForm
+                                    if (!isRootfsReady) {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                context.getString(R.string.form_file_picker_runtime_required)
+                                            )
+                                        }
+                                        return@DynamicManifestForm
+                                    }
+                                    if (importingParameterId != null) return@DynamicManifestForm
+                                    pendingPickerParam = param
+                                    try {
+                                        openDocumentLauncher.launch(picker.mimeTypes.toTypedArray())
+                                    } catch (_: ActivityNotFoundException) {
+                                        pendingPickerParam = null
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                context.getString(R.string.form_file_picker_unavailable)
+                                            )
+                                        }
+                                    }
+                                },
+                                onSelectWordlist = { paramId, guestPath ->
+                                    val result = reducer.onTextChanged(formState, paramId, guestPath)
+                                    formState = result.state
+                                },
+                                onDeleteUserWordlist = { paramId, wordlist ->
+                                    if (!wordlist.isDeletable) return@DynamicManifestForm
+                                    scope.launch {
+                                        try {
+                                            val deleted = withContext(Dispatchers.IO) {
+                                                workspaceFileRepository.deleteUserWordlist(wordlist.guestPath)
+                                            }
+                                            if (deleted) {
+                                                if (formState.values[paramId] == wordlist.guestPath) {
+                                                    formState = reducer.onTextChanged(formState, paramId, "").state
+                                                }
+                                                snackbarHostState.showSnackbar(
+                                                    context.getString(
+                                                        R.string.form_wordlist_deleted_snackbar,
+                                                        wordlist.name,
+                                                    )
+                                                )
+                                            }
+                                        } catch (ce: CancellationException) {
+                                            throw ce
+                                        } catch (e: Exception) {
+                                            snackbarHostState.showSnackbar(
+                                                context.getString(
+                                                    R.string.form_file_import_failed,
+                                                    e.message ?: e::class.java.simpleName,
+                                                )
+                                            )
+                                        }
                                     }
                                 },
                             )
