@@ -4,7 +4,7 @@ All notable changes to **PocketSec** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.3] - Unreleased
+## [0.1.3] - 2026-12-23
 
 ### Added
 - **Mandatory Manifest `legal` Metadata Schema:** Extended `schemas/module.schema.json` and `ToolManifest` (`ModuleLegal`, `LegalDistribution.RUNTIME_DOWNLOAD`) with required `license_spdx`, `upstream_url`, `license_url`, `distribution`, and optional `attribution` fields, populated with upstream-verified metadata across all 15 MVP module manifests.
