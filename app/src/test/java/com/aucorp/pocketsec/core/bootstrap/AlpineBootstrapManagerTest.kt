@@ -94,10 +94,16 @@ class AlpineBootstrapManagerTest {
         assertEquals(manager.rootfsDir, ready.rootfsDir)
         assertTrue(manager.isBootstrapped(spec))
 
-        // Verify resolv.conf content
+        // Verify resolv.conf and apk repositories (main + community)
         val resolvConf = File(ready.rootfsDir, "etc/resolv.conf")
         assertTrue(resolvConf.isFile)
         assertEquals("nameserver 9.9.9.9\nnameserver 1.1.1.1\n", resolvConf.readText(Charsets.UTF_8))
+
+        val repositories = File(ready.rootfsDir, "etc/apk/repositories")
+        assertTrue(repositories.isFile)
+        val reposText = repositories.readText(Charsets.UTF_8)
+        assertTrue(reposText.contains("https://dl-cdn.alpinelinux.org/alpine/v3.21/main"))
+        assertTrue(reposText.contains("https://dl-cdn.alpinelinux.org/alpine/v3.21/community"))
 
         // Verify required rootfs directories and chdir helper (0555)
         assertTrue(File(ready.rootfsDir, "tmp").isDirectory)
@@ -114,6 +120,12 @@ class AlpineBootstrapManagerTest {
         val archiveFile = File(filesDir, "alpine-minirootfs-3.21.10-aarch64.tar.gz")
         assertFalse("Archive tarball must be deleted after extraction", archiveFile.exists())
         assertFalse("Staging dir must not remain after promotion", File(filesDir, "rootfs.tmp").exists())
+
+        // Verify resetEnvironment cleanly wipes rootfs when unmounted.
+        val resetResult = manager.resetEnvironment()
+        assertTrue("Expected resetEnvironment to succeed", resetResult.isSuccess)
+        assertFalse(manager.rootfsDir.exists())
+        assertFalse(manager.isBootstrapped(spec))
     }
 
     @Test

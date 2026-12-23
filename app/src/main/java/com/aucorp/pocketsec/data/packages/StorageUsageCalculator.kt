@@ -10,9 +10,55 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 
 /**
+ * Aggregated app-private storage usage metrics shown in the Logs & System tab.
+ */
+data class StorageBreakdown(
+    val alpineRootfsBytes: Long = 0L,
+    val installedModulesBytes: Long = 0L,
+    val wordlistsBytes: Long = 0L,
+    val savedLogsBytes: Long = 0L,
+    val perModuleBytes: Map<String, Long> = emptyMap(),
+) {
+    val totalAppManagedBytes: Long
+        get() = alpineRootfsBytes + savedLogsBytes
+}
+
+/**
  * Computes disk usage for files and directories without ever following symbolic links.
  */
 object StorageUsageCalculator {
+
+    private const val WORDLISTS_REL_PATH: String = "usr/share/wordlists"
+
+    /**
+     * Computes a symlink-safe [StorageBreakdown] across rootfs, wordlists, installed modules, and logs.
+     */
+    fun calculateBreakdown(
+        rootfsDir: File,
+        logsDir: File,
+        installedModules: List<InstalledModuleRecord>,
+    ): StorageBreakdown {
+        val alpineRootfsBytes = calculateSizeBytes(rootfsDir)
+        val savedLogsBytes = calculateSizeBytes(logsDir)
+        val wordlistsBytes = calculateSizeBytes(File(rootfsDir, WORDLISTS_REL_PATH))
+
+        val perModule = LinkedHashMap<String, Long>(installedModules.size)
+        val allModuleFiles = mutableListOf<File>()
+        for (record in installedModules) {
+            val files = record.installedPaths.map(::File)
+            perModule[record.moduleId] = calculateTotalBytes(files)
+            allModuleFiles.addAll(files)
+        }
+        val installedModulesBytes = calculateTotalBytes(allModuleFiles)
+
+        return StorageBreakdown(
+            alpineRootfsBytes = alpineRootfsBytes,
+            installedModulesBytes = installedModulesBytes,
+            wordlistsBytes = wordlistsBytes,
+            savedLogsBytes = savedLogsBytes,
+            perModuleBytes = perModule,
+        )
+    }
 
     /**
      * Returns total regular-file bytes under [path], returning `0L` for missing paths or symlinks.

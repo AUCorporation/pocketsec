@@ -20,6 +20,7 @@ sealed class ValidationResult {
 object InputValidator {
 
     private val SHELL_METACHARS: Set<Char> = setOf(';', '|', '&', '$', '`', '>', '<')
+    private val URL_FORBIDDEN_METACHARS: Set<Char> = setOf(';', '|', '$', '`', '>', '<')
     private val IPV4_OCTET_REGEX = Regex("^(0|[1-9][0-9]{0,2})$")
     private val CIDR_V4_PREFIX_REGEX = Regex("^(0|[1-9]|[12][0-9]|3[0-2])$")
     private val CIDR_V6_PREFIX_REGEX = Regex("^(0|[1-9][0-9]{0,2})$")
@@ -38,14 +39,21 @@ object InputValidator {
 
     /**
      * Returns true if [value] contains any shell metacharacter, newline, NUL, or ISO control char.
+     *
+     * When [allowAmpersand] is true (reserved exclusively for validated `http://`/`https://` URL
+     * query strings), `&` is deferred to [validateUrl] which verifies it only appears after `?`.
      */
-    fun containsForbiddenCharacters(value: String): Boolean {
+    fun containsForbiddenCharacters(
+        value: String,
+        allowAmpersand: Boolean = false,
+    ): Boolean {
+        val disallowed = if (allowAmpersand) URL_FORBIDDEN_METACHARS else SHELL_METACHARS
         return value.any { ch ->
             ch == '\u0000' ||
                 ch == '\n' ||
                 ch == '\r' ||
                 ch.isISOControl() ||
-                ch in SHELL_METACHARS
+                ch in disallowed
         }
     }
 
@@ -75,7 +83,7 @@ object InputValidator {
         format: InputFormat,
         allowLeadingDash: Boolean = false,
     ): ValidationResult {
-        if (containsForbiddenCharacters(value)) {
+        if (containsForbiddenCharacters(value, allowAmpersand = (format == InputFormat.URL))) {
             return ValidationResult.Invalid("Input contains forbidden shell metacharacters or control characters.")
         }
         if (value.isBlank()) {
@@ -155,6 +163,11 @@ object InputValidator {
         }
         if (value.startsWith("-")) {
             return ValidationResult.Invalid("URL must not start with '-'.")
+        }
+        val queryStart = value.indexOf('?')
+        val firstAmpersand = value.indexOf('&')
+        if (firstAmpersand != -1 && (queryStart == -1 || firstAmpersand < queryStart)) {
+            return ValidationResult.Invalid("Ampersand '&' is only permitted inside a URL query string after '?'.")
         }
         val uri = try {
             URI(value)

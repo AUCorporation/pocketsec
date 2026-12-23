@@ -108,11 +108,11 @@ class RootChrootExecutionBackend(
         return ProcessInvocation(command = argv)
     }
 
-    override fun execute(
+    override suspend fun <T> withPreparedSession(
         command: List<String>,
         config: ExecutionConfig,
-        logStore: RingBufferLogStore?,
-    ): Flow<ExecutionEvent> = channelFlow {
+        block: suspend (ProcessInvocation) -> T,
+    ): T {
         val invocation = buildInvocation(command, config)
         val suPath = requireSuBinaryPath()
         val rootfsCanonical = resolveRootfsDir(config)
@@ -121,12 +121,22 @@ class RootChrootExecutionBackend(
         val procMount = resolveConfinedMountDir(rootfsCanonical, "proc")
 
         acquireBindMounts(suPath, rootfsCanonical.absolutePath, devMount, procMount)
-        try {
+        return try {
+            block(invocation)
+        } finally {
+            releaseBindMounts(suPath, rootfsCanonical.absolutePath, devMount, procMount)
+        }
+    }
+
+    override fun execute(
+        command: List<String>,
+        config: ExecutionConfig,
+        logStore: RingBufferLogStore?,
+    ): Flow<ExecutionEvent> = channelFlow {
+        withPreparedSession(command, config) { invocation ->
             commandExecutor(invocation, logStore).collect { event ->
                 send(event)
             }
-        } finally {
-            releaseBindMounts(suPath, rootfsCanonical.absolutePath, devMount, procMount)
         }
     }.flowOn(dispatcher)
 

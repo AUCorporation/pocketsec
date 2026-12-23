@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
@@ -178,6 +179,33 @@ class AlpineBootstrapManager(
         }
     }.flowOn(dispatcher)
 
+    /**
+     * Safely deletes the Alpine rootfs and temporary staging/backup directories under [bootstrapMutex].
+     *
+     * Refuses to proceed if `/proc/mounts` reports active mounts under `rootfs`.
+     */
+    suspend fun resetEnvironment(): Result<Unit> = withContext(dispatcher) {
+        bootstrapMutex.withLock {
+            try {
+                if (rootfsDir.exists() && hasActiveMountsUnderRootfs(rootfsDir, procMountsFile)) {
+                    return@withLock Result.failure(
+                        IllegalStateException(
+                            "Refusing to reset Alpine environment while active mounts exist under ${rootfsDir.canonicalPath}."
+                        )
+                    )
+                }
+                deletePathSafely(rootfsDir)
+                deletePathSafely(File(filesDir, STAGING_DIR_NAME))
+                deletePathSafely(File(filesDir, BACKUP_DIR_NAME))
+                Result.success(Unit)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+    }
+
     private fun configureRootfs(stagingDir: File, spec: AlpineReleaseSpec) {
         val etcDir = ensureNonSymlinkDir(stagingDir, "etc")
         val resolvConf = File(etcDir, "resolv.conf")
@@ -186,6 +214,13 @@ class AlpineBootstrapManager(
             Files.delete(resolvPath)
         }
         resolvConf.writeText(DEFAULT_RESOLV_CONF, Charsets.UTF_8)
+
+        val apkDir = ensureNonSymlinkDir(etcDir, "apk")
+        val repositoriesFile = File(apkDir, "repositories")
+        if (Files.isSymbolicLink(repositoriesFile.toPath())) {
+            throw SecurityException("Refusing to write apk repositories over symbolic link: ${repositoriesFile.path}")
+        }
+        repositoriesFile.writeText(DEFAULT_APK_REPOSITORIES, Charsets.UTF_8)
 
         val tmpDir = ensureNonSymlinkDir(stagingDir, "tmp")
         tmpDir.setReadable(true, false)
@@ -269,6 +304,8 @@ class AlpineBootstrapManager(
         private const val BACKUP_DIR_NAME: String = "rootfs.old"
         const val VERSION_MARKER_FILE: String = ".pocketsec-alpine-version"
         const val DEFAULT_RESOLV_CONF: String = "nameserver 9.9.9.9\nnameserver 1.1.1.1\n"
+        const val DEFAULT_APK_REPOSITORIES: String =
+            "https://dl-cdn.alpinelinux.org/alpine/v3.21/main\nhttps://dl-cdn.alpinelinux.org/alpine/v3.21/community\n"
         const val CHDIR_HELPER_FILE_NAME: String = "pocketsec-chdir"
         const val CHDIR_HELPER_SCRIPT: String =
             "#!/bin/sh\nset -eu\ncd -- \"\$1\"\nshift\nexec \"\$@\"\n"

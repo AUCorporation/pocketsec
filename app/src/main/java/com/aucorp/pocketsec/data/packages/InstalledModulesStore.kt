@@ -72,6 +72,12 @@ class InstalledModulesStore(
         removed
     }
 
+    fun clear() {
+        synchronized(lock) {
+            writeSnapshotLocked(InstalledModulesSnapshot())
+        }
+    }
+
     private fun readSnapshotLocked(): InstalledModulesSnapshot {
         if (!storeFile.isFile) return InstalledModulesSnapshot()
         val text = storeFile.readText(Charsets.UTF_8)

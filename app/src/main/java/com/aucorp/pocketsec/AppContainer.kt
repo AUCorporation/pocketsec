@@ -18,10 +18,14 @@ import com.aucorp.pocketsec.core.execution.ProcessRunner
 import com.aucorp.pocketsec.core.execution.ProotExecutionBackend
 import com.aucorp.pocketsec.core.execution.RingBufferLogStore
 import com.aucorp.pocketsec.core.execution.RootChrootExecutionBackend
+import com.aucorp.pocketsec.core.execution.SavedLogInfo
+import com.aucorp.pocketsec.core.execution.TerminalSessionManager
 import com.aucorp.pocketsec.data.AndroidAssetReader
 import com.aucorp.pocketsec.data.CatalogRepository
 import com.aucorp.pocketsec.data.packages.InstalledModulesStore
 import com.aucorp.pocketsec.data.packages.ModulePackageManager
+import com.aucorp.pocketsec.data.packages.StorageBreakdown
+import com.aucorp.pocketsec.data.packages.StorageUsageCalculator
 import com.aucorp.pocketsec.data.settings.SettingsRepository
 import com.aucorp.pocketsec.data.settings.SharedPreferencesSettingsRepository
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
@@ -54,6 +58,10 @@ enum class RuntimeOperationEventType {
     MODULE_INSTALL_FAILED,
     MODULE_UNINSTALL_FAILED,
     ROOT_DOWNGRADED_TO_PROOT,
+    ALPINE_RESET_DONE,
+    ALPINE_RESET_FAILED,
+    LOG_DELETED,
+    LOGS_CLEARED,
 }
 
 /**
@@ -154,6 +162,12 @@ class AppContainer(appContext: Context) {
             logStore: RingBufferLogStore?,
         ): Flow<ExecutionEvent> = activeBackend().execute(command, config, logStore)
 
+        override suspend fun <T> withPreparedSession(
+            command: List<String>,
+            config: ExecutionConfig,
+            block: suspend (ProcessInvocation) -> T,
+        ): T = activeBackend().withPreparedSession(command, config, block)
+
         override fun cancelAll() {
             prootBackend.cancelAll()
             rootBackend.cancelAll()
@@ -171,6 +185,14 @@ class AppContainer(appContext: Context) {
 
     val outputArchiver: OutputArchiver = OutputArchiver(logsDir)
 
+    val terminalSessionManager: TerminalSessionManager = TerminalSessionManager(
+        scope = appScope,
+        backendProvider = ::activeBackend,
+        rootfsDir = rootfsDir,
+        outputArchiver = outputArchiver,
+        onArchiveSaved = { refreshLogsAndStorage() },
+    )
+
     private val _bootstrapState = MutableStateFlow<BootstrapState>(BootstrapState.Idle)
     val bootstrapState: StateFlow<BootstrapState> = _bootstrapState.asStateFlow()
 
@@ -182,6 +204,12 @@ class AppContainer(appContext: Context) {
 
     private val _busyModuleIds = MutableStateFlow<Set<String>>(emptySet())
     val busyModuleIds: StateFlow<Set<String>> = _busyModuleIds.asStateFlow()
+
+    private val _savedLogs = MutableStateFlow<List<SavedLogInfo>>(emptyList())
+    val savedLogs: StateFlow<List<SavedLogInfo>> = _savedLogs.asStateFlow()
+
+    private val _storageBreakdown = MutableStateFlow(StorageBreakdown())
+    val storageBreakdown: StateFlow<StorageBreakdown> = _storageBreakdown.asStateFlow()
 
     private val _operationMessages = MutableSharedFlow<RuntimeOperationEvent>(extraBufferCapacity = 8)
     val operationMessages: SharedFlow<RuntimeOperationEvent> = _operationMessages.asSharedFlow()
@@ -196,7 +224,7 @@ class AppContainer(appContext: Context) {
     }
 
     /**
-     * Refreshes rootfs readiness and installed module IDs on [appScope].
+     * Refreshes rootfs readiness, installed module IDs, saved logs, and storage breakdown on [appScope].
      */
     fun refreshRuntimeState() {
         appScope.launch {
@@ -207,11 +235,126 @@ class AppContainer(appContext: Context) {
                     val spec = AlpineReleaseCatalog.forAbi(deviceAbi) ?: AlpineReleaseCatalog.ARM64_V8A
                     _bootstrapState.value = BootstrapState.Ready(rootfsDir, spec.version, spec.androidAbi)
                 }
-                _installedModuleIds.value = installedModulesStore.getAll().keys
+                val installed = installedModulesStore.getAll()
+                _installedModuleIds.value = installed.keys
+                _savedLogs.value = outputArchiver.listArchiveDetails()
+                _storageBreakdown.value = StorageUsageCalculator.calculateBreakdown(
+                    rootfsDir = rootfsDir,
+                    logsDir = logsDir,
+                    installedModules = installed.values.toList(),
+                )
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Exception) {
                 // Keep last known snapshot on transient storage read error.
+            }
+        }
+    }
+
+    /**
+     * Refreshes saved log archive metadata and app-private storage usage on [appScope].
+     */
+    fun refreshLogsAndStorage() {
+        appScope.launch {
+            try {
+                val installed = installedModulesStore.getAll().values.toList()
+                _savedLogs.value = outputArchiver.listArchiveDetails()
+                _storageBreakdown.value = StorageUsageCalculator.calculateBreakdown(
+                    rootfsDir = rootfsDir,
+                    logsDir = logsDir,
+                    installedModules = installed,
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                // Keep last known snapshot on transient storage read error.
+            }
+        }
+    }
+
+    /**
+     * Deletes a single archived log file by [fileName] and refreshes logs/storage state.
+     */
+    fun deleteSavedLog(fileName: String) {
+        appScope.launch {
+            try {
+                if (outputArchiver.deleteArchive(fileName)) {
+                    _operationMessages.tryEmit(
+                        RuntimeOperationEvent(
+                            type = RuntimeOperationEventType.LOG_DELETED,
+                            detail = fileName,
+                        )
+                    )
+                }
+                refreshLogsAndStorageSnapshotLocked()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                refreshLogsAndStorageSnapshotLocked()
+            }
+        }
+    }
+
+    /**
+     * Clears all archived `.txt` and `.xml` logs in `logsDir` and refreshes logs/storage state.
+     */
+    fun clearAllSavedLogs() {
+        appScope.launch {
+            try {
+                val deleted = outputArchiver.clearAllArchives()
+                refreshLogsAndStorageSnapshotLocked()
+                _operationMessages.tryEmit(
+                    RuntimeOperationEvent(
+                        type = RuntimeOperationEventType.LOGS_CLEARED,
+                        detail = deleted.toString(),
+                    )
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                refreshLogsAndStorageSnapshotLocked()
+            }
+        }
+    }
+
+    /**
+     * Stops any active terminal session, wipes the Alpine rootfs under [runtimeOperationMutex],
+     * clears persisted module records, and refreshes storage state.
+     */
+    fun resetAlpineEnvironment() {
+        appScope.launch {
+            try {
+                terminalSessionManager.stop()
+                runtimeOperationMutex.withLock {
+                    val result = alpineBootstrapManager.resetEnvironment()
+                    if (result.isSuccess) {
+                        installedModulesStore.clear()
+                        _isRootfsReady.value = false
+                        _installedModuleIds.value = emptySet()
+                        _bootstrapState.value = BootstrapState.Idle
+                        refreshLogsAndStorageSnapshotLocked()
+                        _operationMessages.tryEmit(
+                            RuntimeOperationEvent(RuntimeOperationEventType.ALPINE_RESET_DONE)
+                        )
+                    } else {
+                        val detail = result.exceptionOrNull()?.message ?: "Reset failed"
+                        _operationMessages.tryEmit(
+                            RuntimeOperationEvent(
+                                type = RuntimeOperationEventType.ALPINE_RESET_FAILED,
+                                detail = detail,
+                            )
+                        )
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _operationMessages.tryEmit(
+                    RuntimeOperationEvent(
+                        type = RuntimeOperationEventType.ALPINE_RESET_FAILED,
+                        detail = e.message ?: e::class.java.simpleName,
+                    )
+                )
             }
         }
     }
@@ -238,6 +381,7 @@ class AppContainer(appContext: Context) {
                         when (state) {
                             is BootstrapState.Ready -> {
                                 _isRootfsReady.value = true
+                                refreshLogsAndStorageSnapshotLocked()
                                 _operationMessages.tryEmit(
                                     RuntimeOperationEvent(RuntimeOperationEventType.BOOTSTRAP_READY)
                                 )
@@ -285,6 +429,7 @@ class AppContainer(appContext: Context) {
                 runtimeOperationMutex.withLock {
                     modulePackageManager.install(manifest)
                     _installedModuleIds.value = installedModulesStore.getAll().keys
+                    refreshLogsAndStorageSnapshotLocked()
                     _operationMessages.tryEmit(
                         RuntimeOperationEvent(
                             type = RuntimeOperationEventType.MODULE_INSTALLED,
@@ -319,6 +464,7 @@ class AppContainer(appContext: Context) {
                 runtimeOperationMutex.withLock {
                     modulePackageManager.uninstall(manifest)
                     _installedModuleIds.value = installedModulesStore.getAll().keys
+                    refreshLogsAndStorageSnapshotLocked()
                     _operationMessages.tryEmit(
                         RuntimeOperationEvent(
                             type = RuntimeOperationEventType.MODULE_UNINSTALLED,
@@ -340,6 +486,18 @@ class AppContainer(appContext: Context) {
                 clearModuleBusy(manifest.id)
             }
         }
+    }
+
+    private fun refreshLogsAndStorageSnapshotLocked() {
+        val installed = runCatching { installedModulesStore.getAll().values.toList() }.getOrDefault(emptyList())
+        _savedLogs.value = runCatching { outputArchiver.listArchiveDetails() }.getOrDefault(emptyList())
+        _storageBreakdown.value = runCatching {
+            StorageUsageCalculator.calculateBreakdown(
+                rootfsDir = rootfsDir,
+                logsDir = logsDir,
+                installedModules = installed,
+            )
+        }.getOrDefault(StorageBreakdown())
     }
 
     private fun markModuleBusy(moduleId: String): Boolean = synchronized(busyLock) {

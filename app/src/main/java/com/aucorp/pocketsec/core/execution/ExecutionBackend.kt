@@ -34,6 +34,16 @@ interface ExecutionBackend {
     ): Flow<ExecutionEvent>
 
     /**
+     * Prepares backend runtime state (such as rootfs bind mounts) around [block] and guarantees
+     * cleanup in `finally` even when cancelled.
+     */
+    suspend fun <T> withPreparedSession(
+        command: List<String>,
+        config: ExecutionConfig,
+        block: suspend (ProcessInvocation) -> T,
+    ): T = block(buildInvocation(command, config))
+
+    /**
      * Terminates all active processes spawned by this backend.
      */
     fun cancelAll()

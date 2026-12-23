@@ -227,6 +227,7 @@ class SafeCommandBuilderTest {
             "https://example.com/login",
             "http://10.10.10.10:8080/api/v1",
             "http://[::1]:8000/status",
+            "http://example.com/a?x=1&y=2",
         )
         for (url in validUrls) {
             val result = InputValidator.validate(url, InputFormat.URL)
@@ -238,7 +239,8 @@ class SafeCommandBuilderTest {
             "javascript:alert(1)",
             "https://",
             "http://example.com/a;id",
-            "http://example.com/a?x=1&y=2",
+            "http://example.com/a&b",
+            "http://example.com/a?x=1;id",
             "http://bad host.com",
             "-https://example.com",
         )

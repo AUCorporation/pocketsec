@@ -1,7 +1,9 @@
 package com.aucorp.pocketsec.core.execution
 
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
+import java.io.InputStreamReader
 import java.nio.file.Files
 import java.nio.file.LinkOption
 
@@ -14,7 +16,29 @@ enum class LogArchiveFormat(val extension: String) {
 }
 
 /**
- * Exports, lists, and deletes scan output logs safely inside app-private [logsDir].
+ * Metadata summary for an archived scan/terminal log stored in app-private `logs/`.
+ */
+data class SavedLogInfo(
+    val fileName: String,
+    val toolName: String,
+    val lastModifiedMs: Long,
+    val sizeBytes: Long,
+    val extension: String,
+)
+
+/**
+ * OOM-safe bounded preview of an archived log file.
+ */
+data class LogPreviewResult(
+    val fileName: String,
+    val content: String,
+    val lineCount: Int,
+    val byteSize: Long,
+    val truncated: Boolean,
+)
+
+/**
+ * Exports, lists, previews, shares, and deletes scan output logs safely inside app-private [logsDir].
  */
 class OutputArchiver(
     private val logsDir: File,
@@ -32,6 +56,24 @@ class OutputArchiver(
         }
         target.writeText(payload, Charsets.UTF_8)
         return target
+    }
+
+    fun exportTxt(
+        toolId: String,
+        lines: List<LogLine>,
+        timestampMs: Long = System.currentTimeMillis(),
+    ): File {
+        val safeToolId = validateToolId(toolId)
+        return archiveLines("${safeToolId}_$timestampMs", lines, LogArchiveFormat.TXT)
+    }
+
+    fun exportXml(
+        toolId: String,
+        lines: List<LogLine>,
+        timestampMs: Long = System.currentTimeMillis(),
+    ): File {
+        val safeToolId = validateToolId(toolId)
+        return archiveLines("${safeToolId}_$timestampMs", lines, LogArchiveFormat.XML)
     }
 
     fun archiveRawText(
@@ -59,6 +101,144 @@ class OutputArchiver(
             .sortedByDescending { it.lastModified() }
     }
 
+    /**
+     * Lists metadata for regular `.txt` and `.xml` log archives inside [logsDir], newest-first,
+     * strictly skipping symbolic links and unexpected file extensions.
+     */
+    fun listArchiveDetails(): List<SavedLogInfo> {
+        if (!logsDir.isDirectory) return emptyList()
+        val canonicalLogsDir = logsDir.canonicalFile
+        val entries = canonicalLogsDir.listFiles() ?: return emptyList()
+
+        return entries
+            .mapNotNull { file ->
+                val path = file.toPath()
+                if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+                    return@mapNotNull null
+                }
+                val ext = file.extension.lowercase()
+                if (ext !in ALLOWED_EXTENSIONS) {
+                    return@mapNotNull null
+                }
+                val canonical = runCatching { file.canonicalFile }.getOrNull() ?: return@mapNotNull null
+                if (!isConfined(canonicalLogsDir, canonical)) {
+                    return@mapNotNull null
+                }
+                val stem = file.nameWithoutExtension
+                val toolName = stem.substringBefore('_').ifBlank { stem }
+                val sizeBytes = runCatching { Files.size(path) }.getOrDefault(0L)
+                SavedLogInfo(
+                    fileName = file.name,
+                    toolName = toolName,
+                    lastModifiedMs = file.lastModified(),
+                    sizeBytes = sizeBytes,
+                    extension = ext,
+                )
+            }
+            .sortedByDescending { it.lastModifiedMs }
+    }
+
+    /**
+     * Streams a bounded preview of [fileName] enforcing both [maxBytes] and [maxLines] so huge
+     * scan archives cannot cause OOM on low-RAM Android devices.
+     */
+    fun readArchivePreview(
+        fileName: String,
+        maxBytes: Int = DEFAULT_PREVIEW_MAX_BYTES,
+        maxLines: Int = DEFAULT_PREVIEW_MAX_LINES,
+    ): LogPreviewResult {
+        require(maxBytes > 0) { "maxBytes must be positive." }
+        require(maxLines > 0) { "maxLines must be positive." }
+
+        val target = resolveShareableFile(fileName)
+        val totalByteSize = Files.size(target.toPath())
+        val contentBuilder = StringBuilder(minOf(totalByteSize.toInt().coerceAtLeast(0), maxBytes))
+        var lineCount = 0
+        var accumulatedBytes = 0
+        var truncated = false
+
+        InputStreamReader(target.inputStream(), Charsets.UTF_8).use { reader ->
+            val chunk = CharArray(PREVIEW_READ_CHUNK_SIZE)
+            var currentLineHasChars = false
+
+            outer@ while (true) {
+                val read = reader.read(chunk)
+                if (read == -1) break
+
+                for (i in 0 until read) {
+                    val ch = chunk[i]
+                    val charBytes = utf8ByteLength(ch)
+                    if (accumulatedBytes + charBytes > maxBytes) {
+                        truncated = true
+                        break@outer
+                    }
+                    if (ch == '\n') {
+                        lineCount += 1
+                        currentLineHasChars = false
+                        contentBuilder.append(ch)
+                        accumulatedBytes += charBytes
+                        if (lineCount >= maxLines) {
+                            // Check whether more content exists beyond maxLines.
+                            val hasRemainingInChunk = i + 1 < read
+                            val hasMoreInStream = hasRemainingInChunk || reader.read() != -1
+                            if (hasMoreInStream) {
+                                truncated = true
+                            }
+                            break@outer
+                        }
+                    } else {
+                        currentLineHasChars = true
+                        contentBuilder.append(ch)
+                        accumulatedBytes += charBytes
+                    }
+                }
+            }
+
+            if (currentLineHasChars && lineCount < maxLines) {
+                lineCount += 1
+            }
+        }
+
+        return LogPreviewResult(
+            fileName = target.name,
+            content = contentBuilder.toString(),
+            lineCount = lineCount,
+            byteSize = totalByteSize,
+            truncated = truncated,
+        )
+    }
+
+    /**
+     * Resolves an existing regular `.txt`/`.xml` log file strictly confined inside [logsDir]
+     * for safe reading or `FileProvider` sharing.
+     */
+    fun resolveShareableFile(fileName: String): File {
+        val validatedName = validateFileName(fileName)
+        val ext = validatedName.substringAfterLast('.', "").lowercase()
+        require(ext in ALLOWED_EXTENSIONS) {
+            "Unsupported archive extension for '$validatedName': only .txt and .xml are permitted."
+        }
+        if (!logsDir.isDirectory) {
+            throw FileNotFoundException("Logs directory does not exist.")
+        }
+        val canonicalLogsDir = logsDir.canonicalFile
+        val rawTarget = File(canonicalLogsDir, validatedName)
+        val rawPath = rawTarget.toPath()
+        if (Files.isSymbolicLink(rawPath)) {
+            throw SecurityException("Refusing to access symbolic link in logs directory: ${rawTarget.name}")
+        }
+        val target = rawTarget.canonicalFile
+        ensureConfined(canonicalLogsDir, target)
+
+        val targetPath = target.toPath()
+        if (!Files.exists(targetPath, LinkOption.NOFOLLOW_LINKS) ||
+            !Files.isRegularFile(targetPath, LinkOption.NOFOLLOW_LINKS)
+        ) {
+            throw FileNotFoundException("Archived log not found: $validatedName")
+        }
+        return target
+    }
+
     fun deleteArchive(fileName: String): Boolean {
         val validatedName = validateFileName(fileName)
         if (!logsDir.isDirectory) return false
@@ -76,6 +256,30 @@ class OutputArchiver(
             return false
         }
         return Files.deleteIfExists(targetPath)
+    }
+
+    /**
+     * Safely deletes all regular `.txt` and `.xml` archives inside [logsDir], skipping symlinks.
+     */
+    fun clearAllArchives(): Int {
+        if (!logsDir.isDirectory) return 0
+        val canonicalLogsDir = logsDir.canonicalFile
+        val entries = canonicalLogsDir.listFiles() ?: return 0
+        var deleted = 0
+        for (file in entries) {
+            val path = file.toPath()
+            if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+                continue
+            }
+            val ext = file.extension.lowercase()
+            if (ext !in ALLOWED_EXTENSIONS) continue
+            val canonical = runCatching { file.canonicalFile }.getOrNull() ?: continue
+            if (!isConfined(canonicalLogsDir, canonical)) continue
+            if (runCatching { Files.deleteIfExists(canonical.toPath()) }.getOrDefault(false)) {
+                deleted += 1
+            }
+        }
+        return deleted
     }
 
     private fun resolveSafeArchiveFile(baseName: String, format: LogArchiveFormat): File {
@@ -114,10 +318,30 @@ class OutputArchiver(
         return name
     }
 
-    private fun ensureConfined(canonicalLogsDir: File, target: File) {
+    private fun validateToolId(toolId: String): String {
+        require(TOOL_ID_REGEX.matches(toolId)) {
+            "Invalid toolId '$toolId': must match ^[a-zA-Z0-9_-]+$."
+        }
+        return toolId
+    }
+
+    private fun isConfined(canonicalLogsDir: File, target: File): Boolean {
         val prefix = canonicalLogsDir.path + File.separator
-        if (!target.path.startsWith(prefix)) {
+        return target.path.startsWith(prefix)
+    }
+
+    private fun ensureConfined(canonicalLogsDir: File, target: File) {
+        if (!isConfined(canonicalLogsDir, target)) {
             throw SecurityException("Archive path '${target.path}' escapes logs directory.")
+        }
+    }
+
+    private fun utf8ByteLength(ch: Char): Int {
+        val code = ch.code
+        return when {
+            code <= 0x7F -> 1
+            code <= 0x7FF -> 2
+            else -> 3
         }
     }
 
@@ -158,7 +382,12 @@ class OutputArchiver(
     }
 
     companion object {
+        const val DEFAULT_PREVIEW_MAX_BYTES: Int = 128 * 1024
+        const val DEFAULT_PREVIEW_MAX_LINES: Int = 1_500
+        private const val PREVIEW_READ_CHUNK_SIZE: Int = 4_096
         private val FILE_NAME_REGEX = Regex("^[a-zA-Z0-9._-]+$")
+        private val TOOL_ID_REGEX = Regex("^[a-zA-Z0-9_-]+$")
+        private val ALLOWED_EXTENSIONS = setOf("txt", "xml")
 
         /**
          * Escapes XML 1.0 special characters (`&`, `<`, `>`, `"`, `'`) and strips invalid XML

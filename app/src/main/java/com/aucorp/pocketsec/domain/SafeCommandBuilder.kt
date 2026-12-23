@@ -1,6 +1,7 @@
 package com.aucorp.pocketsec.domain
 
 import com.aucorp.pocketsec.core.ExecutionMode
+import com.aucorp.pocketsec.domain.model.InputFormat
 import com.aucorp.pocketsec.domain.model.ParameterType
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.model.ToolParameter
@@ -95,7 +96,9 @@ object SafeCommandBuilder {
 
                 ParameterType.TEXT, ParameterType.SELECT -> {
                     val text = extractString(parameter.id, rawValue)
-                    if (InputValidator.containsForbiddenCharacters(text)) {
+                    val allowAmpersand = parameter.type == ParameterType.TEXT &&
+                        InputValidator.inferFormat(parameter) == InputFormat.URL
+                    if (InputValidator.containsForbiddenCharacters(text, allowAmpersand = allowAmpersand)) {
                         throw CommandBuildException.InvalidInputException(
                             parameter.id,
                             "Input contains forbidden shell metacharacters or control characters."
