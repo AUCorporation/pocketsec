@@ -83,6 +83,7 @@ The following libraries declared in `app/build.gradle.kts` and `gradle/libs.vers
 | AndroidX Lifecycle Runtime KTX & Compose | `androidx.lifecycle:lifecycle-runtime-ktx:2.8.7`, `lifecycle-runtime-compose:2.8.7` | Apache-2.0 | https://developer.android.com/jetpack/androidx/releases/lifecycle |
 | AndroidX Activity Compose | `androidx.activity:activity-compose:1.9.3` | Apache-2.0 | https://developer.android.com/jetpack/androidx/releases/activity |
 | Jetpack Compose (UI, Graphics, Preview, Material 3, Icons Core) | `androidx.compose:compose-bom:2024.12.01` | Apache-2.0 | https://developer.android.com/jetpack/androidx/releases/compose |
+| AndroidX Graphics Path (`libandroidx.graphics.path.so`, transitive via Compose UI) | `androidx.graphics:graphics-path` | Apache-2.0 | https://developer.android.com/jetpack/androidx/releases/graphics |
 | Kotlin Standard Library | `org.jetbrains.kotlin` `2.0.21` | Apache-2.0 | https://github.com/JetBrains/kotlin |
 | Kotlinx Serialization JSON | `org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3` | Apache-2.0 | https://github.com/Kotlin/kotlinx.serialization |
 | Kotlinx Coroutines (Core & Android) | `org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0`, `kotlinx-coroutines-android:1.9.0` | Apache-2.0 | https://github.com/Kotlin/kotlinx.coroutines |

@@ -19,7 +19,10 @@ REQUIRED_LIBS_PER_ABI = (
     "libandroid-shmem.so",
 )
 OPTIONAL_ALLOWED_LIBS_PER_ABI = (
+    # Optional 32-bit PRoot loader (GPL-2.0-or-later) if provisioned
     "libproot_loader32.so",
+    # AndroidX Graphics Path JNI helper (Apache-2.0, transitive dependency of Jetpack Compose UI)
+    "libandroidx.graphics.path.so",
 )
 ALLOWED_LIBS_PER_ABI = frozenset(REQUIRED_LIBS_PER_ABI) | frozenset(OPTIONAL_ALLOWED_LIBS_PER_ABI)
 REQUIRED_ABIS = ("arm64-v8a", "armeabi-v7a")

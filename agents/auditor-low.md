@@ -12,7 +12,7 @@ Perform fast read-only checks before `auditor-high`:
    - Manifest `legal` block has verified `license_spdx` (allowlisted OSS SPDX or documented `LicenseRef-*`), live `https://` `upstream_url` and `license_url` with zero placeholders, and `distribution == "runtime_download"`.
    - Offline guides (`app/src/main/assets/guides/*.md`) are concise and original (no copied upstream manpages/docs).
    - Trademark & independence disclaimer remains intact in UI and documentation.
-   - APK native libraries under `lib/` strictly match the `scripts/verify_apk_proot.py` allowlist (`libproot.so`, `libproot_loader.so`, `libproot_loader32.so` if present, `libtalloc.so`, `libandroid-shmem.so`).
+   - APK native libraries under `lib/` strictly match the `scripts/verify_apk_proot.py` allowlist (`libproot.so`, `libproot_loader.so`, `libproot_loader32.so` if present, `libtalloc.so`, `libandroid-shmem.so`, and Jetpack Compose's Apache-2.0 `libandroidx.graphics.path.so`).
    - Root `THIRD_PARTY_LICENSES.md` and `app/src/main/assets/licenses/third_party_licenses.md` are up to date and byte-for-byte synchronized.
 
 ## Mandatory Skills
