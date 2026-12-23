@@ -194,6 +194,7 @@
     <string name="licenses_loading">Loading license notices…</string>
     <string name="licenses_load_error">Failed to load license notices: %1$s</string>
     <string name="licenses_section_bundled">Third-Party &amp; Bundled Notices</string>
+    <string name="licenses_full_texts_title">Full License Texts (Offline)</string>
     <string name="licenses_section_runtime">Runtime-Downloaded Modules (Dynamic Catalog)</string>
     <string name="licenses_runtime_empty">No runtime modules found in the catalog.</string>
     <string name="tool_legal_header">License &amp; Source</string>

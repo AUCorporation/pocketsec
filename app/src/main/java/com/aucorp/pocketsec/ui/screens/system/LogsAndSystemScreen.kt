@@ -63,6 +63,7 @@ import com.aucorp.pocketsec.core.device.DeviceProfile
 import com.aucorp.pocketsec.core.execution.LogPreviewResult
 import com.aucorp.pocketsec.core.execution.OutputArchiver
 import com.aucorp.pocketsec.core.execution.SavedLogInfo
+import com.aucorp.pocketsec.data.CatalogConstants
 import com.aucorp.pocketsec.data.CatalogRepository
 import com.aucorp.pocketsec.data.packages.StorageBreakdown
 import com.aucorp.pocketsec.data.settings.AppSettings
@@ -774,6 +775,16 @@ private fun OpenSourceLicensesDialog(
 ) {
     var payload by remember { mutableStateOf<LicensesPayload?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
+    var selectedLicenseFile by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val activeLicenseFile = selectedLicenseFile
+    if (activeLicenseFile != null) {
+        FullLicenseTextDialog(
+            catalogRepository = catalogRepository,
+            fileName = activeLicenseFile,
+            onDismiss = { selectedLicenseFile = null },
+        )
+    }
 
     LaunchedEffect(catalogRepository) {
         try {
@@ -843,6 +854,32 @@ private fun OpenSourceLicensesDialog(
                             key = { index, _ -> "md_$index" },
                         ) { _, block ->
                             LightweightMarkdownView(blocks = listOf(block))
+                        }
+                        item(key = "full_license_texts") {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.licenses_full_texts_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    for (fileName in CatalogConstants.BUNDLED_LICENSE_FILES) {
+                                        OutlinedButton(
+                                            onClick = { selectedLicenseFile = fileName },
+                                        ) {
+                                            Text(text = fileName.removeSuffix(".txt"))
+                                        }
+                                    }
+                                }
+                            }
                         }
                         item(key = "runtime_divider") {
                             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
@@ -915,6 +952,94 @@ private fun OpenSourceLicensesDialog(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(R.string.action_close))
+            }
+        },
+    )
+}
+
+@Composable
+private fun FullLicenseTextDialog(
+    catalogRepository: CatalogRepository,
+    fileName: String,
+    onDismiss: () -> Unit,
+) {
+    var lines by remember(fileName) { mutableStateOf<List<String>?>(null) }
+    var loadError by remember(fileName) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(catalogRepository, fileName) {
+        try {
+            val loadedLines = withContext(Dispatchers.IO) {
+                catalogRepository.loadBundledLicenseText(fileName)
+                    .replace("\r\n", "\n")
+                    .replace("\r", "\n")
+                    .split('\n')
+            }
+            lines = loadedLines
+            loadError = null
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            loadError = e.message ?: e::class.java.simpleName
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = fileName.removeSuffix(".txt")) },
+        text = {
+            val currentError = loadError
+            val currentLines = lines
+            when {
+                currentError != null -> {
+                    Text(
+                        text = stringResource(R.string.licenses_load_error, currentError),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+
+                currentLines == null -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator()
+                        Text(
+                            text = stringResource(R.string.licenses_loading),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 460.dp),
+                    ) {
+                        itemsIndexed(
+                            items = currentLines,
+                            key = { index, _ -> index },
+                        ) { _, line ->
+                            Text(
+                                text = line.ifEmpty { " " },
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }

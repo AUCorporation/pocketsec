@@ -688,12 +688,13 @@ fun ToolDetailScreen(
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
                                             text = stringResource(R.string.tool_legal_header),
                                             style = MaterialTheme.typography.titleSmall,
+                                            modifier = Modifier.weight(1f),
                                         )
                                         Surface(
                                             shape = MaterialTheme.shapes.extraSmall,

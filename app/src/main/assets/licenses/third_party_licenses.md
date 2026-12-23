@@ -8,7 +8,7 @@ This document lists all third-party native binaries redistributed inside the Poc
 
 To support Android 10+ W^X execution without root privileges, PocketSec bundles three SHA-256 verified native ELF components provisioned from official Termux packages via `scripts/fetch_proot_binaries.sh` into `app/src/main/jniLibs/<abi>/` (`arm64-v8a` and `armeabi-v7a`).
 
-### PRoot (`libproot.so`, `libproot_loader.so`)
+### PRoot (`libproot.so`, `libproot_loader.so`, and optional `libproot_loader32.so` if provisioned)
 
 - Version bundled: `5.1.107.105` (Termux packages `proot_5.1.107.105_aarch64.deb` and `proot_5.1.107.105_arm.deb`)
 - License: GPL-2.0-or-later (GNU General Public License v2.0 or later)
@@ -17,7 +17,7 @@ To support Android 10+ W^X execution without root privileges, PocketSec bundles 
 - Corresponding source archive (`v5.1.107.105`): https://github.com/termux/proot/archive/v5.1.107.105.zip
 - Termux PRoot repository: https://github.com/termux/proot
 - Upstream PRoot repository: https://github.com/proot-me/proot
-- License text: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+- Bundled offline license text: `licenses/GPL-2.0.txt` (online: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html)
 
 Notice: PRoot is free software; you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation; either version 2 of the License, or (at your option) any later version. PRoot is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. PocketSec invokes PRoot strictly as a separate OS process via `ProcessBuilder` and provides the corresponding source links above along with the build and packaging workflow in `scripts/fetch_proot_binaries.sh` and `docs/PROOT_PROVISIONING.md`.
 
@@ -29,7 +29,7 @@ Notice: PRoot is free software; you can redistribute it and/or modify it under t
 - Termux package recipe: https://github.com/termux/termux-packages/tree/master/packages/libtalloc
 - Corresponding source archive (`2.6.0`): https://www.samba.org/ftp/talloc/talloc-2.6.0.tar.gz
 - Upstream talloc homepage & repository: https://talloc.samba.org/ (https://github.com/samba-team/samba/tree/master/lib/talloc)
-- License text: https://www.gnu.org/licenses/lgpl-3.0.html
+- Bundled offline license texts: `licenses/LGPL-3.0.txt` and `licenses/GPL-3.0.txt` (online: https://www.gnu.org/licenses/lgpl-3.0.html and https://www.gnu.org/licenses/gpl-3.0.html)
 
 Notice: talloc is free software; you can redistribute it and/or modify it under the terms of the GNU Lesser General Public License as published by the Free Software Foundation; either version 3 of the License, or (at your option) any later version. talloc is dynamically linked as a shared library (`libtalloc.so`, SONAME rewritten via `patchelf` without altering functionality) alongside `libproot.so`.
 
@@ -88,7 +88,9 @@ The following libraries declared in `app/build.gradle.kts` and `gradle/libs.vers
 | Kotlinx Coroutines (Core & Android) | `org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0`, `kotlinx-coroutines-android:1.9.0` | Apache-2.0 | https://github.com/Kotlin/kotlinx.coroutines |
 | Apache Commons Compress | `org.apache.commons:commons-compress:1.27.1` | Apache-2.0 | https://commons.apache.org/proper/commons-compress/ |
 
-Apache License 2.0 full text: https://www.apache.org/licenses/LICENSE-2.0
+Bundled offline Apache License 2.0 full text: `licenses/Apache-2.0.txt` (online: https://www.apache.org/licenses/LICENSE-2.0)
+
+Note on verbatim notices: The BSD-3-Clause text above for `libandroid-shmem` is preserved verbatim from upstream `termux/libandroid-shmem` `v0.7` `LICENSE` (including its `{organization}` clause). Full verbatim copies of `GPL-2.0.txt`, `LGPL-3.0.txt`, `GPL-3.0.txt`, and `Apache-2.0.txt` are bundled offline in both repository `licenses/` and APK `assets/licenses/` and can be viewed offline inside the PocketSec app.
 
 ## 3. Runtime-Downloaded Modules & Trademark Notice
 

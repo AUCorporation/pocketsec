@@ -78,6 +78,13 @@ class CatalogRepository(
         return assetReader.readText(CatalogConstants.THIRD_PARTY_LICENSES_PATH)
     }
 
+    fun loadBundledLicenseText(fileName: String): String {
+        require(fileName in CatalogConstants.BUNDLED_LICENSE_FILES) {
+            "Unsupported or disallowed bundled license file '$fileName'."
+        }
+        return assetReader.readText("${CatalogConstants.LICENSES_DIR}$fileName")
+    }
+
     companion object {
         private val MODULE_ID_REGEX = Regex("^[a-z0-9-]+$")
         private val MANIFEST_PATH_REGEX = Regex("^catalog/[a-z0-9-]+\\.json$")
@@ -114,15 +121,21 @@ class CatalogRepository(
             require(legal.licenseSpdx.isNotBlank()) {
                 "Manifest '$moduleId' legal.license_spdx must not be blank."
             }
-            require(legal.upstreamUrl.startsWith(HTTPS_PREFIX) && legal.upstreamUrl.length > HTTPS_PREFIX.length) {
+            require(isValidHttpsUrl(legal.upstreamUrl)) {
                 "Manifest '$moduleId' legal.upstream_url must be a valid https:// URL."
             }
-            require(legal.licenseUrl.startsWith(HTTPS_PREFIX) && legal.licenseUrl.length > HTTPS_PREFIX.length) {
+            require(isValidHttpsUrl(legal.licenseUrl)) {
                 "Manifest '$moduleId' legal.license_url must be a valid https:// URL."
             }
             require(legal.distribution == LegalDistribution.RUNTIME_DOWNLOAD) {
                 "Manifest '$moduleId' legal.distribution must be runtime_download."
             }
+        }
+
+        private fun isValidHttpsUrl(url: String): Boolean {
+            return url.startsWith(HTTPS_PREFIX) &&
+                !url.any(Char::isWhitespace) &&
+                url.removePrefix(HTTPS_PREFIX).isNotBlank()
         }
 
         private const val HTTPS_PREFIX: String = "https://"

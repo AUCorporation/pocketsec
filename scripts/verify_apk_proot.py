@@ -69,6 +69,29 @@ def verify_extract_native_libs(apk_path: Path, errors: list[str]) -> None:
         print(f"Verified android:extractNativeLibs=true in {apk_path.name} via aapt2.")
 
 
+def verify_elf_entry(
+    zf: zipfile.ZipFile,
+    apk_name: str,
+    entry_name: str,
+    info: zipfile.ZipInfo,
+    errors: list[str],
+) -> None:
+    if info.file_size < MIN_ELF_BYTES:
+        errors.append(
+            f"{apk_name}: '{entry_name}' is unexpectedly small ({info.file_size} bytes)"
+        )
+    if info.compress_type != zipfile.ZIP_DEFLATED:
+        errors.append(
+            f"{apk_name}: '{entry_name}' compress_type={info.compress_type} (expected ZIP_DEFLATED from useLegacyPackaging=true)"
+        )
+    with zf.open(info, "r") as handle:
+        header = handle.read(4)
+    if header != ELF_MAGIC:
+        errors.append(
+            f"{apk_name}: '{entry_name}' is not a valid ELF binary (magic={header!r})"
+        )
+
+
 def verify_apk(apk_path: Path) -> int:
     if not apk_path.is_file():
         print(f"ERROR: APK file not found: {apk_path}", file=sys.stderr)
@@ -82,27 +105,11 @@ def verify_apk(apk_path: Path) -> int:
         for abi in REQUIRED_ABIS:
             for lib_name in REQUIRED_LIBS_PER_ABI:
                 entry_name = f"lib/{abi}/{lib_name}"
-                info = entries.get(entry_name)
-                if info is None:
+                if entry_name not in entries:
                     errors.append(f"{apk_path.name}: missing required native binary '{entry_name}'")
-                    continue
-                if info.file_size < MIN_ELF_BYTES:
-                    errors.append(
-                        f"{apk_path.name}: '{entry_name}' is unexpectedly small ({info.file_size} bytes)"
-                    )
-                if info.compress_type != zipfile.ZIP_DEFLATED:
-                    errors.append(
-                        f"{apk_path.name}: '{entry_name}' compress_type={info.compress_type} (expected ZIP_DEFLATED from useLegacyPackaging=true)"
-                    )
-                with zf.open(info, "r") as handle:
-                    header = handle.read(4)
-                if header != ELF_MAGIC:
-                    errors.append(
-                        f"{apk_path.name}: '{entry_name}' is not a valid ELF binary (magic={header!r})"
-                    )
 
-        # Enforce strict native-binary allowlist under lib/ so no undocumented third-party .so
-        # can be bundled into the APK without legal review and THIRD_PARTY_LICENSES.md updates.
+        # Enforce strict native-binary allowlist AND ELF/W^X validation for every file under lib/
+        # (including optional allowlisted libraries such as libproot_loader32.so when present).
         discovered_libs = 0
         for entry_name, info in sorted(entries.items()):
             if not entry_name.startswith("lib/") or info.is_dir():
@@ -128,6 +135,8 @@ def verify_apk(apk_path: Path) -> int:
                     f"THIRD_PARTY_LICENSES.md and app/src/main/assets/licenses/third_party_licenses.md, "
                     f"and add it to ALLOWED_LIBS_PER_ABI before bundling."
                 )
+                continue
+            verify_elf_entry(zf, apk_path.name, entry_name, info, errors)
 
     verify_extract_native_libs(apk_path, errors)
 
