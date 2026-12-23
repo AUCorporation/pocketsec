@@ -1,0 +1,389 @@
+package com.aucorp.pocketsec.ui.form
+
+import com.aucorp.pocketsec.core.ExecutionMode
+import com.aucorp.pocketsec.domain.CommandBuildException
+import com.aucorp.pocketsec.domain.SafeCommandBuilder
+import com.aucorp.pocketsec.domain.model.ParameterType
+import com.aucorp.pocketsec.domain.model.ResourceImpact
+import com.aucorp.pocketsec.domain.model.ToolManifest
+import com.aucorp.pocketsec.domain.model.ToolParameter
+import com.aucorp.pocketsec.domain.model.ToolPreset
+import kotlinx.serialization.json.booleanOrNull
+
+/**
+ * Live command preview state produced exclusively through [SafeCommandBuilder].
+ */
+sealed interface CommandPreview {
+    data class Ready(
+        val argv: List<String>,
+        val displayCommand: String,
+    ) : CommandPreview
+
+    data class Invalid(
+        val message: String,
+    ) : CommandPreview
+}
+
+/**
+ * Warning metadata shown when a high-impact parameter is active.
+ */
+data class HighImpactWarning(
+    val parameterId: String,
+    val baseWarning: String,
+    val includeLowRamAdvisory: Boolean,
+)
+
+/**
+ * One-shot UI effects emitted by [ToolFormStateReducer].
+ */
+sealed interface FormEffect {
+    data class ShowRootRequiredSnackbar(
+        val parameterLabel: String,
+    ) : FormEffect
+}
+
+/**
+ * Immutable state backing the dynamic tool execution form.
+ */
+data class ToolFormState(
+    val manifest: ToolManifest,
+    val values: Map<String, Any>,
+    val executionMode: ExecutionMode,
+    val isLowRamDevice: Boolean,
+    val preview: CommandPreview,
+    val activeHighImpactWarnings: Map<String, HighImpactWarning>,
+)
+
+/**
+ * Result of reducing a single form event.
+ */
+data class ReductionResult(
+    val state: ToolFormState,
+    val effects: List<FormEffect> = emptyList(),
+)
+
+/**
+ * Pure JVM-testable state reducer for declarative [ToolManifest] forms.
+ *
+ * All command previews are generated via [SafeCommandBuilder] so the live preview
+ * and actual execution argument vector can never diverge.
+ */
+class ToolFormStateReducer(
+    private val commandBuilder: SafeCommandBuilder = SafeCommandBuilder,
+) {
+
+    fun initialState(
+        manifest: ToolManifest,
+        executionMode: ExecutionMode,
+        isLowRamDevice: Boolean,
+    ): ToolFormState {
+        val defaults = LinkedHashMap<String, Any>()
+        for (parameter in manifest.parameters) {
+            if (parameter.type == ParameterType.TOGGLE) {
+                defaults[parameter.id] = false
+            }
+        }
+        return recomputeState(
+            manifest = manifest,
+            values = defaults,
+            executionMode = executionMode,
+            isLowRamDevice = isLowRamDevice,
+        )
+    }
+
+    fun onToggleChanged(
+        state: ToolFormState,
+        paramId: String,
+        enabled: Boolean,
+    ): ReductionResult {
+        val parameter = state.manifest.findParameter(paramId) ?: return ReductionResult(state)
+        if (parameter.type != ParameterType.TOGGLE) return ReductionResult(state)
+
+        if (enabled && parameter.requiresRoot && state.executionMode != ExecutionMode.ROOT) {
+            return ReductionResult(
+                state = state,
+                effects = listOf(FormEffect.ShowRootRequiredSnackbar(parameter.label)),
+            )
+        }
+
+        val updated = LinkedHashMap(state.values)
+        updated[paramId] = enabled
+        if (enabled) {
+            clearConflicts(state.manifest, updated, paramId)
+        }
+
+        return ReductionResult(
+            state = recomputeState(
+                manifest = state.manifest,
+                values = updated,
+                executionMode = state.executionMode,
+                isLowRamDevice = state.isLowRamDevice,
+            )
+        )
+    }
+
+    fun onTextChanged(
+        state: ToolFormState,
+        paramId: String,
+        text: String,
+    ): ReductionResult {
+        val parameter = state.manifest.findParameter(paramId) ?: return ReductionResult(state)
+        if (parameter.type != ParameterType.TEXT && parameter.type != ParameterType.NUMBER) {
+            return ReductionResult(state)
+        }
+
+        if (text.isNotBlank() && parameter.requiresRoot && state.executionMode != ExecutionMode.ROOT) {
+            return ReductionResult(
+                state = state,
+                effects = listOf(FormEffect.ShowRootRequiredSnackbar(parameter.label)),
+            )
+        }
+
+        val updated = LinkedHashMap(state.values)
+        if (text.isBlank()) {
+            updated.remove(paramId)
+        } else {
+            updated[paramId] = text
+            clearConflicts(state.manifest, updated, paramId)
+        }
+
+        return ReductionResult(
+            state = recomputeState(
+                manifest = state.manifest,
+                values = updated,
+                executionMode = state.executionMode,
+                isLowRamDevice = state.isLowRamDevice,
+            )
+        )
+    }
+
+    fun onSelectChanged(
+        state: ToolFormState,
+        paramId: String,
+        option: String?,
+    ): ReductionResult {
+        val parameter = state.manifest.findParameter(paramId) ?: return ReductionResult(state)
+        if (parameter.type != ParameterType.SELECT) return ReductionResult(state)
+
+        if (!option.isNullOrBlank() && parameter.requiresRoot && state.executionMode != ExecutionMode.ROOT) {
+            return ReductionResult(
+                state = state,
+                effects = listOf(FormEffect.ShowRootRequiredSnackbar(parameter.label)),
+            )
+        }
+
+        val updated = LinkedHashMap(state.values)
+        if (option.isNullOrBlank()) {
+            updated.remove(paramId)
+        } else {
+            updated[paramId] = option
+            clearConflicts(state.manifest, updated, paramId)
+        }
+
+        return ReductionResult(
+            state = recomputeState(
+                manifest = state.manifest,
+                values = updated,
+                executionMode = state.executionMode,
+                isLowRamDevice = state.isLowRamDevice,
+            )
+        )
+    }
+
+    fun onApplyPreset(
+        state: ToolFormState,
+        preset: ToolPreset,
+    ): ReductionResult {
+        val updated = LinkedHashMap<String, Any>()
+        val effects = mutableListOf<FormEffect>()
+
+        // Start from clean defaults, keeping any existing required positional text
+        // (such as target host) if the preset does not override it.
+        for (parameter in state.manifest.parameters) {
+            when {
+                parameter.required && parameter.flag == null && parameter.type == ParameterType.TEXT -> {
+                    val existing = state.values[parameter.id] as? String
+                    if (!existing.isNullOrBlank() && parameter.id !in preset.values) {
+                        updated[parameter.id] = existing
+                    }
+                }
+                parameter.type == ParameterType.TOGGLE -> {
+                    updated[parameter.id] = false
+                }
+            }
+        }
+
+        for ((paramId, primitive) in preset.values) {
+            val parameter = state.manifest.findParameter(paramId) ?: continue
+            val isActivating = when (parameter.type) {
+                ParameterType.TOGGLE -> primitive.booleanOrNull == true
+                ParameterType.TEXT, ParameterType.SELECT, ParameterType.NUMBER -> primitive.content.isNotBlank()
+            }
+
+            if (isActivating && parameter.requiresRoot && state.executionMode != ExecutionMode.ROOT) {
+                effects.add(FormEffect.ShowRootRequiredSnackbar(parameter.label))
+                continue
+            }
+
+            when (parameter.type) {
+                ParameterType.TOGGLE -> {
+                    val enabled = primitive.booleanOrNull ?: continue
+                    updated[paramId] = enabled
+                    if (enabled) {
+                        clearConflicts(state.manifest, updated, paramId)
+                    }
+                }
+                ParameterType.TEXT, ParameterType.SELECT, ParameterType.NUMBER -> {
+                    val content = primitive.content
+                    if (content.isBlank()) {
+                        updated.remove(paramId)
+                    } else {
+                        updated[paramId] = content
+                        clearConflicts(state.manifest, updated, paramId)
+                    }
+                }
+            }
+        }
+
+        return ReductionResult(
+            state = recomputeState(
+                manifest = state.manifest,
+                values = updated,
+                executionMode = state.executionMode,
+                isLowRamDevice = state.isLowRamDevice,
+            ),
+            effects = effects,
+        )
+    }
+
+    fun onExecutionModeChanged(
+        state: ToolFormState,
+        newMode: ExecutionMode,
+    ): ReductionResult {
+        if (newMode == state.executionMode) return ReductionResult(state)
+
+        val updated = LinkedHashMap(state.values)
+        if (newMode != ExecutionMode.ROOT) {
+            for (parameter in state.manifest.parameters) {
+                if (parameter.requiresRoot) {
+                    clearParameter(updated, parameter)
+                }
+            }
+        }
+
+        return ReductionResult(
+            state = recomputeState(
+                manifest = state.manifest,
+                values = updated,
+                executionMode = newMode,
+                isLowRamDevice = state.isLowRamDevice,
+            )
+        )
+    }
+
+    private fun recomputeState(
+        manifest: ToolManifest,
+        values: Map<String, Any>,
+        executionMode: ExecutionMode,
+        isLowRamDevice: Boolean,
+    ): ToolFormState {
+        val preview = try {
+            val argv = commandBuilder.build(manifest, values, executionMode)
+            CommandPreview.Ready(
+                argv = argv,
+                displayCommand = formatDisplayCommand(argv),
+            )
+        } catch (exception: CommandBuildException) {
+            CommandPreview.Invalid(
+                message = exception.message ?: "Invalid command configuration.",
+            )
+        }
+
+        val warnings = LinkedHashMap<String, HighImpactWarning>()
+        for (parameter in manifest.parameters) {
+            if (parameter.resourceImpact != ResourceImpact.HIGH) continue
+            if (isParameterActive(parameter, values[parameter.id])) {
+                warnings[parameter.id] = HighImpactWarning(
+                    parameterId = parameter.id,
+                    baseWarning = parameter.warningText ?: DEFAULT_HIGH_IMPACT_WARNING,
+                    includeLowRamAdvisory = isLowRamDevice,
+                )
+            }
+        }
+
+        return ToolFormState(
+            manifest = manifest,
+            values = values.toMap(),
+            executionMode = executionMode,
+            isLowRamDevice = isLowRamDevice,
+            preview = preview,
+            activeHighImpactWarnings = warnings,
+        )
+    }
+
+    private fun clearConflicts(
+        manifest: ToolManifest,
+        values: MutableMap<String, Any>,
+        activatedParamId: String,
+    ) {
+        val conflictingIds = findBidirectionalConflicts(manifest, activatedParamId)
+        for (conflictId in conflictingIds) {
+            val conflictingParam = manifest.findParameter(conflictId) ?: continue
+            clearParameter(values, conflictingParam)
+        }
+    }
+
+    private fun findBidirectionalConflicts(
+        manifest: ToolManifest,
+        paramId: String,
+    ): Set<String> {
+        val conflicts = LinkedHashSet<String>()
+        val targetParam = manifest.findParameter(paramId)
+        if (targetParam != null) {
+            conflicts.addAll(targetParam.conflictsWith)
+        }
+        for (other in manifest.parameters) {
+            if (other.id != paramId && paramId in other.conflictsWith) {
+                conflicts.add(other.id)
+            }
+        }
+        return conflicts
+    }
+
+    private fun clearParameter(
+        values: MutableMap<String, Any>,
+        parameter: ToolParameter,
+    ) {
+        if (parameter.type == ParameterType.TOGGLE) {
+            values[parameter.id] = false
+        } else {
+            values.remove(parameter.id)
+        }
+    }
+
+    private fun isParameterActive(
+        parameter: ToolParameter,
+        value: Any?,
+    ): Boolean = when (parameter.type) {
+        ParameterType.TOGGLE -> value as? Boolean == true
+        ParameterType.TEXT, ParameterType.SELECT, ParameterType.NUMBER ->
+            (value as? String)?.isNotBlank() == true
+    }
+
+    private fun ToolManifest.findParameter(paramId: String): ToolParameter? =
+        parameters.firstOrNull { it.id == paramId }
+
+    private fun formatDisplayCommand(argv: List<String>): String =
+        argv.joinToString(separator = " ") { token ->
+            if (token.any(Char::isWhitespace)) {
+                "'${token.replace("'", "'\\''")}'"
+            } else {
+                token
+            }
+        }
+
+    companion object {
+        const val DEFAULT_HIGH_IMPACT_WARNING: String =
+            "This option may increase battery, CPU, memory, or network usage."
+    }
+}
