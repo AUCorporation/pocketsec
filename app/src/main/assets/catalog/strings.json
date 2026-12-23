@@ -16,7 +16,13 @@
       "id": "file_path",
       "label": "Binary File Path",
       "type": "text",
-      "input_format": "wordlist_path",
+      "input_format": "file_path",
+      "file_picker": {
+        "mode": "ephemeral",
+        "mime_types": [
+          "*/*"
+        ]
+      },
       "required": true,
       "placeholder": "/work/challenge.bin",
       "description": "Path to the binary or file to scan inside /work/ or /usr/share/wordlists/."

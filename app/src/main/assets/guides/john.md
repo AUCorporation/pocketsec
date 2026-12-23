@@ -3,6 +3,8 @@
 ## Overview
 John the Ripper (`john`) is an offline password hash cracking tool. It tests candidate passwords from a wordlist or brute-force rules against hash files captured in authorized CTF labs.
 
+Tap **Pick File** on Hash File to import an auto-cleaned temporary copy under `/work/.ephemeral/`. Tap **Pick File** on Wordlist to save or select a reusable wordlist from **Saved Wordlists** (`/work/wordlists/user/`).
+
 ## Key Flags
 - **`--wordlist <path>` (Wordlist):** Dictionary file of candidate passwords (conflicts with `--incremental`).
 - **`--incremental` (Brute-Force):** Exhaustive character-by-character cracking (**high resource impact** on phone CPU and battery).

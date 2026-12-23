@@ -3,6 +3,8 @@
 ## Overview
 ffuf (Fuzz Faster U Fool) is a fast web fuzzer written in Go. It replaces the `FUZZ` keyword in a URL with entries from a wordlist to discover hidden directories, files, and endpoints.
 
+Tap **Pick File** on the Wordlist field to import and reuse a custom wordlist from **Saved Wordlists** (`/work/wordlists/user/`), or use the bundled lists under `/usr/share/wordlists/`.
+
 ## Key Flags
 - **`-u <url>` (Target URL):** Target HTTP/HTTPS URL containing `FUZZ` where wordlist entries are substituted.
 - **`-w <path>` (Wordlist):** Path to a wordlist inside `/usr/share/wordlists/` or `/work/`.

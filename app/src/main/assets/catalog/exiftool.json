@@ -16,7 +16,15 @@
       "id": "file_path",
       "label": "File Path",
       "type": "text",
-      "input_format": "wordlist_path",
+      "input_format": "file_path",
+      "file_picker": {
+        "mode": "ephemeral",
+        "mime_types": [
+          "image/*",
+          "application/pdf",
+          "*/*"
+        ]
+      },
       "required": true,
       "placeholder": "/work/sample.jpg",
       "description": "Path to the file to inspect inside /work/ or /usr/share/wordlists/."

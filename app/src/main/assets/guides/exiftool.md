@@ -3,6 +3,8 @@
 ## Overview
 ExifTool reads metadata embedded inside images, PDFs, audio files, and office documents. In forensics CTFs, flags, GPS coordinates, author names, and hints are often hidden inside metadata tags.
 
+Tap **Pick File** to import a target image, PDF, or document from your phone; PocketSec copies it to an auto-cleaned temporary path under `/work/.ephemeral/`.
+
 ## Key Flags
 - **`-a` (All Tags):** Shows duplicate tags that ExifTool would otherwise hide.
 - **`-s` (Short Tag Names):** Displays compact internal tag names instead of verbose labels.

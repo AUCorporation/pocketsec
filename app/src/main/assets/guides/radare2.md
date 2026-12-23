@@ -3,6 +3,8 @@
 ## Overview
 radare2 (`r2`) is a lightweight reverse engineering framework for inspecting binaries, functions, imports, and data strings. On mobile devices, pairing `-q` (quiet) with `-c` (single command) gives fast, clean output without heavy interactive overhead.
 
+Tap **Pick File** to import an executable from your device; PocketSec stages it as an auto-cleaned temporary copy under `/work/.ephemeral/`.
+
 ## Key Flags
 - **`-A` (Auto-Analyze):** Detects functions and cross-references (**high resource impact** on large binaries; conflicts with `-n`).
 - **`-n` (No Analysis):** Opens the file quickly without loading headers or analyzing code (conflicts with `-A`).

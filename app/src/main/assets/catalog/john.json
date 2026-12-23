@@ -16,7 +16,15 @@
       "id": "hash_file",
       "label": "Hash File Path",
       "type": "text",
-      "input_format": "wordlist_path",
+      "input_format": "file_path",
+      "file_picker": {
+        "mode": "ephemeral",
+        "mime_types": [
+          "text/plain",
+          "application/octet-stream",
+          "*/*"
+        ]
+      },
       "required": true,
       "placeholder": "/work/hashes.txt",
       "description": "Path to the file containing password hashes under /work/ or /usr/share/wordlists/."
@@ -27,6 +35,14 @@
       "flag": "--wordlist",
       "type": "text",
       "input_format": "wordlist_path",
+      "file_picker": {
+        "mode": "persistent_wordlist",
+        "mime_types": [
+          "text/plain",
+          "application/octet-stream",
+          "*/*"
+        ]
+      },
       "conflicts_with": [
         "incremental"
       ],

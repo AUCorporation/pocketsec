@@ -128,11 +128,37 @@
               "ip_or_host",
               "port_range",
               "url",
+              "file_path",
               "wordlist_path",
               "network_interface",
               "integer",
               "generic"
             ]
+          },
+          "file_picker": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "mode",
+              "mime_types"
+            ],
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "ephemeral",
+                  "persistent_wordlist"
+                ]
+              },
+              "mime_types": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9*][a-zA-Z0-9.+-]*/[a-zA-Z0-9*][a-zA-Z0-9.+_-]*$"
+                }
+              }
+            }
           },
           "default_value": {
             "type": [

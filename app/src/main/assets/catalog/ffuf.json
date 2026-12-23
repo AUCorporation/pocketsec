@@ -42,6 +42,14 @@
       "flag": "-w",
       "type": "text",
       "input_format": "wordlist_path",
+      "file_picker": {
+        "mode": "persistent_wordlist",
+        "mime_types": [
+          "text/plain",
+          "application/octet-stream",
+          "*/*"
+        ]
+      },
       "required": true,
       "placeholder": "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt",
       "description": "Path to a wordlist inside /usr/share/wordlists/ or /work/."

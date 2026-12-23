@@ -3,6 +3,8 @@
 ## Overview
 `strings` (from GNU `binutils`) scans binary files and prints sequences of readable text characters. It is one of the fastest first checks in reverse engineering and forensics CTF challenges.
 
+Tap **Pick File** to import a binary from your device; PocketSec stages it as an auto-cleaned temporary copy under `/work/.ephemeral/`.
+
 ## Key Flags
 - **`-n <len>` (Minimum Length):** Ignores character runs shorter than `<len>` (default is `4`).
 - **`-a` (All Sections):** Scans the entire file instead of only initialized data segments.

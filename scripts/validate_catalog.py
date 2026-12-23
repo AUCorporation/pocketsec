@@ -202,6 +202,21 @@ def main() -> int:
                         errors.append(
                             f"{rel_manifest}: parameter '{pid}' default_value must be numeric for number"
                         )
+                if "file_picker" in param and param["file_picker"] is not None:
+                    if param.get("type") != "text":
+                        errors.append(
+                            f"{rel_manifest}: parameter '{pid}' file_picker is only valid for type 'text'"
+                        )
+                    picker_mode = param["file_picker"].get("mode")
+                    fmt = param.get("input_format")
+                    if picker_mode == "ephemeral" and fmt not in ("file_path", "wordlist_path"):
+                        errors.append(
+                            f"{rel_manifest}: parameter '{pid}' ephemeral file_picker requires input_format 'file_path'"
+                        )
+                    if picker_mode == "persistent_wordlist" and fmt != "wordlist_path":
+                        errors.append(
+                            f"{rel_manifest}: parameter '{pid}' persistent_wordlist file_picker requires input_format 'wordlist_path'"
+                        )
                 for conflict_id in param.get("conflicts_with", []) or []:
                     if conflict_id == pid:
                         errors.append(f"{rel_manifest}: parameter '{pid}' conflicts with itself")

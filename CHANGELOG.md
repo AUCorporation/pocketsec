@@ -4,6 +4,19 @@ All notable changes to **PocketSec** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - Unreleased
+
+### Added
+- **Zero-Permission Android SAF File Picker (`OpenDocument`):** Added manifest-driven `file_picker` support (`ephemeral` and `persistent_wordlist` modes) using `ActivityResultContracts.OpenDocument` without adding any new Android permissions (`INTERNET` only).
+- **Safe Streaming File Importer & Auto-Cleanup:** Added `SafeFileImporter` and `WorkspaceFileRepository` with 8 KiB streaming copy, hard `50 MiB` size cap with immediate partial-file cleanup, strict filename sanitization, and `canonicalPath` confinement.
+- **Ephemeral Target Policy (`exiftool`, `strings`, `radare2`, `john` hash file):** Imports target files into `/work/.ephemeral/<tool_id>/`, automatically clearing previous files for that tool on replacement and wiping all stale ephemeral files on app startup.
+- **Persistent Managed Wordlists (`ffuf`, `john`):** Imports custom wordlists into `/work/wordlists/user/` with collision-safe naming, lists both bundled (`ctf-mini-wordlists`) and user-imported wordlists inline under the form field with one-tap selection and user-wordlist deletion, and includes them in `StorageUsageCalculator` and `Reset Alpine Environment`.
+- **Dedicated `file_path` Validation:** Added `InputFormat.FILE_PATH` strictly confined under `/work/` with full injection-matrix and importer unit test coverage.
+
+### Changed
+- Bumped Android `versionCode` to `3` and `versionName` to `"0.1.2"`.
+- Updated `exiftool`, `strings`, `radare2`, `ffuf`, and `john` manifests and offline guides with file picker metadata and usage notes.
+
 ## [0.1.1] - 2026-12-23
 
 ### Added
