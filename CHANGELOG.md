@@ -4,7 +4,7 @@ All notable changes to **PocketSec** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.0] - Unreleased (Release Candidate)
+## [0.1.0] - 2026-12-23
 
 ### Added
 - **Foundation & CI/CD:** Gradle Kotlin DSL (`minSdk = 26`, `targetSdk = 35`, `arm64-v8a` and `armeabi-v7a`), Material You Monochrome Adaptive Icon (geometric shield + `>_`), SHA-256 verified Gradle 8.11.1 wrapper, catalog JSON schema (`schemas/module.schema.json`), automated GitHub Actions CI (`android-ci.yml`), and signed Obtainium-compatible release pipeline (`release.yml`).
