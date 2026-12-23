@@ -13,7 +13,9 @@ import com.aucorp.pocketsec.domain.ModuleCategory
 import com.aucorp.pocketsec.domain.model.ArchiveFormat
 import com.aucorp.pocketsec.domain.model.ArtifactSpec
 import com.aucorp.pocketsec.domain.model.InstallSource
+import com.aucorp.pocketsec.domain.model.LegalDistribution
 import com.aucorp.pocketsec.domain.model.ModuleArtifacts
+import com.aucorp.pocketsec.domain.model.ModuleLegal
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -109,6 +111,7 @@ class ModulePackageManagerTest {
             ),
             estimatedSizeMb = 4.0,
             guidePath = "guides/ffuf.md",
+            legal = TEST_LEGAL,
             parameters = emptyList(),
         )
 
@@ -151,6 +154,7 @@ class ModulePackageManagerTest {
             packages = listOf("sqlmap"),
             estimatedSizeMb = 12.0,
             guidePath = "guides/sqlmap.md",
+            legal = TEST_LEGAL,
             parameters = emptyList(),
         )
 
@@ -207,6 +211,7 @@ class ModulePackageManagerTest {
             ),
             estimatedSizeMb = 1.0,
             guidePath = "guides/ctf-mini-wordlists.md",
+            legal = TEST_LEGAL,
             parameters = emptyList(),
         )
 
@@ -257,6 +262,7 @@ class ModulePackageManagerTest {
             ),
             estimatedSizeMb = 1.0,
             guidePath = "guides/tool.md",
+            legal = TEST_LEGAL,
             parameters = emptyList(),
         )
 
@@ -341,5 +347,14 @@ class ModulePackageManagerTest {
             }
         }
         return out.toByteArray()
+    }
+
+    private companion object {
+        val TEST_LEGAL = ModuleLegal(
+            licenseSpdx = "MIT",
+            upstreamUrl = "https://example.org/upstream",
+            licenseUrl = "https://example.org/license",
+            distribution = LegalDistribution.RUNTIME_DOWNLOAD,
+        )
     }
 }

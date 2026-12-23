@@ -4,6 +4,15 @@ All notable changes to **PocketSec** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Mandatory Manifest `legal` Metadata Schema:** Extended `schemas/module.schema.json` and `ToolManifest` (`ModuleLegal`, `LegalDistribution.RUNTIME_DOWNLOAD`) with required `license_spdx`, `upstream_url`, `license_url`, `distribution`, and optional `attribution` fields, populated with upstream-verified metadata across all 15 MVP module manifests.
+- **Automated CI Legal Compliance Gates:** Strengthened `scripts/validate_catalog.py` to enforce SPDX allowlist validation, `distribution == "runtime_download"`, HTTPS-only upstream/license URLs, and forbidden placeholder rejection; hardened `scripts/verify_apk_proot.py` with a strict APK `lib/` `.so` allowlist blocking undocumented bundled native libraries.
+- **Static & Synced Third-Party Licenses (`THIRD_PARTY_LICENSES.md`):** Added root `THIRD_PARTY_LICENSES.md` and synchronized offline asset `app/src/main/assets/licenses/third_party_licenses.md` documenting bundled `PRoot` (`GPL-2.0-or-later`), `talloc` (`LGPL-3.0-or-later`), `libandroid-shmem` (`BSD-3-Clause` verbatim text), Android/Kotlin `Apache-2.0` dependencies, and runtime-downloaded module & trademark notices.
+- **In-App About & Dynamic Open Source Licenses UI:** Added an **About & Open Source Licenses** card in `Logs & System` (displaying `BuildConfig.VERSION_NAME`, MIT license, trademark disclaimer, and an offline Material 3 dialog combining `third_party_licenses.md` via `LightweightMarkdownView` with a dynamic per-module license list from `CatalogRepository`) and a concise license/runtime-download footer in `ToolDetailScreen` `Quick Guide`.
+- **Unit Tests & Permanent Agent Legal Audit Rules:** Added `ThirdPartyLicensesTest` (sync and required section checks), expanded `CatalogRepositoryTest` to validate `legal` metadata across all 15/15 manifests, and codified legal audit gates in `agents/catalog-docs.md`, `.agents/skills/tool-manifest-and-guides/SKILL.md`, `agents/auditor-low.md`, and `agents/auditor-high.md`.
+
 ## [0.1.2] - 2026-12-23
 
 ### Added

@@ -3,9 +3,11 @@ package com.aucorp.pocketsec.data
 import com.aucorp.pocketsec.core.ExecutionMode
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
 import com.aucorp.pocketsec.domain.model.InputFormat
+import com.aucorp.pocketsec.domain.model.LegalDistribution
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.validator.InputValidator
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -40,6 +42,24 @@ class CatalogRepositoryTest {
             assertEquals(entry.name, manifest.name)
             assertEquals(entry.category, manifest.category)
 
+            assertTrue(
+                "Manifest '${manifest.id}' must define non-blank legal.license_spdx",
+                manifest.legal.licenseSpdx.isNotBlank(),
+            )
+            assertEquals(
+                "Manifest '${manifest.id}' must use runtime_download legal distribution",
+                LegalDistribution.RUNTIME_DOWNLOAD,
+                manifest.legal.distribution,
+            )
+            assertTrue(
+                "Manifest '${manifest.id}' legal.upstream_url must start with https://",
+                manifest.legal.upstreamUrl.startsWith("https://"),
+            )
+            assertTrue(
+                "Manifest '${manifest.id}' legal.license_url must start with https://",
+                manifest.legal.licenseUrl.startsWith("https://"),
+            )
+
             val guide = repository.loadGuide(manifest.guidePath)
             assertTrue("Guide for '${manifest.id}' must not be blank", guide.isNotBlank())
             assertTrue(
@@ -71,6 +91,76 @@ class CatalogRepositoryTest {
         }
 
         assertTrue("Expected >= 30 total presets validated across 15 tools", totalPresetsValidated >= 30)
+    }
+
+    @Test
+    fun loadAllManifestsReturnsAll15WithValidLegalMetadata() {
+        val index = repository.loadIndex()
+        val manifests = repository.loadAllManifests()
+
+        assertEquals(15, manifests.size)
+        assertEquals(index.modules.map { it.id }, manifests.map { it.id })
+
+        for (manifest in manifests) {
+            assertTrue(
+                "Manifest '${manifest.id}' must define non-blank legal.license_spdx",
+                manifest.legal.licenseSpdx.isNotBlank(),
+            )
+            assertEquals(LegalDistribution.RUNTIME_DOWNLOAD, manifest.legal.distribution)
+            assertTrue(
+                "Manifest '${manifest.id}' legal.upstream_url must start with https://",
+                manifest.legal.upstreamUrl.startsWith("https://"),
+            )
+            assertTrue(
+                "Manifest '${manifest.id}' legal.license_url must start with https://",
+                manifest.legal.licenseUrl.startsWith("https://"),
+            )
+        }
+    }
+
+    @Test
+    fun loadManifestRejectsInvalidLegalMetadata() {
+        fun repoWithManifest(legalJson: String): CatalogRepository {
+            val manifestJson = """
+                {
+                  "id": "demo",
+                  "name": "Demo",
+                  "category": "network",
+                  "binary": "demo",
+                  "install_source": "alpine_apk",
+                  "estimated_size_mb": 1.0,
+                  "guide_path": "guides/demo.md",
+                  "legal": $legalJson,
+                  "parameters": []
+                }
+            """.trimIndent()
+            return CatalogRepository(
+                assetReader = object : AssetReader {
+                    override fun readText(assetPath: String): String = manifestJson
+                }
+            )
+        }
+
+        // Blank license_spdx
+        assertThrows(IllegalArgumentException::class.java) {
+            repoWithManifest(
+                """{"license_spdx":"   ","upstream_url":"https://example.org","license_url":"https://example.org/LICENSE","distribution":"runtime_download"}"""
+            ).loadManifest("demo")
+        }
+
+        // Non-HTTPS upstream_url
+        assertThrows(IllegalArgumentException::class.java) {
+            repoWithManifest(
+                """{"license_spdx":"MIT","upstream_url":"http://example.org","license_url":"https://example.org/LICENSE","distribution":"runtime_download"}"""
+            ).loadManifest("demo")
+        }
+
+        // Non-HTTPS license_url
+        assertThrows(IllegalArgumentException::class.java) {
+            repoWithManifest(
+                """{"license_spdx":"MIT","upstream_url":"https://example.org","license_url":"http://example.org/LICENSE","distribution":"runtime_download"}"""
+            ).loadManifest("demo")
+        }
     }
 
     private fun buildRequiredOverrides(

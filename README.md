@@ -89,3 +89,9 @@ PocketSec executes tool forms exclusively through `SafeCommandBuilder` argument 
 
 ## License
 PocketSec is licensed under the **MIT License**. See [LICENSE](LICENSE) for the full license text.
+
+### Third-Party Components & Trademark Notice
+See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for complete third-party license notices, copyright statements, and corresponding source links:
+- **Bundled Native Binaries (in APK):** `PRoot` (`libproot.so`, `libproot_loader.so`, **GPL-2.0-or-later**), `talloc` (`libtalloc.so`, **LGPL-3.0-or-later**), and `libandroid-shmem` (`libandroid-shmem.so`, **BSD-3-Clause**), provisioned via `scripts/fetch_proot_binaries.sh` and strictly allowlisted in CI by `scripts/verify_apk_proot.py`.
+- **Android / Kotlin Libraries:** Jetpack/Compose, Kotlin, `kotlinx.serialization`, `kotlinx.coroutines`, and Apache Commons Compress (**Apache-2.0**).
+- **Runtime-Downloaded Modules & Trademark Disclaimer:** PocketSec is an independent open-source interface. The 15 listed security tools and Alpine Linux `minirootfs` are **not bundled** inside the APK; they are downloaded at runtime directly from official upstream sources under their own open-source licenses. PocketSec is not affiliated with, endorsed by, or sponsored by any upstream tool project or trademark owner.

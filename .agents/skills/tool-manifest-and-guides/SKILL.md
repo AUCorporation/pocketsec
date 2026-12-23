@@ -23,8 +23,16 @@ description: Standards for declarative JSON tool manifests and beginner-friendly
 12. `ctf-mini-wordlists` (~3–5 MB curated web dirs + top 10k passwords)
 
 ## 3. Offline Guide Structure (`app/src/main/assets/guides/<id>.md`)
-Each guide must be 5–10 KB max and contain:
+Each guide must be 5–10 KB max, authored completely from scratch in original English (never copied from upstream manpages, docs, or third-party cheat sheets), and contain:
 1. **Overview:** 2–3 sentences explaining what the tool does.
 2. **Key Flags:** Bullet list of the 5–6 most useful flags.
 3. **Common CTF Scenarios:** 3 practical examples matching the manifest's `presets`.
 4. **Reading the Output:** Quick reference for interpreting common status codes or states.
+
+## 4. Mandatory `legal` Metadata Block
+Every manifest in `app/src/main/assets/catalog/<id>.json` MUST define a `legal` object conforming to `schemas/module.schema.json`:
+- `license_spdx`: Verified SPDX license identifier (or documented `LicenseRef-*` such as `LicenseRef-NPSL-0.95`), checked directly against Alpine 3.21 `APKBUILD` or the official upstream repository. Never use placeholders (`TODO`, `TBD`, `Unknown`, `Proprietary`).
+- `upstream_url`: Verified `https://` URL to the official project homepage or source repository.
+- `license_url`: Verified `https://` URL directly pointing to the official license file or license page.
+- `distribution`: Strictly `"runtime_download"` (security tools are never bundled inside the APK).
+- `attribution` (optional): Concise copyright or independence note when helpful.

@@ -7,6 +7,8 @@ import com.aucorp.pocketsec.domain.ModuleCategory
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
 import com.aucorp.pocketsec.domain.model.InputFormat
 import com.aucorp.pocketsec.domain.model.InstallSource
+import com.aucorp.pocketsec.domain.model.LegalDistribution
+import com.aucorp.pocketsec.domain.model.ModuleLegal
 import com.aucorp.pocketsec.domain.model.ParameterType
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.model.ToolParameter
@@ -254,6 +256,12 @@ class ToolFormStateReducerTest {
             packages = listOf("curl"),
             estimatedSizeMb = 1.0,
             guidePath = "guides/nmap.md",
+            legal = ModuleLegal(
+                licenseSpdx = "MIT",
+                upstreamUrl = "https://curl.se/",
+                licenseUrl = "https://curl.se/docs/copyright.html",
+                distribution = LegalDistribution.RUNTIME_DOWNLOAD,
+            ),
             parameters = listOf(
                 ToolParameter(
                     id = "silent",

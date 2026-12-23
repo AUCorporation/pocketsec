@@ -5,6 +5,8 @@ import com.aucorp.pocketsec.data.AssetReader
 import com.aucorp.pocketsec.data.CatalogRepository
 import com.aucorp.pocketsec.domain.model.InputFormat
 import com.aucorp.pocketsec.domain.model.InstallSource
+import com.aucorp.pocketsec.domain.model.LegalDistribution
+import com.aucorp.pocketsec.domain.model.ModuleLegal
 import com.aucorp.pocketsec.domain.model.ParameterType
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.model.ToolParameter
@@ -466,6 +468,7 @@ class SafeCommandBuilderTest {
             installSource = InstallSource.ALPINE_APK,
             estimatedSizeMb = 1.0,
             guidePath = "guides/demo.md",
+            legal = TEST_LEGAL,
             parameters = listOf(
                 ToolParameter(id = "first", label = "First", flag = "-a", type = ParameterType.TOGGLE),
                 ToolParameter(
@@ -547,6 +550,7 @@ class SafeCommandBuilderTest {
             installSource = InstallSource.ALPINE_APK,
             estimatedSizeMb = 1.0,
             guidePath = "guides/numtool.md",
+            legal = TEST_LEGAL,
             parameters = listOf(
                 ToolParameter(
                     id = "threads",
@@ -572,6 +576,13 @@ class SafeCommandBuilderTest {
     }
 
     private companion object {
+        val TEST_LEGAL = ModuleLegal(
+            licenseSpdx = "MIT",
+            upstreamUrl = "https://example.org/upstream",
+            licenseUrl = "https://example.org/license",
+            distribution = LegalDistribution.RUNTIME_DOWNLOAD,
+        )
+
         fun resolveAssetsDir(): File {
             val candidates = listOf(
                 File("src/main/assets"),
