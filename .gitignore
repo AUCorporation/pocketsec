@@ -27,6 +27,9 @@ keystore.properties
 .env
 .env.*
 
+# Native proot binaries provisioned at build/CI time via verified scripts
+app/src/main/jniLibs/**/*.so
+
 # Build artifacts & archives
 *.apk
 *.aab

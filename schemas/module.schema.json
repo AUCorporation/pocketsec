@@ -63,6 +63,21 @@
         "pattern": "^[a-z0-9-]+$"
       }
     },
+    "artifacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "arm64-v8a": {
+          "$ref": "#/$defs/artifactSpec"
+        },
+        "armeabi-v7a": {
+          "$ref": "#/$defs/artifactSpec"
+        },
+        "noarch": {
+          "$ref": "#/$defs/artifactSpec"
+        }
+      }
+    },
     "estimated_size_mb": {
       "type": "number",
       "minimum": 0.1
@@ -105,6 +120,17 @@
               "toggle",
               "select",
               "number"
+            ]
+          },
+          "input_format": {
+            "type": "string",
+            "enum": [
+              "ip_or_host",
+              "port_range",
+              "url",
+              "wordlist_path",
+              "integer",
+              "generic"
             ]
           },
           "required": {
@@ -191,6 +217,39 @@
           "values": {
             "type": "object"
           }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "artifactSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "url",
+        "sha256"
+      ],
+      "properties": {
+        "url": {
+          "type": "string",
+          "pattern": "^https://.+"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "archive_format": {
+          "type": "string",
+          "enum": [
+            "raw",
+            "tar.gz",
+            "zip"
+          ],
+          "default": "raw"
+        },
+        "entry_path": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9._/-]+$"
         }
       }
     }
