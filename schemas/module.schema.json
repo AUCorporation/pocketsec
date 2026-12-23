@@ -129,8 +129,16 @@
               "port_range",
               "url",
               "wordlist_path",
+              "network_interface",
               "integer",
               "generic"
+            ]
+          },
+          "default_value": {
+            "type": [
+              "boolean",
+              "string",
+              "number"
             ]
           },
           "required": {

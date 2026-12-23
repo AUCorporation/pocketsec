@@ -4,6 +4,18 @@ All notable changes to **PocketSec** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - Unreleased
+
+### Added
+- **Nmap Non-Root Compatibility Mode (`--unprivileged`):** Enabled by default in `PROOT` mode to prevent Android 10+ SELinux `Failed to determine route` errors caused by `proot -0` emulated UID 0. Mutually exclusive (`conflicts_with`) with root-only raw-socket flags (`-sS`, `-O`).
+- **Additional Nmap Scanning Controls:** Default-on `Skip Host Discovery` (`-Pn`), `No DNS Resolution` (`-n`), and root-only `Network Interface` (`-e`, e.g., `wlan0`) with strict `InputFormat.NETWORK_INTERFACE` validation (`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,14}$`).
+- **Default Parameter Values & Proot Advisory:** Schema and `ToolFormStateReducer` now support manifest `default_value` fields and display a single-line compatibility notice if `--unprivileged` is manually disabled in `PROOT` mode.
+- **Release Pipeline Hardening:** Pinned all GitHub Actions in `android-ci.yml` and `release.yml` to immutable 40-character commit SHAs and added mandatory `apksigner verify --verbose --print-certs` validation to `release.yml`.
+
+### Changed
+- Updated `nmap.json` presets (`ctf_quick_web`, `web_ports_only`, `deep_root_scan`, `full_tcp_sweep`), `output_tips` (including `Failed to determine route` guidance), and offline `guides/nmap.md`.
+- Bumped Android `versionCode` to `2` and `versionName` to `"0.1.1"`.
+
 ## [0.1.0] - 2026-12-23
 
 ### Added

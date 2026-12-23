@@ -121,6 +121,10 @@ class FullCatalogInjectionMatrixTest {
             payloads.addAll(WORDLIST_TRAVERSAL_PAYLOADS)
         }
 
+        if (format == InputFormat.NETWORK_INTERFACE) {
+            payloads.addAll(NETWORK_INTERFACE_INJECTION_PAYLOADS)
+        }
+
         return payloads
     }
 
@@ -154,6 +158,7 @@ class FullCatalogInjectionMatrixTest {
                     InputFormat.PORT_RANGE -> "80,443"
                     InputFormat.URL -> "https://target.lab/test?a=1&b=2"
                     InputFormat.WORDLIST_PATH -> "/work/input.txt"
+                    InputFormat.NETWORK_INTERFACE -> "wlan0"
                     InputFormat.INTEGER -> "10"
                     InputFormat.GENERIC -> "sample"
                 }
@@ -195,6 +200,14 @@ class FullCatalogInjectionMatrixTest {
             "../../etc/passwd",
             "/etc/shadow",
             "/work/../../etc/passwd",
+        )
+
+        val NETWORK_INTERFACE_INJECTION_PAYLOADS: List<String> = listOf(
+            "-oN",
+            "wlan0;id",
+            "../eth0",
+            ".wlan0",
+            "interface_longer_than_15_chars",
         )
 
         fun resolveAssetsDir(): File {

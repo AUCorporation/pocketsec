@@ -31,6 +31,7 @@ object InputValidator {
     private val POSITIVE_OR_ZERO_INT_REGEX = Regex("^[0-9]+$")
     private val SIGNED_INT_REGEX = Regex("^-?[0-9]+$")
     private val WORDLIST_ALLOWED_CHARS_REGEX = Regex("^[a-zA-Z0-9._/-]+$")
+    private val NETWORK_INTERFACE_REGEX = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,14}$")
 
     private val ALLOWED_WORDLIST_PREFIXES: List<String> = listOf(
         "/usr/share/wordlists/",
@@ -68,6 +69,7 @@ object InputValidator {
             parameter.id == "ports" -> InputFormat.PORT_RANGE
             parameter.id.contains("url") -> InputFormat.URL
             parameter.id.contains("wordlist") -> InputFormat.WORDLIST_PATH
+            parameter.id.contains("interface") -> InputFormat.NETWORK_INTERFACE
             else -> InputFormat.GENERIC
         }
     }
@@ -98,6 +100,7 @@ object InputValidator {
             InputFormat.PORT_RANGE -> validatePortRange(value)
             InputFormat.URL -> validateUrl(value)
             InputFormat.WORDLIST_PATH -> validateWordlistPath(value)
+            InputFormat.NETWORK_INTERFACE -> validateNetworkInterface(value)
             InputFormat.INTEGER -> validateInteger(value, allowLeadingDash)
             InputFormat.GENERIC -> ValidationResult.Valid(value)
         }
@@ -214,6 +217,21 @@ object InputValidator {
         // segments[0] is empty due to leading '/'; disallow empty inner segments ('//'), '.' and '..'.
         if (segments.drop(1).any { it.isEmpty() || it == "." || it == ".." }) {
             return ValidationResult.Invalid("Wordlist path must be canonical without '..', '.', or empty segments.")
+        }
+        return ValidationResult.Valid(value)
+    }
+
+    private fun validateNetworkInterface(value: String): ValidationResult {
+        if (value.any(Char::isWhitespace)) {
+            return ValidationResult.Invalid("Network interface name must not contain whitespace.")
+        }
+        if (value.contains("..") || value.contains('/') || value.contains('\\')) {
+            return ValidationResult.Invalid("Network interface name must not contain path separators or '..'.")
+        }
+        if (!NETWORK_INTERFACE_REGEX.matches(value)) {
+            return ValidationResult.Invalid(
+                "Network interface name must be 1–15 chars matching ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,14}$."
+            )
         }
         return ValidationResult.Valid(value)
     }

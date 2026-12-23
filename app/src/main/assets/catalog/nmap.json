@@ -22,6 +22,20 @@
       "description": "IP address, hostname, or subnet range to scan. Only scan targets you are authorized to test."
     },
     {
+      "id": "unprivileged_mode",
+      "label": "Non-Root Compatibility Mode",
+      "flag": "--unprivileged",
+      "type": "toggle",
+      "default_value": true,
+      "requires_root": false,
+      "resource_impact": "normal",
+      "conflicts_with": [
+        "syn_scan",
+        "os_detection"
+      ],
+      "description": "Forces standard TCP connect sockets and bypasses Android route-table queries in proot/non-root mode."
+    },
+    {
       "id": "tcp_connect",
       "label": "TCP Connect Scan",
       "flag": "-sT",
@@ -39,16 +53,20 @@
       "type": "toggle",
       "requires_root": true,
       "conflicts_with": [
-        "tcp_connect"
+        "tcp_connect",
+        "unprivileged_mode"
       ],
       "description": "Sends raw SYN packets without completing the handshake. Faster and quieter, but requires root."
     },
     {
-      "id": "os_detect",
+      "id": "os_detection",
       "label": "OS Detection",
       "flag": "-O",
       "type": "toggle",
       "requires_root": true,
+      "conflicts_with": [
+        "unprivileged_mode"
+      ],
       "description": "Attempts to fingerprint the target operating system using raw TCP/IP probes."
     },
     {
@@ -68,12 +86,32 @@
       "description": "Runs the default set of safe Nmap Scripting Engine (NSE) scripts against discovered services."
     },
     {
-      "id": "skip_ping",
+      "id": "skip_host_discovery",
       "label": "Skip Host Discovery",
       "flag": "-Pn",
       "type": "toggle",
+      "default_value": true,
       "requires_root": false,
       "description": "Treats all hosts as online and skips the initial ping check. Useful when ICMP is blocked."
+    },
+    {
+      "id": "no_dns_resolution",
+      "label": "Disable Reverse DNS",
+      "flag": "-n",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "description": "Disables reverse DNS lookups to speed up port scans."
+    },
+    {
+      "id": "network_interface",
+      "label": "Network Interface",
+      "flag": "-e",
+      "type": "text",
+      "input_format": "network_interface",
+      "requires_root": true,
+      "placeholder": "wlan0",
+      "description": "Optional interface override (e.g., wlan0, tun0) for Android policy routing in root mode."
     },
     {
       "id": "ports",
@@ -115,24 +153,40 @@
   ],
   "presets": [
     {
-      "id": "quick_service_scan",
-      "title": "Quick Service Scan",
-      "description": "Non-root TCP connect scan with version detection and default scripts on the top 1,000 ports.",
+      "id": "ctf_quick_web",
+      "title": "Quick CTF Scan",
+      "description": "Non-root proot-safe TCP connect scan with version detection, default scripts, and no reverse DNS.",
       "values": {
+        "unprivileged_mode": true,
         "tcp_connect": true,
+        "skip_host_discovery": true,
+        "no_dns_resolution": true,
         "service_version": true,
         "default_scripts": true,
-        "skip_ping": true,
         "timing": "-T4"
       }
     },
     {
-      "id": "stealth_syn_os",
-      "title": "Stealth SYN + OS Detection",
-      "description": "Root-only SYN scan with operating system fingerprinting and service version detection.",
+      "id": "web_ports_only",
+      "title": "Web Ports Only",
+      "description": "Fast non-root scan focused on common HTTP/HTTPS web ports (80, 443, 8080, 8443).",
       "values": {
+        "unprivileged_mode": true,
+        "tcp_connect": true,
+        "skip_host_discovery": true,
+        "no_dns_resolution": true,
+        "ports": "80,443,8080,8443",
+        "timing": "-T4"
+      }
+    },
+    {
+      "id": "deep_root_scan",
+      "title": "Deep Root SYN + OS Scan",
+      "description": "Root-only raw-packet SYN scan with OS detection and service version fingerprinting.",
+      "values": {
+        "unprivileged_mode": false,
         "syn_scan": true,
-        "os_detect": true,
+        "os_detection": true,
         "service_version": true,
         "timing": "-T3"
       }
@@ -142,14 +196,20 @@
       "title": "Full TCP Port Sweep",
       "description": "Non-root sweep across all 65,535 TCP ports to uncover hidden services.",
       "values": {
+        "unprivileged_mode": true,
         "tcp_connect": true,
+        "skip_host_discovery": true,
         "all_ports": true,
-        "skip_ping": true,
         "timing": "-T4"
       }
     }
   ],
   "output_tips": [
+    {
+      "token": "Failed to determine route",
+      "meaning": "Android 10+ SELinux blocks route-table reads under proot fake UID 0. Keep Non-Root Compatibility Mode (--unprivileged) enabled, or specify -e wlan0 in Root mode.",
+      "level": "warning"
+    },
     {
       "token": "open",
       "meaning": "An application is actively accepting connections on this port. Prioritize these for further enumeration.",

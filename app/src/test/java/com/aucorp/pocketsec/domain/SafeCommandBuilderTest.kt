@@ -10,6 +10,7 @@ import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.model.ToolParameter
 import com.aucorp.pocketsec.domain.validator.InputValidator
 import com.aucorp.pocketsec.domain.validator.ValidationResult
+import kotlinx.serialization.json.booleanOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -39,7 +40,14 @@ class SafeCommandBuilderTest {
         assertEquals("nmap", nmapManifest.binary)
         assertEquals(InstallSource.ALPINE_APK, nmapManifest.installSource)
         assertEquals(ModuleCategory.NETWORK, nmapManifest.category)
-        assertEquals(3, nmapManifest.presets.size)
+        assertEquals(4, nmapManifest.presets.size)
+
+        val unprivilegedParam = nmapManifest.parameters.first { it.id == "unprivileged_mode" }
+        assertEquals(true, unprivilegedParam.defaultValue?.booleanOrNull)
+        val skipDiscoveryParam = nmapManifest.parameters.first { it.id == "skip_host_discovery" }
+        assertEquals(true, skipDiscoveryParam.defaultValue?.booleanOrNull)
+        val noDnsParam = nmapManifest.parameters.first { it.id == "no_dns_resolution" }
+        assertEquals(false, noDnsParam.defaultValue?.booleanOrNull)
 
         val guideText = repository.loadGuide(nmapManifest.guidePath)
         assertTrue(guideText.isNotBlank())
@@ -63,7 +71,7 @@ class SafeCommandBuilderTest {
 
     @Test
     fun nmapPresetsBuildExactExpectedArgumentVectors() {
-        val quickPreset = nmapManifest.presets.first { it.id == "quick_service_scan" }
+        val quickPreset = nmapManifest.presets.first { it.id == "ctf_quick_web" }
         val quickArgs = SafeCommandBuilder.buildFromPreset(
             manifest = nmapManifest,
             preset = quickPreset,
@@ -71,20 +79,32 @@ class SafeCommandBuilderTest {
             executionMode = ExecutionMode.PROOT,
         )
         assertEquals(
-            listOf("nmap", "-sT", "-sV", "-sC", "-Pn", "-T4", "10.10.10.10"),
+            listOf("nmap", "--unprivileged", "-sT", "-sV", "-sC", "-Pn", "-n", "-T4", "10.10.10.10"),
             quickArgs,
         )
 
-        val stealthPreset = nmapManifest.presets.first { it.id == "stealth_syn_os" }
-        val stealthArgs = SafeCommandBuilder.buildFromPreset(
+        val webPortsPreset = nmapManifest.presets.first { it.id == "web_ports_only" }
+        val webPortsArgs = SafeCommandBuilder.buildFromPreset(
             manifest = nmapManifest,
-            preset = stealthPreset,
+            preset = webPortsPreset,
+            overrides = mapOf("target" to "10.10.10.10"),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(
+            listOf("nmap", "--unprivileged", "-sT", "-Pn", "-n", "-p", "80,443,8080,8443", "-T4", "10.10.10.10"),
+            webPortsArgs,
+        )
+
+        val deepRootPreset = nmapManifest.presets.first { it.id == "deep_root_scan" }
+        val deepRootArgs = SafeCommandBuilder.buildFromPreset(
+            manifest = nmapManifest,
+            preset = deepRootPreset,
             overrides = mapOf("target" to "10.10.10.10"),
             executionMode = ExecutionMode.ROOT,
         )
         assertEquals(
             listOf("nmap", "-sS", "-O", "-sV", "-T3", "10.10.10.10"),
-            stealthArgs,
+            deepRootArgs,
         )
 
         val fullSweepPreset = nmapManifest.presets.first { it.id == "full_tcp_sweep" }
@@ -95,7 +115,7 @@ class SafeCommandBuilderTest {
             executionMode = ExecutionMode.PROOT,
         )
         assertEquals(
-            listOf("nmap", "-sT", "-Pn", "-p-", "-T4", "192.168.1.0/24"),
+            listOf("nmap", "--unprivileged", "-sT", "-Pn", "-p-", "-T4", "192.168.1.0/24"),
             fullSweepArgs,
         )
     }
@@ -276,6 +296,56 @@ class SafeCommandBuilderTest {
     }
 
     @Test
+    fun validatesNetworkInterfaceFormatAndEnforcesRootGate() {
+        val inferred = InputValidator.inferFormat(
+            ToolParameter(id = "capture_interface", label = "Interface", type = ParameterType.TEXT)
+        )
+        assertEquals(InputFormat.NETWORK_INTERFACE, inferred)
+
+        val validInterfaces = listOf("wlan0", "tun0", "eth0", "rmnet_data0")
+        for (iface in validInterfaces) {
+            val args = SafeCommandBuilder.build(
+                manifest = nmapManifest,
+                values = mapOf("target" to "10.10.10.10", "network_interface" to iface),
+                executionMode = ExecutionMode.ROOT,
+            )
+            assertEquals(listOf("nmap", "-e", iface, "10.10.10.10"), args)
+        }
+
+        // Rejected in PROOT mode via RootRequiredException.
+        assertThrows(CommandBuildException.RootRequiredException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = nmapManifest,
+                values = mapOf("target" to "10.10.10.10", "network_interface" to "wlan0"),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+
+        val invalidInterfaces = listOf(
+            "-oN",
+            "wlan0;id",
+            "../eth0",
+            ".wlan0",
+            "interface_longer_than_15_chars",
+            "wlan 0",
+            "eth0/1",
+            "a..b",
+        )
+        for (badIface in invalidInterfaces) {
+            assertThrows(
+                "Expected network_interface '$badIface' to be rejected",
+                CommandBuildException.InvalidInputException::class.java,
+            ) {
+                SafeCommandBuilder.build(
+                    manifest = nmapManifest,
+                    values = mapOf("target" to "10.10.10.10", "network_interface" to badIface),
+                    executionMode = ExecutionMode.ROOT,
+                )
+            }
+        }
+    }
+
+    @Test
     fun enforcesRootLockInProotAndAllowsInRootMode() {
         // -sS rejected in PROOT
         assertThrows(CommandBuildException.RootRequiredException::class.java) {
@@ -290,7 +360,7 @@ class SafeCommandBuilderTest {
         assertThrows(CommandBuildException.RootRequiredException::class.java) {
             SafeCommandBuilder.build(
                 manifest = nmapManifest,
-                values = mapOf("target" to "10.10.10.10", "os_detect" to true),
+                values = mapOf("target" to "10.10.10.10", "os_detection" to true),
                 executionMode = ExecutionMode.PROOT,
             )
         }
@@ -301,7 +371,7 @@ class SafeCommandBuilderTest {
             values = mapOf(
                 "target" to "10.10.10.10",
                 "syn_scan" to true,
-                "os_detect" to true,
+                "os_detection" to true,
             ),
             executionMode = ExecutionMode.ROOT,
         )
@@ -318,6 +388,32 @@ class SafeCommandBuilderTest {
                     "target" to "10.10.10.10",
                     "tcp_connect" to true,
                     "syn_scan" to true,
+                ),
+                executionMode = ExecutionMode.ROOT,
+            )
+        }
+
+        // unprivileged_mode (--unprivileged) + syn_scan (-sS)
+        assertThrows(CommandBuildException.ConflictingParametersException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = nmapManifest,
+                values = mapOf(
+                    "target" to "10.10.10.10",
+                    "unprivileged_mode" to true,
+                    "syn_scan" to true,
+                ),
+                executionMode = ExecutionMode.ROOT,
+            )
+        }
+
+        // unprivileged_mode (--unprivileged) + os_detection (-O)
+        assertThrows(CommandBuildException.ConflictingParametersException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = nmapManifest,
+                values = mapOf(
+                    "target" to "10.10.10.10",
+                    "unprivileged_mode" to true,
+                    "os_detection" to true,
                 ),
                 executionMode = ExecutionMode.ROOT,
             )

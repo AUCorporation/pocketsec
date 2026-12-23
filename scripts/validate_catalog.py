@@ -181,6 +181,27 @@ def main() -> int:
                 )
 
             for pid, param in param_map.items():
+                if "default_value" in param and param["default_value"] is not None:
+                    dval = param["default_value"]
+                    ptype = param.get("type")
+                    if ptype == "toggle" and not isinstance(dval, bool):
+                        errors.append(
+                            f"{rel_manifest}: parameter '{pid}' default_value must be boolean for toggle"
+                        )
+                    elif ptype == "select":
+                        opts = param.get("options", [])
+                        if not isinstance(dval, str) or dval not in opts:
+                            errors.append(
+                                f"{rel_manifest}: parameter '{pid}' default_value '{dval}' not in {opts}"
+                            )
+                    elif ptype == "text" and not isinstance(dval, str):
+                        errors.append(
+                            f"{rel_manifest}: parameter '{pid}' default_value must be string for text"
+                        )
+                    elif ptype == "number" and (isinstance(dval, bool) or not isinstance(dval, (int, float))):
+                        errors.append(
+                            f"{rel_manifest}: parameter '{pid}' default_value must be numeric for number"
+                        )
                 for conflict_id in param.get("conflicts_with", []) or []:
                     if conflict_id == pid:
                         errors.append(f"{rel_manifest}: parameter '{pid}' conflicts with itself")

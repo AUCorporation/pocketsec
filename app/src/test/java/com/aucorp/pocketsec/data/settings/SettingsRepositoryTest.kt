@@ -89,7 +89,10 @@ class SettingsRepositoryTest {
 
         val nmap = repository.loadManifest("nmap")
         assertTrue("Expected output_tips to be populated in nmap.json", nmap.outputTips.isNotEmpty())
-        assertEquals(6, nmap.outputTips.size)
+        assertEquals(7, nmap.outputTips.size)
+
+        val routeTip = nmap.outputTips.first { it.token == "Failed to determine route" }
+        assertEquals(OutputTipLevel.WARNING, routeTip.level)
 
         val openTip = nmap.outputTips.first { it.token == "open" }
         assertEquals(OutputTipLevel.HIGHLIGHT, openTip.level)

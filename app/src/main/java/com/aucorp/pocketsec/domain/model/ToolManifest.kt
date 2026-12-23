@@ -34,6 +34,9 @@ enum class InputFormat {
     @SerialName("wordlist_path")
     WORDLIST_PATH,
 
+    @SerialName("network_interface")
+    NETWORK_INTERFACE,
+
     @SerialName("integer")
     INTEGER,
 
@@ -124,6 +127,8 @@ data class ToolParameter(
     val type: ParameterType,
     @SerialName("input_format")
     val inputFormat: InputFormat? = null,
+    @SerialName("default_value")
+    val defaultValue: JsonPrimitive? = null,
     val required: Boolean = false,
     val placeholder: String? = null,
     val options: List<String> = emptyList(),

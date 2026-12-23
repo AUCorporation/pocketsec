@@ -96,6 +96,7 @@ class CatalogRepositoryTest {
                     InputFormat.PORT_RANGE -> "80,443"
                     InputFormat.URL -> "https://example.com/test?a=1&b=2"
                     InputFormat.WORDLIST_PATH -> "/work/input.txt"
+                    InputFormat.NETWORK_INTERFACE -> "wlan0"
                     InputFormat.INTEGER -> 10
                     InputFormat.GENERIC -> "sample"
                 }
