@@ -35,4 +35,5 @@ data class ProcessInvocation(
     val command: List<String>,
     val environment: Map<String, String> = emptyMap(),
     val workingDirectory: File? = null,
+    val clearEnvironment: Boolean = false,
 )

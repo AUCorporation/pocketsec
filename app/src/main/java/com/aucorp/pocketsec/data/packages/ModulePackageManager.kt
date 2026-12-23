@@ -169,7 +169,11 @@ class ModulePackageManager(
                 ArchiveFormat.RAW -> downloadedFile
                 ArchiveFormat.TAR_GZ -> {
                     extractDir.mkdirs()
-                    extractor.extractTarGz(downloadedFile, extractDir)
+                    extractor.extractTarGz(
+                        archiveFile = downloadedFile,
+                        destinationDir = extractDir,
+                        allowAbsoluteSymlinks = false,
+                    )
                     resolveConfinedEntryFile(extractDir, artifact.entryPath ?: manifest.binary)
                 }
 
@@ -240,7 +244,11 @@ class ModulePackageManager(
                 throw PackageOperationException("Failed to create staging directory: ${stagingDir.path}")
             }
             when (artifact.archiveFormat) {
-                ArchiveFormat.TAR_GZ -> extractor.extractTarGz(downloadedFile, stagingDir)
+                ArchiveFormat.TAR_GZ -> extractor.extractTarGz(
+                    archiveFile = downloadedFile,
+                    destinationDir = stagingDir,
+                    allowAbsoluteSymlinks = false,
+                )
                 ArchiveFormat.ZIP -> extractZipSafely(downloadedFile, stagingDir)
                 ArchiveFormat.RAW -> {
                     val fileName = sanitizeSingleFileName(artifact.entryPath ?: "${manifest.id}.txt")
@@ -335,6 +343,9 @@ class ModulePackageManager(
         val canonicalRootfs = rootfsDir.canonicalFile
         val target = File(canonicalRootfs, relativeDir)
         ensureNoSymlinkAncestors(canonicalRootfs.toPath(), target.toPath())
+        if (Files.isSymbolicLink(target.toPath())) {
+            throw PackageOperationException("Refusing to traverse leaf symbolic link: ${target.path}")
+        }
         val resolved = target.toPath().normalize()
         if (!resolved.startsWith(canonicalRootfs.toPath())) {
             throw PackageOperationException("Path '$relativeDir' escapes rootfs.")
@@ -465,7 +476,7 @@ class ModulePackageManager(
 
     companion object {
         private val MODULE_ID_REGEX = Regex("^[a-z0-9-]+$")
-        private val BINARY_NAME_REGEX = Regex("^[a-zA-Z0-9._-]+$")
+        private val BINARY_NAME_REGEX = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
         private val PACKAGE_NAME_REGEX = Regex("^[a-zA-Z0-9][a-zA-Z0-9._+-]*$")
 
         private const val LOCAL_BIN_REL_DIR = "usr/local/bin"

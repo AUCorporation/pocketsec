@@ -2,12 +2,14 @@ package com.aucorp.pocketsec.core.execution
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.io.InputStreamReader
@@ -46,8 +48,21 @@ class ProcessRunner(
         }
 
         val processBuilder = ProcessBuilder(invocation.command)
+        val env = processBuilder.environment()
+        if (invocation.clearEnvironment) {
+            env.clear()
+        } else {
+            // Scrub LD_PRELOAD and stale PROOT_* keys unless explicitly provided by caller.
+            if ("LD_PRELOAD" !in invocation.environment) {
+                env.remove("LD_PRELOAD")
+            }
+            val staleProotKeys = env.keys.filter { it.startsWith("PROOT_") && it !in invocation.environment }
+            for (key in staleProotKeys) {
+                env.remove(key)
+            }
+        }
         if (invocation.environment.isNotEmpty()) {
-            processBuilder.environment().putAll(invocation.environment)
+            env.putAll(invocation.environment)
         }
         invocation.workingDirectory?.let { dir ->
             processBuilder.directory(dir)
@@ -55,6 +70,13 @@ class ProcessRunner(
 
         val process = processBuilder.start()
         activeProcesses.add(process)
+
+        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) {
+                runCatching { process.destroy() }
+                closeStreamsQuietly(process)
+            }
+        }
 
         val stdoutJob = launch(dispatcher) {
             streamLines(
@@ -75,13 +97,14 @@ class ProcessRunner(
         }
 
         try {
-            val exitCode = withContext(dispatcher) {
+            val exitCode = runInterruptible(dispatcher) {
                 process.waitFor()
             }
             stdoutJob.join()
             stderrJob.join()
             send(ExecutionEvent.Exited(exitCode))
         } finally {
+            cancelHandle?.dispose()
             withContext(NonCancellable + dispatcher) {
                 terminateProcessSafely(process)
                 stdoutJob.cancel()
@@ -120,6 +143,8 @@ class ProcessRunner(
             activeProcesses.remove(process)
         }
     }
+
+    internal fun activeProcessCount(): Int = activeProcesses.size
 
     private suspend fun streamLines(
         input: InputStream,

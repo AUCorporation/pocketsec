@@ -225,11 +225,21 @@ def main() -> int:
                         f"catalog/index.json: id '{entry_id}' does not match any manifest id"
                     )
                     continue
-                for field in ("name", "category", "estimated_size_mb", "requires_root_any"):
-                    if field in entry and entry[field] != target_manifest.get(field):
+                for field in ("name", "category", "estimated_size_mb"):
+                    if field not in entry:
+                        errors.append(
+                            f"catalog/index.json: '{entry_id}' missing summary field '{field}'"
+                        )
+                    elif entry[field] != target_manifest.get(field):
                         errors.append(
                             f"catalog/index.json: '{entry_id}' field '{field}' ({entry[field]!r}) != manifest ({target_manifest.get(field)!r})"
                         )
+                expected_root = bool(target_manifest.get("requires_root_any", False))
+                actual_root = bool(entry.get("requires_root_any", False))
+                if actual_root != expected_root:
+                    errors.append(
+                        f"catalog/index.json: '{entry_id}' field 'requires_root_any' ({actual_root!r}) != manifest ({expected_root!r})"
+                    )
 
             for tool_id in sorted(manifests_by_id):
                 if tool_id not in indexed_ids:

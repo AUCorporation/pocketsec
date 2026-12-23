@@ -63,11 +63,16 @@ class OutputArchiver(
         val validatedName = validateFileName(fileName)
         if (!logsDir.isDirectory) return false
         val canonicalLogsDir = logsDir.canonicalFile
-        val target = File(canonicalLogsDir, validatedName).canonicalFile
+        val rawTarget = File(canonicalLogsDir, validatedName)
+        val rawPath = rawTarget.toPath()
+        if (Files.isSymbolicLink(rawPath)) {
+            return false
+        }
+        val target = rawTarget.canonicalFile
         ensureConfined(canonicalLogsDir, target)
 
         val targetPath = target.toPath()
-        if (Files.isSymbolicLink(targetPath) || !Files.isRegularFile(targetPath, LinkOption.NOFOLLOW_LINKS)) {
+        if (!Files.isRegularFile(targetPath, LinkOption.NOFOLLOW_LINKS)) {
             return false
         }
         return Files.deleteIfExists(targetPath)
@@ -86,12 +91,12 @@ class OutputArchiver(
             throw IOException("Failed to create logs directory: ${logsDir.path}")
         }
         val canonicalLogsDir = logsDir.canonicalFile
-        val target = File(canonicalLogsDir, finalName).canonicalFile
-        ensureConfined(canonicalLogsDir, target)
-
-        if (Files.isSymbolicLink(target.toPath())) {
-            throw SecurityException("Refusing to overwrite symbolic link in logs directory: ${target.name}")
+        val rawTarget = File(canonicalLogsDir, finalName)
+        if (Files.isSymbolicLink(rawTarget.toPath())) {
+            throw SecurityException("Refusing to overwrite symbolic link in logs directory: ${rawTarget.name}")
         }
+        val target = rawTarget.canonicalFile
+        ensureConfined(canonicalLogsDir, target)
         return target
     }
 

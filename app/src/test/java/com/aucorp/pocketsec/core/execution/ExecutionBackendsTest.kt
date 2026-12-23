@@ -3,8 +3,11 @@ package com.aucorp.pocketsec.core.execution
 import com.aucorp.pocketsec.core.ExecutionConfig
 import com.aucorp.pocketsec.core.ExecutionMode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -17,6 +20,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class ExecutionBackendsTest {
 
@@ -73,12 +80,18 @@ class ExecutionBackendsTest {
 
         val expectedTmp = File(cacheDir, "proot_tmp")
         assertTrue(expectedTmp.isDirectory)
+        assertTrue("ProotInvocation must clear inherited host env", invocation.clearEnvironment)
         assertEquals(expectedTmp.absolutePath, invocation.environment["PROOT_TMP_DIR"])
         assertEquals(libLoader.absolutePath, invocation.environment["PROOT_LOADER"])
         assertEquals(nativeLibDir.absolutePath, invocation.environment["LD_LIBRARY_PATH"])
         assertEquals("/root", invocation.environment["HOME"])
         assertEquals("xterm-256color", invocation.environment["TERM"])
         assertEquals("C.UTF-8", invocation.environment["LANG"])
+
+        // Reject leading '-' on command[0] (option injection into proot).
+        assertThrows(IllegalArgumentException::class.java) {
+            backend.buildInvocation(listOf("-b", "/etc:/etc"), config)
+        }
     }
 
     @Test
@@ -136,17 +149,121 @@ class ExecutionBackendsTest {
         }
 
         // Both toggle ON and ExecutionMode.ROOT -> builds direct exec array (zero sh -c).
-        val invocation = backend.buildInvocation(
+        val invocationWithoutHelper = backend.buildInvocation(
             command = listOf("nmap", "-sS", "10.10.10.10"),
-            config = ExecutionConfig(mode = ExecutionMode.ROOT, rootfsPath = rootfsDir.absolutePath),
+            config = ExecutionConfig(mode = ExecutionMode.ROOT, workingDirectory = "/work", rootfsPath = rootfsDir.absolutePath),
         )
-        assertEquals(fakeSu.absolutePath, invocation.command[0])
-        assertEquals("0", invocation.command[1])
-        assertFalse("Must never invoke sh -c", invocation.command.contains("-c"))
-        assertTrue(invocation.command.contains("chroot"))
+        assertEquals(fakeSu.absolutePath, invocationWithoutHelper.command[0])
+        assertEquals("0", invocationWithoutHelper.command[1])
+        assertFalse("Must never invoke sh -c", invocationWithoutHelper.command.contains("-c"))
+        assertTrue(invocationWithoutHelper.command.contains("chroot"))
+        assertFalse(invocationWithoutHelper.command.contains(RootChrootExecutionBackend.CHDIR_HELPER_CONTAINER_PATH))
         assertEquals(
             listOf("nmap", "-sS", "10.10.10.10"),
-            invocation.command.takeLast(3),
+            invocationWithoutHelper.command.takeLast(3),
+        )
+
+        // When pocketsec-chdir helper exists and workingDirectory != "/", wrap via chdir helper (zero sh -c).
+        val helperFile = File(rootfsDir, RootChrootExecutionBackend.CHDIR_HELPER_RELATIVE_PATH).apply {
+            parentFile?.mkdirs()
+            writeText("#!/bin/sh\nset -eu\ncd -- \"\$1\"\nshift\nexec \"\$@\"\n")
+            setExecutable(true, false)
+        }
+        assertTrue(helperFile.isFile)
+        val invocationWithHelper = backend.buildInvocation(
+            command = listOf("nmap", "-sS", "10.10.10.10"),
+            config = ExecutionConfig(mode = ExecutionMode.ROOT, workingDirectory = "/work", rootfsPath = rootfsDir.absolutePath),
+        )
+        assertEquals(
+            listOf(
+                RootChrootExecutionBackend.CHDIR_HELPER_CONTAINER_PATH,
+                "/work",
+                "nmap",
+                "-sS",
+                "10.10.10.10",
+            ),
+            invocationWithHelper.command.takeLast(5),
+        )
+
+        // When workingDirectory == "/", invoke directly without chdir helper.
+        val invocationAtRoot = backend.buildInvocation(
+            command = listOf("nmap", "-sS", "10.10.10.10"),
+            config = ExecutionConfig(mode = ExecutionMode.ROOT, workingDirectory = "/", rootfsPath = rootfsDir.absolutePath),
+        )
+        assertFalse(invocationAtRoot.command.contains(RootChrootExecutionBackend.CHDIR_HELPER_CONTAINER_PATH))
+
+        // Reject leading '-' on command[0].
+        assertThrows(IllegalArgumentException::class.java) {
+            backend.buildInvocation(
+                command = listOf("--evil", "arg"),
+                config = ExecutionConfig(mode = ExecutionMode.ROOT, rootfsPath = rootfsDir.absolutePath),
+            )
+        }
+    }
+
+    @Test
+    fun rootBackendSerializesConcurrentBindMountsAndUnmountsOnlyAfterLastExecution() = runBlocking {
+        val rootfsDir = tempFolder.newFolder("rootfs-concurrent")
+        val fakeSu = tempFolder.newFile("fake-su-concurrent").apply {
+            writeText("#!/bin/sh\n")
+            setExecutable(true, true)
+        }
+
+        val mountedPoints = Collections.synchronizedSet(HashSet<String>())
+        val mountLog = Collections.synchronizedList(mutableListOf<String>())
+        val bothStartedLatch = CountDownLatch(2)
+
+        val backend = RootChrootExecutionBackend(
+            isRootModeEnabled = { true },
+            suBinaryPath = { fakeSu.absolutePath },
+            defaultRootfsDir = rootfsDir,
+            dispatcher = Dispatchers.IO,
+            privilegedCommandRunner = { cmd ->
+                when (cmd[2]) {
+                    "mountpoint" -> {
+                        val mounted = cmd[4] in mountedPoints
+                        (if (mounted) 0 else 1) to emptyList()
+                    }
+
+                    "mount" -> {
+                        delay(40L) // Expose any race if Mutex serialization were missing.
+                        mountedPoints.add(cmd[5])
+                        mountLog.add("mount:${File(cmd[5]).name}")
+                        0 to emptyList()
+                    }
+
+                    "umount" -> {
+                        mountedPoints.remove(cmd[4])
+                        mountLog.add("umount:${File(cmd[4]).name}")
+                        0 to emptyList()
+                    }
+
+                    else -> 0 to emptyList()
+                }
+            },
+            commandExecutor = { _, _ ->
+                flow {
+                    bothStartedLatch.countDown()
+                    assertTrue(bothStartedLatch.await(3, TimeUnit.SECONDS))
+                    // While either execution is running, both bind mounts must still be mounted.
+                    assertEquals(2, mountedPoints.size)
+                    delay(50L)
+                    emit(ExecutionEvent.Exited(0))
+                }
+            },
+        )
+
+        val config = ExecutionConfig(mode = ExecutionMode.ROOT, rootfsPath = rootfsDir.absolutePath)
+        val results = listOf(
+            async(Dispatchers.IO) { backend.execute(listOf("id"), config).toList() },
+            async(Dispatchers.IO) { backend.execute(listOf("id"), config).toList() },
+        ).awaitAll()
+
+        assertEquals(2, results.size)
+        assertTrue(mountedPoints.isEmpty())
+        assertEquals(
+            listOf("mount:dev", "mount:proc", "umount:proc", "umount:dev"),
+            mountLog,
         )
     }
 
@@ -182,10 +299,24 @@ class ExecutionBackendsTest {
         assertThrows(IllegalArgumentException::class.java) {
             archiver.deleteArchive("../../etc/passwd")
         }
+
+        // Pre-existing symlink inside logsDir must never be overwritten or followed on delete.
+        val outsideTarget = tempFolder.newFile("outside-secret.txt").apply {
+            writeText("do-not-touch")
+        }
+        val symlinkInLogs = File(logsDir, "evil_link.txt")
+        Files.createSymbolicLink(symlinkInLogs.toPath(), outsideTarget.toPath())
+
+        assertThrows(SecurityException::class.java) {
+            archiver.archiveLines("evil_link", lines, LogArchiveFormat.TXT)
+        }
+        assertEquals("do-not-touch", outsideTarget.readText())
+        assertFalse(archiver.deleteArchive("evil_link.txt"))
+        assertTrue(outsideTarget.exists())
     }
 
     @Test
-    fun processRunnerStreamsLiveOutputAndTerminatesCleanlyOnCancellation() = runBlocking {
+    fun processRunnerStreamsLiveOutputAndActuallyTerminatesChildProcessOnCancellation() = runBlocking {
         val runner = ProcessRunner(dispatcher = Dispatchers.IO, gracefulTimeoutMs = 300L)
         val store = RingBufferLogStore(maxLines = 50)
 
@@ -201,16 +332,45 @@ class ExecutionBackendsTest {
         assertEquals(ExecutionEvent.Exited(0), events.last())
         assertEquals(1, store.size())
 
-        // Cancellation test against a long-running process (sleep 10)
+        // Regression test: cancelling a long-running child process interrupts waitFor and actually kills the OS process.
+        val sleeperScript = tempFolder.newFile("sleeper.sh").apply {
+            writeText("#!/bin/sh\necho \$\$\nexec sleep 30\n")
+            setExecutable(true, true)
+        }
+        val pidReady = CountDownLatch(1)
+        var childPid: String? = null
+
         val startMs = System.currentTimeMillis()
         val job = launch(Dispatchers.IO) {
-            runner.run(ProcessInvocation(listOf("sleep", "10"))).collect { }
+            runner.run(ProcessInvocation(listOf(sleeperScript.absolutePath))).collect { event ->
+                if (event is ExecutionEvent.Output && childPid == null) {
+                    childPid = event.line.text.trim()
+                    pidReady.countDown()
+                }
+            }
         }
-        delay(150L)
+        assertTrue("Child script did not emit PID in time", pidReady.await(3, TimeUnit.SECONDS))
+        assertEquals(1, runner.activeProcessCount())
+
         withTimeout(3_000L) {
             job.cancelAndJoin()
         }
         val elapsedMs = System.currentTimeMillis() - startMs
         assertTrue("Process should terminate quickly on cancel (took ${elapsedMs}ms)", elapsedMs < 3_000L)
+        assertEquals(0, runner.activeProcessCount())
+
+        val pid = childPid?.toLongOrNull()
+        assertTrue("Expected numeric child PID, got $childPid", pid != null)
+        if (File("/proc").isDirectory) {
+            // Brief grace window for kernel reaping.
+            var alive = File("/proc/$pid").exists()
+            var attempts = 0
+            while (alive && attempts < 20) {
+                delay(25L)
+                alive = File("/proc/$pid").exists()
+                attempts += 1
+            }
+            assertFalse("Cancelled child PID $pid must not remain alive", alive)
+        }
     }
 }

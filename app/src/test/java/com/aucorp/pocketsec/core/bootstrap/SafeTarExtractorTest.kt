@@ -15,6 +15,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Paths
+import java.nio.file.attribute.PosixFilePermission
 import java.util.zip.GZIPOutputStream
 
 class SafeTarExtractorTest {
@@ -146,6 +147,66 @@ class SafeTarExtractorTest {
         val destDir = tempFolder.newFolder("rootfs-hardlink")
         assertThrows(TarSecurityException::class.java) {
             SafeTarExtractor.extractTarGz(ByteArrayInputStream(archiveBytes), destDir)
+        }
+    }
+
+    @Test
+    fun rejectsChainedRelativeSymlinkEscapeAndRootTargetAndDisallowedAbsoluteSymlinks() {
+        // Chained relative symlink escape: a/b/l1 -> ../../ then l2 -> a/b/l1/../..
+        val chainedArchive = buildTarGz { tar ->
+            addDir(tar, "a/")
+            addDir(tar, "a/b/")
+            addSymlink(tar, "a/b/l1", "../..")
+            addSymlink(tar, "l2", "a/b/l1/../..")
+        }
+        val destChained = tempFolder.newFolder("rootfs-chained")
+        assertThrows(TarSecurityException::class.java) {
+            SafeTarExtractor.extractTarGz(ByteArrayInputStream(chainedArchive), destChained)
+        }
+
+        // Root target "/" must always be rejected.
+        val rootLinkArchive = buildTarGz { tar ->
+            addSymlink(tar, "rootlink", "/")
+        }
+        val destRootLink = tempFolder.newFolder("rootfs-rootlink")
+        assertThrows(TarSecurityException::class.java) {
+            SafeTarExtractor.extractTarGz(
+                inputStream = ByteArrayInputStream(rootLinkArchive),
+                destinationDir = destRootLink,
+                allowAbsoluteSymlinks = true,
+            )
+        }
+
+        // Absolute symlink must be rejected when allowAbsoluteSymlinks = false (non-rootfs archives).
+        val absArchive = buildTarGz { tar ->
+            addSymlink(tar, "bin/awk", "/bin/busybox")
+        }
+        val destNoAbs = tempFolder.newFolder("pkg-no-abs")
+        assertThrows(TarSecurityException::class.java) {
+            SafeTarExtractor.extractTarGz(
+                inputStream = ByteArrayInputStream(absArchive),
+                destinationDir = destNoAbs,
+                allowAbsoluteSymlinks = false,
+            )
+        }
+    }
+
+    @Test
+    fun honorsOwnerOnlyReadPermissionsForMode0600() {
+        val archiveBytes = buildTarGz { tar ->
+            addFile(tar, "secret.key", "private".toByteArray(), mode = 0b110_000_000) // 0600
+        }
+        val destDir = tempFolder.newFolder("rootfs-perms")
+        SafeTarExtractor.extractTarGz(ByteArrayInputStream(archiveBytes), destDir)
+
+        val secretFile = File(destDir, "secret.key")
+        assertTrue(secretFile.isFile)
+        val perms = runCatching { Files.getPosixFilePermissions(secretFile.toPath()) }.getOrNull()
+        if (perms != null) {
+            assertTrue(PosixFilePermission.OWNER_READ in perms)
+            assertTrue(PosixFilePermission.OWNER_WRITE in perms)
+            assertFalse("0600 file must not be group-readable", PosixFilePermission.GROUP_READ in perms)
+            assertFalse("0600 file must not be world-readable", PosixFilePermission.OTHERS_READ in perms)
         }
     }
 

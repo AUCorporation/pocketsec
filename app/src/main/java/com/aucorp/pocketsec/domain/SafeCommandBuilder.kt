@@ -1,7 +1,6 @@
 package com.aucorp.pocketsec.domain
 
 import com.aucorp.pocketsec.core.ExecutionMode
-import com.aucorp.pocketsec.domain.model.InputFormat
 import com.aucorp.pocketsec.domain.model.ParameterType
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.model.ToolParameter
@@ -51,7 +50,7 @@ sealed class CommandBuildException(message: String) : IllegalArgumentException(m
  */
 object SafeCommandBuilder {
 
-    private val BINARY_REGEX = Regex("^[a-zA-Z0-9._-]+$")
+    private val BINARY_REGEX = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
     private val FLAG_REGEX = Regex("^-{1,2}[a-zA-Z0-9][a-zA-Z0-9_-]*$")
 
     /**
@@ -194,8 +193,7 @@ object SafeCommandBuilder {
                 ParameterType.TEXT, ParameterType.NUMBER -> {
                     val rawText = activeValue as String
                     val format = InputValidator.inferFormat(parameter)
-                    val allowLeadingDash = flag != null && format == InputFormat.INTEGER
-                    val validated = when (val result = InputValidator.validate(rawText, format, allowLeadingDash)) {
+                    val validated = when (val result = InputValidator.validate(rawText, format, allowLeadingDash = false)) {
                         is ValidationResult.Valid -> result.value
                         is ValidationResult.Invalid -> throw CommandBuildException.InvalidInputException(
                             parameter.id,

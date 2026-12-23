@@ -6,6 +6,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
@@ -39,7 +41,10 @@ class AlpineBootstrapManager(
     private val downloader: HttpsDownloader = HttpUrlConnectionDownloader(),
     private val extractor: SafeTarExtractor = SafeTarExtractor,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val procMountsFile: File = File("/proc/mounts"),
 ) {
+
+    private val bootstrapMutex = Mutex()
 
     val rootfsDir: File
         get() = File(filesDir, ROOTFS_DIR_NAME)
@@ -50,7 +55,10 @@ class AlpineBootstrapManager(
     fun isBootstrapped(expectedSpec: AlpineReleaseSpec? = null): Boolean {
         if (!rootfsDir.isDirectory) return false
         val marker = File(rootfsDir, VERSION_MARKER_FILE)
-        if (!marker.isFile) return false
+        val markerPath = marker.toPath()
+        if (Files.isSymbolicLink(markerPath) || !Files.isRegularFile(markerPath, LinkOption.NOFOLLOW_LINKS)) {
+            return false
+        }
         if (expectedSpec == null) return true
         val content = runCatching { marker.readText(Charsets.UTF_8).trim() }.getOrNull()
         return content == markerValue(expectedSpec)
@@ -78,92 +86,100 @@ class AlpineBootstrapManager(
 
     /**
      * Bootstraps the given [spec], emitting progress states from download through atomic promotion.
+     *
+     * Serialized via [bootstrapMutex] so concurrent callers cannot clobber staging directories.
      */
     fun bootstrap(
         spec: AlpineReleaseSpec,
         forceReinstall: Boolean = false,
     ): Flow<BootstrapState> = channelFlow {
-        send(BootstrapState.Idle)
+        bootstrapMutex.withLock {
+            send(BootstrapState.Idle)
 
-        if (!forceReinstall && isBootstrapped(spec)) {
-            send(BootstrapState.Ready(rootfsDir, spec.version, spec.androidAbi))
-            return@channelFlow
-        }
+            if (!forceReinstall && isBootstrapped(spec)) {
+                send(BootstrapState.Ready(rootfsDir, spec.version, spec.androidAbi))
+                return@withLock
+            }
 
-        if (!filesDir.exists() && !filesDir.mkdirs()) {
-            send(BootstrapState.Failed("Failed to create filesDir: ${filesDir.path}"))
-            return@channelFlow
-        }
+            if (forceReinstall && rootfsDir.exists() && hasActiveMountsUnderRootfs(rootfsDir, procMountsFile)) {
+                val err = IllegalStateException(
+                    "Refusing to reinstall Alpine rootfs while active mounts exist under ${rootfsDir.canonicalPath} (/dev or /proc)."
+                )
+                send(BootstrapState.Failed(err.message ?: "Active rootfs mounts detected", err))
+                return@withLock
+            }
 
-        val archiveFile = File(filesDir, "alpine-minirootfs-${spec.version}-${spec.alpineArch}.tar.gz")
-        val stagingDir = File(filesDir, STAGING_DIR_NAME)
-        val backupDir = File(filesDir, BACKUP_DIR_NAME)
+            if (!filesDir.exists() && !filesDir.mkdirs()) {
+                send(BootstrapState.Failed("Failed to create filesDir: ${filesDir.path}"))
+                return@withLock
+            }
 
-        deletePathSafely(stagingDir)
-        deletePathSafely(backupDir)
-        runCatching { archiveFile.delete() }
+            val archiveFile = File(filesDir, "alpine-minirootfs-${spec.version}-${spec.alpineArch}.tar.gz")
+            val stagingDir = File(filesDir, STAGING_DIR_NAME)
+            val backupDir = File(filesDir, BACKUP_DIR_NAME)
 
-        try {
-            send(BootstrapState.Downloading(bytesDownloaded = 0L, totalBytes = spec.sizeBytes))
+            deletePathSafely(stagingDir)
+            deletePathSafely(backupDir)
+            runCatching { archiveFile.delete() }
 
-            val maxDownloadBytes = maxOf(spec.sizeBytes * 2L, MIN_DOWNLOAD_CAP_BYTES)
-            downloader.downloadVerified(
-                url = spec.url,
-                destinationFile = archiveFile,
-                expectedSha256 = spec.sha256,
-                maxBytes = maxDownloadBytes,
-            ) { progress ->
-                trySend(
-                    BootstrapState.Downloading(
-                        bytesDownloaded = progress.bytesDownloaded,
-                        totalBytes = progress.totalBytes ?: spec.sizeBytes,
+            try {
+                send(BootstrapState.Downloading(bytesDownloaded = 0L, totalBytes = spec.sizeBytes))
+
+                val maxDownloadBytes = maxOf(spec.sizeBytes * 2L, MIN_DOWNLOAD_CAP_BYTES)
+                downloader.downloadVerified(
+                    url = spec.url,
+                    destinationFile = archiveFile,
+                    expectedSha256 = spec.sha256,
+                    maxBytes = maxDownloadBytes,
+                ) { progress ->
+                    trySend(
+                        BootstrapState.Downloading(
+                            bytesDownloaded = progress.bytesDownloaded,
+                            totalBytes = progress.totalBytes ?: spec.sizeBytes,
+                        )
+                    )
+                }
+
+                send(BootstrapState.Verifying)
+                // Defense-in-depth: always verify SHA-256 directly before extraction and delete on mismatch.
+                Sha256Verifier.verifyOrThrow(
+                    file = archiveFile,
+                    expectedSha256 = spec.sha256,
+                    deleteOnFailure = true,
+                )
+
+                send(BootstrapState.Extracting)
+                if (!stagingDir.mkdirs()) {
+                    throw IOException("Failed to create staging directory: ${stagingDir.path}")
+                }
+                extractor.extractTarGz(archiveFile = archiveFile, destinationDir = stagingDir)
+
+                send(BootstrapState.Configuring)
+                configureRootfs(stagingDir, spec)
+
+                promoteStagingToRootfs(stagingDir = stagingDir, backupDir = backupDir)
+                send(BootstrapState.Ready(rootfsDir, spec.version, spec.androidAbi))
+            } catch (ce: CancellationException) {
+                deletePathSafely(stagingDir)
+                throw ce
+            } catch (e: Exception) {
+                deletePathSafely(stagingDir)
+                send(
+                    BootstrapState.Failed(
+                        message = e.message ?: e::class.java.simpleName,
+                        cause = e,
                     )
                 )
+            } finally {
+                // Always remove the downloaded tarball to conserve storage on low-end devices.
+                runCatching { archiveFile.delete() }
+                deletePathSafely(backupDir)
             }
-
-            send(BootstrapState.Verifying)
-            // Defense-in-depth: always verify SHA-256 directly before extraction and delete on mismatch.
-            Sha256Verifier.verifyOrThrow(
-                file = archiveFile,
-                expectedSha256 = spec.sha256,
-                deleteOnFailure = true,
-            )
-
-            send(BootstrapState.Extracting)
-            if (!stagingDir.mkdirs()) {
-                throw IOException("Failed to create staging directory: ${stagingDir.path}")
-            }
-            extractor.extractTarGz(archiveFile = archiveFile, destinationDir = stagingDir)
-
-            send(BootstrapState.Configuring)
-            configureRootfs(stagingDir, spec)
-
-            promoteStagingToRootfs(stagingDir = stagingDir, backupDir = backupDir)
-            send(BootstrapState.Ready(rootfsDir, spec.version, spec.androidAbi))
-        } catch (ce: CancellationException) {
-            deletePathSafely(stagingDir)
-            throw ce
-        } catch (e: Exception) {
-            deletePathSafely(stagingDir)
-            send(
-                BootstrapState.Failed(
-                    message = e.message ?: e::class.java.simpleName,
-                    cause = e,
-                )
-            )
-        } finally {
-            // Always remove the downloaded tarball to conserve storage on low-end devices.
-            runCatching { archiveFile.delete() }
-            deletePathSafely(backupDir)
         }
     }.flowOn(dispatcher)
 
     private fun configureRootfs(stagingDir: File, spec: AlpineReleaseSpec) {
-        val etcDir = File(stagingDir, "etc")
-        if (!etcDir.exists() && !etcDir.mkdirs()) {
-            throw IOException("Failed to create /etc inside rootfs staging directory.")
-        }
-
+        val etcDir = ensureNonSymlinkDir(stagingDir, "etc")
         val resolvConf = File(etcDir, "resolv.conf")
         val resolvPath = resolvConf.toPath()
         if (Files.isSymbolicLink(resolvPath)) {
@@ -171,26 +187,48 @@ class AlpineBootstrapManager(
         }
         resolvConf.writeText(DEFAULT_RESOLV_CONF, Charsets.UTF_8)
 
-        val tmpDir = File(stagingDir, "tmp")
-        if (!tmpDir.exists() && !tmpDir.mkdirs()) {
-            throw IOException("Failed to create /tmp inside rootfs staging directory.")
-        }
+        val tmpDir = ensureNonSymlinkDir(stagingDir, "tmp")
         tmpDir.setReadable(true, false)
         tmpDir.setWritable(true, false)
         tmpDir.setExecutable(true, false)
 
-        val rootHome = File(stagingDir, "root")
-        if (!rootHome.exists() && !rootHome.mkdirs()) {
-            throw IOException("Failed to create /root inside rootfs staging directory.")
-        }
+        ensureNonSymlinkDir(stagingDir, "root")
+        ensureNonSymlinkDir(stagingDir, "work")
 
-        val workDir = File(stagingDir, "work")
-        if (!workDir.exists() && !workDir.mkdirs()) {
-            throw IOException("Failed to create /work inside rootfs staging directory.")
+        // Static chdir helper used by RootChrootExecutionBackend so BusyBox chroot honors workingDirectory
+        // cleanly without invoking `sh -c`.
+        val usrDir = ensureNonSymlinkDir(stagingDir, "usr")
+        val usrLocalDir = ensureNonSymlinkDir(usrDir, "local")
+        val usrLocalBinDir = ensureNonSymlinkDir(usrLocalDir, "bin")
+        val chdirHelper = File(usrLocalBinDir, CHDIR_HELPER_FILE_NAME)
+        if (Files.isSymbolicLink(chdirHelper.toPath())) {
+            throw SecurityException("Refusing to write chdir helper over symbolic link: ${chdirHelper.path}")
         }
+        chdirHelper.writeText(CHDIR_HELPER_SCRIPT, Charsets.UTF_8)
+        chdirHelper.setReadable(true, false)
+        chdirHelper.setExecutable(true, false)
+        chdirHelper.setWritable(false, false)
 
         val marker = File(stagingDir, VERSION_MARKER_FILE)
+        if (Files.isSymbolicLink(marker.toPath())) {
+            throw SecurityException("Refusing to write version marker over symbolic link: ${marker.path}")
+        }
         marker.writeText("${markerValue(spec)}\n", Charsets.UTF_8)
+    }
+
+    private fun ensureNonSymlinkDir(parent: File, name: String): File {
+        val dir = File(parent, name)
+        val path = dir.toPath()
+        if (Files.isSymbolicLink(path)) {
+            throw SecurityException("Refusing to configure symbolic link directory: ${dir.path}")
+        }
+        if (Files.exists(path, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Expected directory but found non-directory at: ${dir.path}")
+        }
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw IOException("Failed to create directory: ${dir.path}")
+        }
+        return dir
     }
 
     private fun promoteStagingToRootfs(stagingDir: File, backupDir: File) {
@@ -231,7 +269,26 @@ class AlpineBootstrapManager(
         private const val BACKUP_DIR_NAME: String = "rootfs.old"
         const val VERSION_MARKER_FILE: String = ".pocketsec-alpine-version"
         const val DEFAULT_RESOLV_CONF: String = "nameserver 9.9.9.9\nnameserver 1.1.1.1\n"
+        const val CHDIR_HELPER_FILE_NAME: String = "pocketsec-chdir"
+        const val CHDIR_HELPER_SCRIPT: String =
+            "#!/bin/sh\nset -eu\ncd -- \"\$1\"\nshift\nexec \"\$@\"\n"
         private const val MIN_DOWNLOAD_CAP_BYTES: Long = 32L * 1024L * 1024L
+
+        internal fun hasActiveMountsUnderRootfs(rootfsDir: File, procMountsFile: File): Boolean {
+            if (!procMountsFile.isFile || !procMountsFile.canRead()) return false
+            val canonicalRootfs = runCatching { rootfsDir.canonicalPath }.getOrNull() ?: return false
+            val prefix = canonicalRootfs.trimEnd('/') + "/"
+            val lines = runCatching { procMountsFile.readLines(Charsets.UTF_8) }.getOrNull() ?: return false
+            for (line in lines) {
+                val fields = line.split(' ')
+                if (fields.size < 2) continue
+                val mountPoint = fields[1].replace("\\040", " ")
+                if (mountPoint == canonicalRootfs || mountPoint.startsWith(prefix)) {
+                    return true
+                }
+            }
+            return false
+        }
 
         /**
          * Recursively deletes [target] without ever following symbolic links.
@@ -250,12 +307,17 @@ class AlpineBootstrapManager(
                     rootPath,
                     object : SimpleFileVisitor<Path>() {
                         override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                            Files.deleteIfExists(file)
+                            runCatching { Files.deleteIfExists(file) }
+                            return FileVisitResult.CONTINUE
+                        }
+
+                        override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
+                            runCatching { Files.deleteIfExists(file) }
                             return FileVisitResult.CONTINUE
                         }
 
                         override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
-                            Files.deleteIfExists(dir)
+                            runCatching { Files.deleteIfExists(dir) }
                             return FileVisitResult.CONTINUE
                         }
                     }

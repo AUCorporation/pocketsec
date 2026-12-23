@@ -392,14 +392,53 @@ class SafeCommandBuilderTest {
             )
         }
 
-        // Invalid binary in manifest
-        val badBinaryManifest = nmapManifest.copy(binary = "nmap; rm -rf /")
-        assertThrows(CommandBuildException.InvalidManifestException::class.java) {
-            SafeCommandBuilder.build(
-                manifest = badBinaryManifest,
-                values = mapOf("target" to "10.10.10.10"),
-                executionMode = ExecutionMode.PROOT,
-            )
+        // Invalid binary in manifest (metachars, leading '-', leading '.')
+        for (badBinary in listOf("nmap; rm -rf /", "-nmap", ".hidden")) {
+            val badBinaryManifest = nmapManifest.copy(binary = badBinary)
+            assertThrows(
+                "Expected binary '$badBinary' to be rejected",
+                CommandBuildException.InvalidManifestException::class.java,
+            ) {
+                SafeCommandBuilder.build(
+                    manifest = badBinaryManifest,
+                    values = mapOf("target" to "10.10.10.10"),
+                    executionMode = ExecutionMode.PROOT,
+                )
+            }
+        }
+
+        // Leading whitespace before '-' must not bypass option-injection check on GENERIC.
+        assertTrue(
+            InputValidator.validate(" -flag", InputFormat.GENERIC) is ValidationResult.Invalid
+        )
+        assertTrue(
+            InputValidator.validate("   --script=evil", InputFormat.GENERIC) is ValidationResult.Invalid
+        )
+
+        // Negative flagged integer must be rejected by default (prevents option spoofing).
+        val numberManifest = ToolManifest(
+            id = "numtool",
+            name = "NumTool",
+            category = ModuleCategory.WEB,
+            binary = "numtool",
+            installSource = InstallSource.ALPINE_APK,
+            estimatedSizeMb = 1.0,
+            guidePath = "guides/numtool.md",
+            parameters = listOf(
+                ToolParameter(
+                    id = "threads",
+                    label = "Threads",
+                    flag = "-t",
+                    type = ParameterType.NUMBER,
+                ),
+            ),
+        )
+        assertEquals(
+            listOf("numtool", "-t", "10"),
+            SafeCommandBuilder.build(numberManifest, mapOf("threads" to 10), ExecutionMode.PROOT),
+        )
+        assertThrows(CommandBuildException.InvalidInputException::class.java) {
+            SafeCommandBuilder.build(numberManifest, mapOf("threads" to -5), ExecutionMode.PROOT)
         }
     }
 

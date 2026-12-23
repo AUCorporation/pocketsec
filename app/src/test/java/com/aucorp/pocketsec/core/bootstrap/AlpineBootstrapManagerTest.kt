@@ -99,16 +99,52 @@ class AlpineBootstrapManagerTest {
         assertTrue(resolvConf.isFile)
         assertEquals("nameserver 9.9.9.9\nnameserver 1.1.1.1\n", resolvConf.readText(Charsets.UTF_8))
 
-        // Verify required rootfs directories
+        // Verify required rootfs directories and chdir helper (0555)
         assertTrue(File(ready.rootfsDir, "tmp").isDirectory)
         assertTrue(File(ready.rootfsDir, "root").isDirectory)
         assertTrue(File(ready.rootfsDir, "work").isDirectory)
         assertTrue(File(ready.rootfsDir, "bin/busybox").isFile)
 
+        val chdirHelper = File(ready.rootfsDir, "usr/local/bin/pocketsec-chdir")
+        assertTrue("pocketsec-chdir helper must be created", chdirHelper.isFile)
+        assertTrue("pocketsec-chdir must be executable", chdirHelper.canExecute())
+        assertEquals(AlpineBootstrapManager.CHDIR_HELPER_SCRIPT, chdirHelper.readText(Charsets.UTF_8))
+
         // Verify downloaded archive and staging directory are cleaned up
         val archiveFile = File(filesDir, "alpine-minirootfs-3.21.10-aarch64.tar.gz")
         assertFalse("Archive tarball must be deleted after extraction", archiveFile.exists())
         assertFalse("Staging dir must not remain after promotion", File(filesDir, "rootfs.tmp").exists())
+    }
+
+    @Test
+    fun refusesForceReinstallWhenActiveMountsExistUnderRootfs() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val filesDir = tempFolder.newFolder("files-mounted")
+        val existingRootfs = File(filesDir, "rootfs").apply { mkdirs() }
+        val fakeProcMounts = tempFolder.newFile("fake-proc-mounts").apply {
+            writeText("proc ${existingRootfs.canonicalPath}/proc proc rw,relatime 0 0\n")
+        }
+
+        val spec = AlpineReleaseCatalog.ARM64_V8A
+        val manager = AlpineBootstrapManager(
+            filesDir = filesDir,
+            downloader = object : HttpsDownloader {
+                override suspend fun downloadVerified(
+                    url: String,
+                    destinationFile: File,
+                    expectedSha256: String,
+                    maxBytes: Long,
+                    onProgress: (DownloadProgress) -> Unit,
+                ): File = error("Downloader must not be called when active mounts block reinstall")
+            },
+            dispatcher = dispatcher,
+            procMountsFile = fakeProcMounts,
+        )
+
+        val states = manager.bootstrap(spec, forceReinstall = true).toList()
+        val lastState = states.last()
+        assertTrue("Expected Failed state when rootfs has active mounts, got $lastState", lastState is BootstrapState.Failed)
+        assertTrue(existingRootfs.isDirectory)
     }
 
     @Test

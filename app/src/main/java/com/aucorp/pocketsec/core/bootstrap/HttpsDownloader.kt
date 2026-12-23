@@ -2,6 +2,7 @@ package com.aucorp.pocketsec.core.bootstrap
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -12,6 +13,7 @@ import java.net.URL
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import javax.net.ssl.HttpsURLConnection
 import kotlin.coroutines.coroutineContext
 
 /**
@@ -119,10 +121,16 @@ class HttpUrlConnectionDownloader(
 
         while (true) {
             coroutineContext.ensureActive()
-            val connection = (currentUrl.openConnection() as? HttpURLConnection)
+            val connection = (currentUrl.openConnection() as? HttpsURLConnection)
                 ?: throw DownloadException.InsecureUrlException(
-                    "URL did not open an HTTP/HTTPS connection: $currentUrl"
+                    "URL did not open an HTTPS (TLS) connection: $currentUrl"
                 )
+
+            val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    runCatching { connection.disconnect() }
+                }
+            }
 
             try {
                 connection.instanceFollowRedirects = false
@@ -130,6 +138,7 @@ class HttpUrlConnectionDownloader(
                 connection.readTimeout = readTimeoutMs
                 connection.requestMethod = "GET"
                 connection.setRequestProperty("User-Agent", userAgent)
+                connection.setRequestProperty("Accept-Encoding", "identity")
                 connection.connect()
 
                 val statusCode = connection.responseCode
@@ -201,6 +210,7 @@ class HttpUrlConnectionDownloader(
                 }
                 return
             } finally {
+                cancelHandle?.dispose()
                 connection.disconnect()
             }
         }

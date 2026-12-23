@@ -221,6 +221,56 @@ class ModulePackageManagerTest {
     }
 
     @Test
+    fun rejectsLeafSymlinkInRootfsTargetDirectory() = runTest {
+        val rootfsDir = tempFolder.newFolder("rootfs-leaf-symlink")
+        val cacheDir = tempFolder.newFolder("cache-leaf-symlink")
+        val outsideDir = tempFolder.newFolder("outside-bin")
+        val storeFile = File(tempFolder.root, "installed_leaf.json")
+
+        val usrLocal = File(rootfsDir, "usr/local").apply { mkdirs() }
+        Files.createSymbolicLink(File(usrLocal, "bin").toPath(), outsideDir.toPath())
+
+        val binaryBytes = "#!/bin/sh\necho x\n".toByteArray(Charsets.UTF_8)
+        val sha256 = Sha256Verifier.computeSha256(ByteArrayInputStream(binaryBytes))
+
+        val manager = ModulePackageManager(
+            rootfsDir = rootfsDir,
+            cacheDir = cacheDir,
+            executionBackend = RecordingBackend(),
+            downloader = FakeDownloader(mapOf("https://example.org/tool" to binaryBytes)),
+            installedStore = InstalledModulesStore(storeFile),
+            deviceAbi = "arm64-v8a",
+        )
+
+        val manifest = ToolManifest(
+            id = "tool",
+            name = "Tool",
+            category = ModuleCategory.WEB,
+            binary = "tool",
+            installSource = InstallSource.STATIC_BINARY,
+            artifacts = ModuleArtifacts(
+                arm64V8a = ArtifactSpec(
+                    url = "https://example.org/tool",
+                    sha256 = sha256,
+                    archiveFormat = ArchiveFormat.RAW,
+                ),
+            ),
+            estimatedSizeMb = 1.0,
+            guidePath = "guides/tool.md",
+            parameters = emptyList(),
+        )
+
+        var threw = false
+        try {
+            manager.install(manifest)
+        } catch (_: PackageOperationException) {
+            threw = true
+        }
+        assertTrue("Installing into leaf symlink dir must fail with PackageOperationException", threw)
+        assertFalse(File(outsideDir, "tool").exists())
+    }
+
+    @Test
     fun storageUsageCalculatorDoesNotFollowSymlinksOrDoubleCount() {
         val rootDir = tempFolder.newFolder("storage-root")
         val outsideFile = tempFolder.newFile("outside-large.bin").apply {

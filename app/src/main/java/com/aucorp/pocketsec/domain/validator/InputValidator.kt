@@ -81,7 +81,7 @@ object InputValidator {
         if (value.isBlank()) {
             return ValidationResult.Invalid("Input must not be blank.")
         }
-        if (!allowLeadingDash && value.startsWith("-")) {
+        if (!allowLeadingDash && value.trimStart().startsWith("-")) {
             return ValidationResult.Invalid("Input must not start with '-' (option injection is disallowed).")
         }
 

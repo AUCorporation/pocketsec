@@ -8,6 +8,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 JNI_DIR="${ROOT_DIR}/app/src/main/jniLibs"
 BASE_URL="https://packages-cf.termux.dev/apt/termux-main"
 TARGET_ABI="${1:-arm64-v8a}"
+ALLOW_UNPATCHED="${2:-}"
 
 # Pinned official Termux package metadata (verified against packages-cf.termux.dev)
 PROOT_ARM64_PATH="pool/main/p/proot/proot_5.1.107.105_aarch64.deb"
@@ -36,7 +37,7 @@ download_and_verify() {
   local dest_file="$3"
 
   echo "Downloading ${BASE_URL}/${rel_path}..."
-  curl --proto '=https' --tlsv1.2 -fsSL -o "$dest_file" "${BASE_URL}/${rel_path}"
+  curl --proto '=https' --proto-redir '=https' --tlsv1.2 --max-redirs 5 -fsSL -o "$dest_file" "${BASE_URL}/${rel_path}"
 
   local actual_sha
   actual_sha="$(sha256sum "$dest_file" | awk '{print $1}')"
@@ -106,12 +107,15 @@ provision_abi() {
 
   if command -v patchelf >/dev/null 2>&1; then
     patchelf --set-soname libtalloc.so "${out_jni}/libtalloc.so"
-    patchelf --replace-needed libtalloc.so.2 libtalloc.so "${out_jni}/libproot.so" || true
-    patchelf --remove-rpath "${out_jni}/libproot.so" || true
-    patchelf --remove-rpath "${out_jni}/libtalloc.so" || true
-    patchelf --remove-rpath "${out_jni}/libandroid-shmem.so" || true
+    patchelf --replace-needed libtalloc.so.2 libtalloc.so "${out_jni}/libproot.so"
+    patchelf --remove-rpath "${out_jni}/libproot.so"
+    patchelf --remove-rpath "${out_jni}/libtalloc.so"
+    patchelf --remove-rpath "${out_jni}/libandroid-shmem.so"
+  elif [ "$ALLOW_UNPATCHED" = "--allow-unpatched" ]; then
+    echo "WARNING: patchelf not installed; skipping SONAME/RPATH rewrite (--allow-unpatched set)." >&2
   else
-    echo "WARNING: patchelf not installed; SONAME/RPATH rewrite skipped (recommended for release APKs)." >&2
+    echo "ERROR: patchelf is required to rewrite Termux SONAME/RPATH (pass --allow-unpatched to override)." >&2
+    exit 1
   fi
 
   echo "Provisioned ${abi} binaries in ${out_jni}:"

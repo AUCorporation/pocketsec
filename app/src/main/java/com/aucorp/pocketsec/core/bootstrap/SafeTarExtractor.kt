@@ -32,17 +32,19 @@ data class ExtractionStats(
  * Enforces:
  * - Strict Zip Slip / path traversal rejection.
  * - No symlink-parent traversal when creating directories, files, or links.
- * - Safe relative and rootfs-internal absolute symlink validation.
+ * - Safe relative and optional rootfs-internal absolute symlink validation, including chained symlink escape detection.
  * - Safe hardlink target validation confined to the destination root.
  * - Device node and FIFO skipping on unprivileged Android.
  * - Entry count and total byte extraction caps against tar bombs.
- * - Executable bit preservation without ever setting setuid/setgid bits.
+ * - Owner-aware read/execute permissions without ever setting setuid/setgid bits.
  */
 object SafeTarExtractor {
 
     const val DEFAULT_MAX_ENTRIES: Int = 50_000
     const val DEFAULT_MAX_TOTAL_BYTES: Long = 256L * 1024L * 1024L
     private const val BUFFER_SIZE = 8192
+    private const val MAX_SYMLINK_HOPS = 16
+    private const val NON_OWNER_READ_MASK = 0b000_100_100 // 0044 octal
     private const val EXEC_BITS_MASK = 0b001_001_001 // 0111 octal
     private const val NON_OWNER_EXEC_MASK = 0b000_001_001 // 0011 octal
 
@@ -54,6 +56,7 @@ object SafeTarExtractor {
         destinationDir: File,
         maxEntries: Int = DEFAULT_MAX_ENTRIES,
         maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
+        allowAbsoluteSymlinks: Boolean = true,
     ): ExtractionStats {
         return archiveFile.inputStream().use { input ->
             extractTarGz(
@@ -61,6 +64,7 @@ object SafeTarExtractor {
                 destinationDir = destinationDir,
                 maxEntries = maxEntries,
                 maxTotalBytes = maxTotalBytes,
+                allowAbsoluteSymlinks = allowAbsoluteSymlinks,
             )
         }
     }
@@ -73,6 +77,7 @@ object SafeTarExtractor {
         destinationDir: File,
         maxEntries: Int = DEFAULT_MAX_ENTRIES,
         maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
+        allowAbsoluteSymlinks: Boolean = true,
     ): ExtractionStats {
         require(maxEntries > 0) { "maxEntries must be positive." }
         require(maxTotalBytes > 0L) { "maxTotalBytes must be positive." }
@@ -119,7 +124,12 @@ object SafeTarExtractor {
                         }
 
                         entry.isSymbolicLink -> {
-                            extractSymbolicLink(canonicalDestRoot, destinationPath, entry.linkName)
+                            extractSymbolicLink(
+                                canonicalDestRoot = canonicalDestRoot,
+                                linkPath = destinationPath,
+                                rawLinkTarget = entry.linkName,
+                                allowAbsoluteSymlinks = allowAbsoluteSymlinks,
+                            )
                         }
 
                         entry.isLink -> {
@@ -176,6 +186,7 @@ object SafeTarExtractor {
         canonicalDestRoot: Path,
         linkPath: Path,
         rawLinkTarget: String?,
+        allowAbsoluteSymlinks: Boolean,
     ) {
         val linkTarget = rawLinkTarget
             ?: throw TarSecurityException("Symbolic link entry '$linkPath' has null target.")
@@ -188,8 +199,17 @@ object SafeTarExtractor {
         Files.createDirectories(linkParent)
 
         if (linkTarget.startsWith("/")) {
-            // Rootfs-internal absolute symlink (e.g. /bin/busybox or /lib/ld-musl-aarch64.so.1).
+            if (!allowAbsoluteSymlinks) {
+                throw TarSecurityException(
+                    "Absolute symbolic links are disallowed for this archive: '$linkTarget'"
+                )
+            }
             val relativeFromRoot = linkTarget.trimStart('/')
+            if (relativeFromRoot.isEmpty()) {
+                throw TarSecurityException(
+                    "Absolute symbolic link targeting root '/' is disallowed."
+                )
+            }
             if (relativeFromRoot.split('/').any { it == ".." }) {
                 throw TarSecurityException(
                     "Absolute symbolic link escapes rootfs via '..': '$linkTarget'"
@@ -201,14 +221,40 @@ object SafeTarExtractor {
                     "Absolute symbolic link target escapes destination root: '$linkTarget'"
                 )
             }
+            resolveSymlinkTargetConfined(
+                canonicalDestRoot = canonicalDestRoot,
+                startDir = canonicalDestRoot,
+                rawTarget = relativeFromRoot,
+                remainingHops = MAX_SYMLINK_HOPS,
+            )
         } else {
-            // Relative symlink (e.g. busybox or ../bin/busybox).
-            val resolvedRelative = linkParent.resolve(linkTarget).normalize()
-            if (!resolvedRelative.startsWith(canonicalDestRoot)) {
+            val lexicalTarget = linkParent.resolve(linkTarget).normalize()
+            if (!lexicalTarget.startsWith(canonicalDestRoot)) {
                 throw TarSecurityException(
                     "Relative symbolic link target escapes destination root: '$linkTarget'"
                 )
             }
+            // Reject non-leading '..' (e.g. a/b/l1/../..) which can escape via chained symlinks
+            // regardless of tar entry ordering, and walk on-disk symlinks step-by-step.
+            val segments = linkTarget.split('/').filter { it.isNotEmpty() && it != "." }
+            var sawNonParentSegment = false
+            for (seg in segments) {
+                if (seg == "..") {
+                    if (sawNonParentSegment) {
+                        throw TarSecurityException(
+                            "Relative symbolic link contains non-leading '..' segment (potential chained symlink escape): '$linkTarget'"
+                        )
+                    }
+                } else {
+                    sawNonParentSegment = true
+                }
+            }
+            resolveSymlinkTargetConfined(
+                canonicalDestRoot = canonicalDestRoot,
+                startDir = linkParent,
+                rawTarget = linkTarget,
+                remainingHops = MAX_SYMLINK_HOPS,
+            )
         }
 
         if (Files.exists(linkPath, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(linkPath)) {
@@ -221,6 +267,76 @@ object SafeTarExtractor {
         }
 
         Files.createSymbolicLink(linkPath, Paths.get(linkTarget))
+    }
+
+    /**
+     * Resolves a symlink target step-by-step inside [canonicalDestRoot], following any already-extracted
+     * symlinks encountered along the path (up to [remainingHops]) and throwing [TarSecurityException]
+     * if any step escapes [canonicalDestRoot] or forms a cycle.
+     */
+    private fun resolveSymlinkTargetConfined(
+        canonicalDestRoot: Path,
+        startDir: Path,
+        rawTarget: String,
+        remainingHops: Int,
+    ): Path {
+        if (remainingHops < 0) {
+            throw TarSecurityException("Symbolic link chain exceeds maximum hop depth ($MAX_SYMLINK_HOPS).")
+        }
+
+        var current = if (rawTarget.startsWith("/")) canonicalDestRoot else startDir
+        val trimmed = if (rawTarget.startsWith("/")) rawTarget.trimStart('/') else rawTarget
+        val segments = trimmed.split('/')
+
+        for (index in segments.indices) {
+            val segment = segments[index]
+            if (segment.isEmpty() || segment == ".") continue
+
+            if (segment == "..") {
+                if (current == canonicalDestRoot) {
+                    throw TarSecurityException(
+                        "Symbolic link target escapes destination root during resolution: '$rawTarget'"
+                    )
+                }
+                val parent = current.parent
+                    ?: throw TarSecurityException("Symbolic link resolution escaped filesystem root.")
+                if (!parent.startsWith(canonicalDestRoot)) {
+                    throw TarSecurityException(
+                        "Symbolic link target escapes destination root: '$rawTarget'"
+                    )
+                }
+                current = parent
+                continue
+            }
+
+            current = current.resolve(segment)
+            if (!current.startsWith(canonicalDestRoot)) {
+                throw TarSecurityException(
+                    "Symbolic link target escapes destination root: '$rawTarget'"
+                )
+            }
+
+            if (Files.isSymbolicLink(current)) {
+                val hasMoreSegments = segments.drop(index + 1).any { it.isNotEmpty() && it != "." }
+                val nestedTarget = Files.readSymbolicLink(current).toString()
+                if (hasMoreSegments) {
+                    throw TarSecurityException(
+                        "Refusing to create symbolic link traversing through existing symlink '$current': '$rawTarget'"
+                    )
+                }
+                current = resolveSymlinkTargetConfined(
+                    canonicalDestRoot = canonicalDestRoot,
+                    startDir = current.parent ?: canonicalDestRoot,
+                    rawTarget = nestedTarget,
+                    remainingHops = remainingHops - 1,
+                )
+            }
+        }
+
+        if (!current.startsWith(canonicalDestRoot)) {
+            throw TarSecurityException("Symbolic link target escapes destination root: '$rawTarget'")
+        }
+        return current
     }
 
     private fun extractHardLink(
@@ -336,10 +452,14 @@ object SafeTarExtractor {
     private fun applySafeFilePermissions(file: File, tarMode: Int) {
         // Mask out setuid/setgid/sticky bits strictly; keep only standard rwx bits.
         val safeMode = tarMode and 0x1FF
-        file.setReadable(true, false)
+        val worldReadable = (safeMode and NON_OWNER_READ_MASK) != 0
+        file.setReadable(false, false)
+        file.setReadable(true, !worldReadable)
+        file.setWritable(false, false)
         file.setWritable(true, true)
         if ((safeMode and EXEC_BITS_MASK) != 0) {
             val ownerOnlyExec = (safeMode and NON_OWNER_EXEC_MASK) == 0
+            file.setExecutable(false, false)
             file.setExecutable(true, ownerOnlyExec)
         } else {
             file.setExecutable(false, false)
@@ -390,11 +510,6 @@ object SafeTarExtractor {
         return resolved
     }
 
-    /**
-     * Walks every ancestor directory inside [canonicalDestRoot] down to [targetPath]'s parent
-     * and rejects any symbolic link, preventing symlink-parent traversal attacks (both relative
-     * and rootfs-internal absolute symlinks).
-     */
     private fun ensureNoSymlinkAncestors(canonicalDestRoot: Path, targetPath: Path) {
         val relativeParent = canonicalDestRoot.relativize(targetPath).parent ?: return
         var current = canonicalDestRoot

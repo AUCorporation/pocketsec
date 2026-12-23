@@ -40,6 +40,15 @@ class ProotExecutionBackend(
         config: ExecutionConfig,
     ): ProcessInvocation {
         require(command.isNotEmpty()) { "Command argument list must not be empty." }
+        val executable = command.first()
+        require(
+            executable.isNotBlank() &&
+                !executable.startsWith("-") &&
+                !executable.contains('\u0000') &&
+                executable.none(Char::isISOControl)
+        ) {
+            "Command executable '$executable' must be non-blank, must not start with '-', and must not contain control characters."
+        }
         require(command.none { it.contains('\u0000') }) {
             "Command arguments must not contain null bytes."
         }
@@ -87,6 +96,7 @@ class ProotExecutionBackend(
             command = argv,
             environment = env,
             workingDirectory = cacheDir.takeIf { it.isDirectory },
+            clearEnvironment = true,
         )
     }
 
