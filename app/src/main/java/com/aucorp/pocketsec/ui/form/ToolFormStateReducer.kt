@@ -375,14 +375,15 @@ class ToolFormStateReducer(
 
     private fun formatDisplayCommand(argv: List<String>): String =
         argv.joinToString(separator = " ") { token ->
-            if (token.any(Char::isWhitespace)) {
-                "'${token.replace("'", "'\\''")}'"
-            } else {
+            if (SAFE_SHELL_TOKEN_REGEX.matches(token)) {
                 token
+            } else {
+                "'${token.replace("'", "'\\''")}'"
             }
         }
 
     companion object {
+        private val SAFE_SHELL_TOKEN_REGEX = Regex("^[a-zA-Z0-9._/:@+-]+$")
         const val DEFAULT_HIGH_IMPACT_WARNING: String =
             "This option may increase battery, CPU, memory, or network usage."
     }

@@ -131,8 +131,8 @@ fun TerminalScreen(
         }
     }
 
-    // Auto-scroll to bottom when new lines arrive and the user is near the end.
-    LaunchedEffect(state.lines.size) {
+    // Auto-scroll to bottom when new lines arrive (using last sequenceId so ring-cap stays pinned).
+    LaunchedEffect(state.lines.lastOrNull()?.sequenceId) {
         if (state.lines.isNotEmpty()) {
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             val nearBottom = lastVisible >= state.lines.size - 5
@@ -247,7 +247,7 @@ fun TerminalScreen(
 
         if (state.totalDroppedLines > 0L) {
             Text(
-                text = stringResource(R.string.terminal_dropped_lines, state.totalDroppedLines.toInt()),
+                text = stringResource(R.string.terminal_dropped_lines, state.totalDroppedLines),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -152,7 +152,8 @@ class OutputArchiver(
 
         val target = resolveShareableFile(fileName)
         val totalByteSize = Files.size(target.toPath())
-        val contentBuilder = StringBuilder(minOf(totalByteSize.toInt().coerceAtLeast(0), maxBytes))
+        val initialCapacity = minOf(totalByteSize, maxBytes.toLong()).toInt().coerceAtLeast(0)
+        val contentBuilder = StringBuilder(initialCapacity)
         var lineCount = 0
         var accumulatedBytes = 0
         var truncated = false

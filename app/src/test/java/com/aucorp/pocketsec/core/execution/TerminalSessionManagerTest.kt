@@ -1,7 +1,10 @@
 package com.aucorp.pocketsec.core.execution
 
+import com.aucorp.pocketsec.AppContainer
 import com.aucorp.pocketsec.core.ExecutionConfig
 import com.aucorp.pocketsec.core.ExecutionMode
+import com.aucorp.pocketsec.data.settings.AppSettings
+import com.aucorp.pocketsec.data.settings.InMemorySettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -10,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -138,6 +142,93 @@ class TerminalSessionManagerTest {
         }
     }
 
+    @Test
+    fun executionModeChangeImmediatelyStopsActiveTerminalSession() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val rootfsDir = tempFolder.newFolder("rootfs-mode")
+        val logsDir = tempFolder.newFolder("logs-mode")
+        val settingsRepo = InMemorySettingsRepository(AppSettings(executionMode = ExecutionMode.ROOT))
+
+        val manager = TerminalSessionManager(
+            scope = scope,
+            backendProvider = { LocalShellBackend(settingsRepo.settings.value.executionMode) },
+            rootfsDir = rootfsDir,
+            outputArchiver = OutputArchiver(logsDir),
+            ioDispatcher = Dispatchers.IO,
+            flushIntervalMs = 20L,
+        )
+
+        val observerJob = AppContainer.observeExecutionModeChanges(scope, settingsRepo) {
+            manager.stop()
+        }
+
+        try {
+            manager.startIfNeeded()
+            awaitCondition("Terminal did not start in ROOT mode") {
+                manager.state.value.isRunning && manager.hasLiveProcess()
+            }
+
+            // Switching ROOT -> PROOT must immediately tear down the active shell session.
+            settingsRepo.setExecutionMode(ExecutionMode.PROOT)
+            awaitCondition("Active terminal should stop when ExecutionMode changes") {
+                !manager.state.value.isRunning && !manager.hasLiveProcess()
+            }
+        } finally {
+            observerJob.cancel()
+            manager.stop()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun sendControlCAndStopNeverDeadlockWhenStdinPipeFills() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val rootfsDir = tempFolder.newFolder("rootfs-pipe")
+        val logsDir = tempFolder.newFolder("logs-pipe")
+
+        val manager = TerminalSessionManager(
+            scope = scope,
+            backendProvider = { LocalShellBackend() },
+            rootfsDir = rootfsDir,
+            outputArchiver = OutputArchiver(logsDir),
+            ioDispatcher = Dispatchers.IO,
+            flushIntervalMs = 20L,
+        )
+
+        try {
+            manager.startIfNeeded()
+            awaitCondition("Terminal did not start") { manager.state.value.isRunning }
+
+            // Start a command that stops reading stdin, then saturate the stdin pipe (> 64 KB).
+            manager.sendCommand("sleep 30")
+            delay(100L)
+            val bigPayload = "echo " + "A".repeat(3_500)
+            repeat(24) {
+                manager.sendCommand(bigPayload)
+            }
+            delay(100L)
+
+            // sendControlC must never deadlock even with blocked stdin writes.
+            withTimeout(4_000L) {
+                manager.sendControlC()
+                delay(150L)
+                awaitCondition("Terminal should recover cleanly after Ctrl-C on saturated stdin") {
+                    manager.state.value.isRunning && manager.hasLiveProcess()
+                }
+                manager.sendCommand("echo unblocked-ok")
+                awaitCondition("Recovered shell must respond to new commands") {
+                    manager.state.value.lines.any { it.stream == StreamType.STDOUT && it.text == "unblocked-ok" }
+                }
+                manager.stop()
+            }
+            assertFalse(manager.state.value.isRunning)
+            assertFalse(manager.hasLiveProcess())
+        } finally {
+            manager.stop()
+            scope.cancel()
+        }
+    }
+
     private suspend fun awaitCondition(
         failureMessage: String,
         timeoutMs: Long = 4_000L,
@@ -151,8 +242,9 @@ class TerminalSessionManagerTest {
         assertTrue(failureMessage, predicate())
     }
 
-    private class LocalShellBackend : ExecutionBackend {
-        override val mode: ExecutionMode = ExecutionMode.PROOT
+    private class LocalShellBackend(
+        override val mode: ExecutionMode = ExecutionMode.PROOT,
+    ) : ExecutionBackend {
         override fun isAvailable(): Boolean = true
         override fun buildInvocation(command: List<String>, config: ExecutionConfig): ProcessInvocation {
             return ProcessInvocation(command = listOf("/bin/sh"))

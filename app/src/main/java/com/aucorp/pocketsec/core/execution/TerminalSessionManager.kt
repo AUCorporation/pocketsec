@@ -99,6 +99,7 @@ class TerminalSessionManager(
      * Stops any existing shell session and starts a fresh `/bin/sh` session in `/work`.
      */
     fun restart() {
+        preemptActiveProcess()
         scope.launch(ioDispatcher) {
             sessionMutex.withLock {
                 stopLocked()
@@ -110,6 +111,9 @@ class TerminalSessionManager(
     /**
      * Sends [rawCommand] to the active shell's stdin, echoing it to the log buffer and recording
      * it in bounded command history.
+     *
+     * Never holds [sessionMutex] across blocking `stdin.write`/`flush` so a full pipe buffer
+     * cannot deadlock [sendControlC], [restart], or [stop].
      */
     fun sendCommand(rawCommand: String) {
         if (rawCommand.contains('\u0000')) {
@@ -137,34 +141,35 @@ class TerminalSessionManager(
         flushSnapshot()
 
         scope.launch(ioDispatcher) {
-            sessionMutex.withLock {
-                val stdin = activeStdin
-                if (stdin == null || activeProcess?.isAlive != true) {
-                    appendSystemLine("Terminal session is not running. Restart the shell to execute commands.")
-                    flushSnapshot()
-                    return@withLock
+            val stdin = activeStdin
+            val process = activeProcess
+            if (stdin == null || process?.isAlive != true) {
+                appendSystemLine("Terminal session is not running. Restart the shell to execute commands.")
+                flushSnapshot()
+                return@launch
+            }
+            try {
+                synchronized(stdinLock) {
+                    val payload = "$cleaned\n".toByteArray(Charsets.UTF_8)
+                    stdin.write(payload)
+                    stdin.flush()
                 }
-                try {
-                    synchronized(stdinLock) {
-                        val payload = "$cleaned\n".toByteArray(Charsets.UTF_8)
-                        stdin.write(payload)
-                        stdin.flush()
-                    }
-                } catch (e: IOException) {
-                    appendSystemLine("Failed to write command to terminal: ${e.message ?: "stream closed"}")
-                    flushSnapshot()
-                }
+            } catch (e: IOException) {
+                appendSystemLine("Failed to write command to terminal: ${e.message ?: "stream closed"}")
+                flushSnapshot()
             }
         }
     }
 
     /**
-     * Interrupts any running foreground command cleanly by terminating the non-PTY shell process
-     * without orphan leaks and automatically restarting a fresh `/bin/sh` prompt in `/work`.
+     * Interrupts any running foreground command cleanly by preemptively terminating the non-PTY
+     * shell process (unblocking any pending stdin write without deadlock) and restarting a fresh
+     * `/bin/sh` prompt in `/work`.
      */
     fun sendControlC() {
         appendSystemLine("^C")
         flushSnapshot()
+        preemptActiveProcess()
 
         scope.launch(ioDispatcher) {
             sessionMutex.withLock {
@@ -182,13 +187,9 @@ class TerminalSessionManager(
         flushSnapshot()
 
         scope.launch(ioDispatcher) {
-            sessionMutex.withLock {
-                val stdin = activeStdin
-                if (stdin != null) {
-                    synchronized(stdinLock) {
-                        runCatching { stdin.close() }
-                    }
-                }
+            val stdin = activeStdin
+            if (stdin != null) {
+                runCatching { stdin.close() }
             }
         }
     }
@@ -224,10 +225,23 @@ class TerminalSessionManager(
      * Cleanly terminates the active terminal session and waits for process/stream teardown.
      */
     suspend fun stop() {
+        preemptActiveProcess()
         withContext(ioDispatcher) {
             sessionMutex.withLock {
                 stopLocked()
             }
+        }
+    }
+
+    private fun preemptActiveProcess() {
+        val stdin = activeStdin
+        val process = activeProcess
+        if (stdin != null) {
+            runCatching { stdin.close() }
+        }
+        if (process != null) {
+            runCatching { process.destroy() }
+            closeStreamsQuietly(process)
         }
     }
 

@@ -3,8 +3,13 @@ package com.aucorp.pocketsec.ui.form
 import com.aucorp.pocketsec.core.ExecutionMode
 import com.aucorp.pocketsec.data.AssetReader
 import com.aucorp.pocketsec.data.CatalogRepository
+import com.aucorp.pocketsec.domain.ModuleCategory
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
+import com.aucorp.pocketsec.domain.model.InputFormat
+import com.aucorp.pocketsec.domain.model.InstallSource
+import com.aucorp.pocketsec.domain.model.ParameterType
 import com.aucorp.pocketsec.domain.model.ToolManifest
+import com.aucorp.pocketsec.domain.model.ToolParameter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -169,6 +174,50 @@ class ToolFormStateReducerTest {
             SafeCommandBuilder.build(nmapManifest, state.values, ExecutionMode.PROOT),
             preview.argv,
         )
+    }
+
+    @Test
+    fun displayCommandSingleQuotesUrlsWithQueryCharacters() {
+        val urlManifest = ToolManifest(
+            id = "curl-test",
+            name = "Curl Test",
+            category = ModuleCategory.WEB,
+            binary = "curl",
+            installSource = InstallSource.ALPINE_APK,
+            packages = listOf("curl"),
+            estimatedSizeMb = 1.0,
+            guidePath = "guides/nmap.md",
+            parameters = listOf(
+                ToolParameter(
+                    id = "silent",
+                    label = "Silent",
+                    flag = "-s",
+                    type = ParameterType.TOGGLE,
+                ),
+                ToolParameter(
+                    id = "url",
+                    label = "URL",
+                    type = ParameterType.TEXT,
+                    inputFormat = InputFormat.URL,
+                    required = true,
+                ),
+            ),
+        )
+
+        var state = reducer.initialState(urlManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        state = reducer.onToggleChanged(state, "silent", true).state
+        state = reducer.onTextChanged(state, "url", "https://target.lab/item.php?id=1&cmd=2").state
+
+        val preview = state.preview as CommandPreview.Ready
+        assertEquals(
+            "curl -s 'https://target.lab/item.php?id=1&cmd=2'",
+            preview.displayCommand,
+        )
+
+        // Plain host without shell metacharacters stays unquoted.
+        state = reducer.onTextChanged(state, "url", "https://target.lab/index.html").state
+        val plainPreview = state.preview as CommandPreview.Ready
+        assertEquals("curl -s https://target.lab/index.html", plainPreview.displayCommand)
     }
 
     private fun resolveAssetsDir(): File {

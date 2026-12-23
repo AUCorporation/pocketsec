@@ -33,6 +33,7 @@ import com.aucorp.pocketsec.domain.model.ToolManifest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -41,6 +42,9 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -220,6 +224,12 @@ class AppContainer(appContext: Context) {
                 RuntimeOperationEvent(RuntimeOperationEventType.ROOT_DOWNGRADED_TO_PROOT)
             )
         }
+        observeExecutionModeChanges(
+            scope = appScope,
+            settingsRepository = settingsRepository,
+        ) {
+            terminalSessionManager.stop()
+        }
         refreshRuntimeState()
     }
 
@@ -324,8 +334,8 @@ class AppContainer(appContext: Context) {
     fun resetAlpineEnvironment() {
         appScope.launch {
             try {
-                terminalSessionManager.stop()
                 runtimeOperationMutex.withLock {
+                    terminalSessionManager.stop()
                     val result = alpineBootstrapManager.resetEnvironment()
                     if (result.isSuccess) {
                         installedModulesStore.clear()
@@ -376,6 +386,9 @@ class AppContainer(appContext: Context) {
         appScope.launch {
             runtimeOperationMutex.withLock {
                 try {
+                    if (forceReinstall) {
+                        terminalSessionManager.stop()
+                    }
                     alpineBootstrapManager.bootstrap(deviceAbi, forceReinstall).collect { state ->
                         _bootstrapState.value = state
                         when (state) {
@@ -527,6 +540,26 @@ class AppContainer(appContext: Context) {
                 return true
             }
             return false
+        }
+
+        /**
+         * Observes changes to [ExecutionMode] after the initial snapshot and invokes [onModeChanged]
+         * so active root/proot terminal sessions are torn down immediately on mode switch.
+         */
+        fun observeExecutionModeChanges(
+            scope: CoroutineScope,
+            settingsRepository: SettingsRepository,
+            onModeChanged: suspend (ExecutionMode) -> Unit,
+        ): Job {
+            return scope.launch {
+                settingsRepository.settings
+                    .map { it.executionMode }
+                    .distinctUntilChanged()
+                    .drop(1)
+                    .collect { mode ->
+                        onModeChanged(mode)
+                    }
+            }
         }
     }
 }

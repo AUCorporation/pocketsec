@@ -1,6 +1,7 @@
 package com.aucorp.pocketsec.ui.screens.system
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.clickable
@@ -107,45 +108,48 @@ fun LogsAndSystemScreen(
     val dateFormatter = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US) }
 
     fun shareLog(log: SavedLogInfo) {
-        try {
-            val file = outputArchiver.resolveShareableFile(log.fileName)
-            val uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                file,
-            )
-            val mimeType = if (log.extension.equals("xml", ignoreCase = true)) {
-                "application/xml"
-            } else {
-                "text/plain"
-            }
-            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                type = mimeType
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            val chooser = Intent.createChooser(sendIntent, log.fileName)
-            context.startActivity(chooser)
-        } catch (e: ActivityNotFoundException) {
-            scope.launch {
+        scope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    outputArchiver.resolveShareableFile(log.fileName)
+                }
+                val uri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    file,
+                )
+                val mimeType = if (log.extension.equals("xml", ignoreCase = true)) {
+                    "application/xml"
+                } else {
+                    "text/plain"
+                }
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = mimeType
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    clipData = ClipData.newRawUri(null, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val chooser = Intent.createChooser(sendIntent, log.fileName).apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(chooser)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: ActivityNotFoundException) {
                 snackbarHostState.showSnackbar(
                     context.getString(
                         R.string.system_log_share_error,
                         e.message ?: e::class.java.simpleName,
                     )
                 )
-            }
-        } catch (e: SecurityException) {
-            scope.launch {
+            } catch (e: SecurityException) {
                 snackbarHostState.showSnackbar(
                     context.getString(
                         R.string.system_log_share_error,
                         e.message ?: e::class.java.simpleName,
                     )
                 )
-            }
-        } catch (e: Exception) {
-            scope.launch {
+            } catch (e: Exception) {
                 snackbarHostState.showSnackbar(
                     context.getString(
                         R.string.system_log_share_error,
