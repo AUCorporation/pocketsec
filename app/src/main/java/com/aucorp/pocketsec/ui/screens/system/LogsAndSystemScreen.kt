@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -38,10 +41,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +55,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.aucorp.pocketsec.BuildConfig
 import com.aucorp.pocketsec.R
 import com.aucorp.pocketsec.core.ExecutionMode
 import com.aucorp.pocketsec.core.bootstrap.BootstrapState
@@ -57,10 +63,15 @@ import com.aucorp.pocketsec.core.device.DeviceProfile
 import com.aucorp.pocketsec.core.execution.LogPreviewResult
 import com.aucorp.pocketsec.core.execution.OutputArchiver
 import com.aucorp.pocketsec.core.execution.SavedLogInfo
+import com.aucorp.pocketsec.data.CatalogRepository
 import com.aucorp.pocketsec.data.packages.StorageBreakdown
 import com.aucorp.pocketsec.data.settings.AppSettings
 import com.aucorp.pocketsec.data.settings.ThemeMode
+import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.ui.components.RootEnableConfirmDialog
+import com.aucorp.pocketsec.ui.markdown.LightweightMarkdownParser
+import com.aucorp.pocketsec.ui.markdown.LightweightMarkdownView
+import com.aucorp.pocketsec.ui.markdown.MarkdownBlock
 import com.aucorp.pocketsec.ui.screens.store.bootstrapDownloadProgress
 import com.aucorp.pocketsec.ui.screens.store.formatBootstrapStatus
 import com.aucorp.pocketsec.ui.screens.store.isInProgress
@@ -85,6 +96,7 @@ fun LogsAndSystemScreen(
     storageBreakdown: StorageBreakdown,
     savedLogs: List<SavedLogInfo>,
     outputArchiver: OutputArchiver,
+    catalogRepository: CatalogRepository,
     snackbarHostState: SnackbarHostState,
     onThemeModeChanged: (ThemeMode) -> Unit,
     onAmoledChanged: (Boolean) -> Unit,
@@ -101,6 +113,7 @@ fun LogsAndSystemScreen(
     var showRootDialog by remember { mutableStateOf(false) }
     var showResetAlpineDialog by remember { mutableStateOf(false) }
     var showClearAllLogsDialog by remember { mutableStateOf(false) }
+    var showLicensesDialog by rememberSaveable { mutableStateOf(false) }
     var logToDelete by remember { mutableStateOf<SavedLogInfo?>(null) }
     var previewingLog by remember { mutableStateOf<SavedLogInfo?>(null) }
     var previewResult by remember { mutableStateOf<LogPreviewResult?>(null) }
@@ -324,6 +337,13 @@ fun LogsAndSystemScreen(
                     Text(text = stringResource(R.string.action_close))
                 }
             },
+        )
+    }
+
+    if (showLicensesDialog) {
+        OpenSourceLicensesDialog(
+            catalogRepository = catalogRepository,
+            onDismiss = { showLicensesDialog = false },
         )
     }
 
@@ -684,7 +704,228 @@ fun LogsAndSystemScreen(
                 }
             }
         }
+
+        // About & Open Source Licenses
+        item(key = "about_licenses") {
+            SectionCard(title = stringResource(R.string.system_section_about_licenses)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.system_about_version,
+                                    BuildConfig.VERSION_NAME,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.system_about_license),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.system_about_disclaimer),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = { showLicensesDialog = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(text = stringResource(R.string.system_about_view_licenses))
+                    }
+                }
+            }
+        }
     }
+}
+
+private data class LicensesPayload(
+    val markdownBlocks: List<MarkdownBlock>,
+    val manifests: List<ToolManifest>,
+)
+
+@Composable
+private fun OpenSourceLicensesDialog(
+    catalogRepository: CatalogRepository,
+    onDismiss: () -> Unit,
+) {
+    var payload by remember { mutableStateOf<LicensesPayload?>(null) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(catalogRepository) {
+        try {
+            val loaded = withContext(Dispatchers.IO) {
+                val rawMarkdown = catalogRepository.loadThirdPartyLicenses()
+                val blocks = LightweightMarkdownParser.parse(rawMarkdown)
+                val manifests = catalogRepository.loadAllManifests()
+                LicensesPayload(markdownBlocks = blocks, manifests = manifests)
+            }
+            payload = loaded
+            loadError = null
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            loadError = e.message ?: e::class.java.simpleName
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = stringResource(R.string.licenses_dialog_title)) },
+        text = {
+            val currentError = loadError
+            val currentPayload = payload
+            when {
+                currentError != null -> {
+                    Text(
+                        text = stringResource(R.string.licenses_load_error, currentError),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+
+                currentPayload == null -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator()
+                        Text(
+                            text = stringResource(R.string.licenses_loading),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 520.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        item(key = "bundled_header") {
+                            Text(
+                                text = stringResource(R.string.licenses_section_bundled),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        itemsIndexed(
+                            items = currentPayload.markdownBlocks,
+                            key = { index, _ -> "md_$index" },
+                        ) { _, block ->
+                            LightweightMarkdownView(blocks = listOf(block))
+                        }
+                        item(key = "runtime_divider") {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        }
+                        item(key = "runtime_header") {
+                            Text(
+                                text = stringResource(R.string.licenses_section_runtime),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        if (currentPayload.manifests.isEmpty()) {
+                            item(key = "runtime_empty") {
+                                Text(
+                                    text = stringResource(R.string.licenses_runtime_empty),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else {
+                            items(
+                                items = currentPayload.manifests,
+                                key = { it.id },
+                            ) { manifest ->
+                                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = manifest.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(end = 8.dp),
+                                            )
+                                            Surface(
+                                                shape = MaterialTheme.shapes.extraSmall,
+                                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                            ) {
+                                                Text(
+                                                    text = manifest.legal.licenseSpdx,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = manifest.legal.upstreamUrl,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontFamily = FontFamily.Monospace,
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        if (!manifest.legal.attribution.isNullOrBlank()) {
+                                            Text(
+                                                text = manifest.legal.attribution,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(R.string.action_close))
+            }
+        },
+    )
 }
 
 @Composable

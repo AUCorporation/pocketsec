@@ -183,4 +183,19 @@
     <string name="op_log_deleted">Deleted log: %1$s</string>
     <string name="op_logs_cleared">Deleted %1$s saved log(s).</string>
     <string name="store_operation_failed">Operation failed: %1$s</string>
+
+    <!-- About & Open Source Licenses -->
+    <string name="system_section_about_licenses">About &amp; Open Source Licenses</string>
+    <string name="system_about_version">Version %1$s</string>
+    <string name="system_about_license">MIT License</string>
+    <string name="system_about_disclaimer">PocketSec is an independent open-source interface. Listed security tools are not bundled in the APK and are downloaded at runtime from official upstream sources under their own licenses.</string>
+    <string name="system_about_view_licenses">View Open Source Licenses</string>
+    <string name="licenses_dialog_title">Open Source Licenses</string>
+    <string name="licenses_loading">Loading license notices…</string>
+    <string name="licenses_load_error">Failed to load license notices: %1$s</string>
+    <string name="licenses_section_bundled">Third-Party &amp; Bundled Notices</string>
+    <string name="licenses_section_runtime">Runtime-Downloaded Modules (Dynamic Catalog)</string>
+    <string name="licenses_runtime_empty">No runtime modules found in the catalog.</string>
+    <string name="tool_legal_header">License &amp; Source</string>
+    <string name="tool_legal_runtime_note">Downloaded at runtime from upstream — not bundled in APK</string>
 </resources>

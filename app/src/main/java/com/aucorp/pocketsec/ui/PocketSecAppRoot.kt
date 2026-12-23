@@ -412,6 +412,7 @@ fun PocketSecAppRoot(container: AppContainer) {
                             storageBreakdown = storageBreakdown,
                             savedLogs = savedLogs,
                             outputArchiver = container.outputArchiver,
+                            catalogRepository = container.catalogRepository,
                             snackbarHostState = snackbarHostState,
                             onThemeModeChanged = { container.settingsRepository.setThemeMode(it) },
                             onAmoledChanged = { container.settingsRepository.setAmoledPureBlack(it) },
