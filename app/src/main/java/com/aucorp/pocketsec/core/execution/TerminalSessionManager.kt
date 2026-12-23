@@ -28,12 +28,14 @@ import java.io.InputStreamReader
 import java.io.OutputStream
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * UI-observable snapshot of the interactive Alpine `/bin/sh` terminal session.
  */
 data class TerminalUiState(
     val isRunning: Boolean = false,
+    val sessionId: Long = 0L,
     val executionMode: ExecutionMode = ExecutionMode.PROOT,
     val lines: List<LogLine> = emptyList(),
     val totalDroppedLines: Long = 0L,
@@ -74,6 +76,7 @@ class TerminalSessionManager(
     private val sessionMutex = Mutex()
     private val historyLock = Any()
     private val dirty = AtomicBoolean(false)
+    private val sessionCounter = AtomicLong(0L)
 
     private val commandHistory = ArrayDeque<String>(MAX_HISTORY_SIZE)
     private var historyCursor: Int = -1
@@ -242,9 +245,10 @@ class TerminalSessionManager(
     private fun preemptActiveProcess() {
         val session = activeSession ?: return
         session.stopRequested.set(true)
-        runCatching { session.stdin.close() }
+        // Always destroy the process FIRST without calling stdin.close() on the caller thread:
+        // Process.outputStream is a synchronized BufferedOutputStream whose close() would block
+        // on its monitor if another thread is blocked inside write(2) on a full 64 KB pipe.
         runCatching { session.process.destroy() }
-        closeStreamsQuietly(session.process)
     }
 
     /**
@@ -315,6 +319,7 @@ class TerminalSessionManager(
             )
         }
 
+        val newSessionId = sessionCounter.incrementAndGet()
         val readySignal = CompletableDeferred<Unit>()
         val job = scope.launch(ioDispatcher) {
             try {
@@ -326,15 +331,14 @@ class TerminalSessionManager(
                     val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
                         if (cause != null) {
                             session.stopRequested.set(true)
-                            runCatching { session.stdin.close() }
                             runCatching { process.destroy() }
-                            closeStreamsQuietly(process)
                         }
                     }
 
                     _state.update {
                         it.copy(
                             isRunning = true,
+                            sessionId = newSessionId,
                             executionMode = mode,
                             errorMessage = null,
                             lastExitCode = null,
@@ -421,7 +425,6 @@ class TerminalSessionManager(
         val process = session?.process
         if (session != null) {
             session.stopRequested.set(true)
-            runCatching { session.stdin.close() }
         }
         if (process != null) {
             terminateProcessSafely(process)

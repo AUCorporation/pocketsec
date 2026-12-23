@@ -77,11 +77,13 @@ class TerminalSessionManagerTest {
             assertEquals(0L, manager.state.value.totalDroppedLines)
 
             // Ctrl-C terminates long-running foreground command and cleanly restarts fresh /bin/sh.
+            val priorSessionId = manager.state.value.sessionId
             manager.sendCommand("exec sleep 30")
             delay(120L)
             manager.sendControlC()
             awaitCondition("Terminal should restart promptly after Ctrl-C") {
-                manager.state.value.isRunning && manager.hasLiveProcess()
+                val st = manager.state.value
+                st.sessionId > priorSessionId && st.isRunning && manager.hasLiveProcess()
             }
             manager.sendCommand("echo alive-after-ctrlc")
             awaitCondition("Restarted shell must execute new commands") {
@@ -208,10 +210,12 @@ class TerminalSessionManagerTest {
             delay(100L)
 
             // sendControlC must never deadlock even with blocked stdin writes.
+            val priorSessionId = manager.state.value.sessionId
             withTimeout(4_000L) {
                 manager.sendControlC()
                 awaitCondition("Terminal should recover cleanly after Ctrl-C on saturated stdin") {
-                    manager.state.value.isRunning && manager.hasLiveProcess()
+                    val st = manager.state.value
+                    st.sessionId > priorSessionId && st.isRunning && manager.hasLiveProcess()
                 }
                 manager.sendCommand("echo unblocked-ok")
                 awaitCondition("Recovered shell must respond to new commands") {
