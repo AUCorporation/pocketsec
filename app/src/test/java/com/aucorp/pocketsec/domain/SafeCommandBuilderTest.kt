@@ -1,0 +1,422 @@
+package com.aucorp.pocketsec.domain
+
+import com.aucorp.pocketsec.core.ExecutionMode
+import com.aucorp.pocketsec.data.AssetReader
+import com.aucorp.pocketsec.data.CatalogRepository
+import com.aucorp.pocketsec.domain.model.InputFormat
+import com.aucorp.pocketsec.domain.model.InstallSource
+import com.aucorp.pocketsec.domain.model.ParameterType
+import com.aucorp.pocketsec.domain.model.ToolManifest
+import com.aucorp.pocketsec.domain.model.ToolParameter
+import com.aucorp.pocketsec.domain.validator.InputValidator
+import com.aucorp.pocketsec.domain.validator.ValidationResult
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.io.File
+
+class SafeCommandBuilderTest {
+
+    private lateinit var repository: CatalogRepository
+    private lateinit var nmapManifest: ToolManifest
+
+    @Before
+    fun setUp() {
+        val assetsDir = resolveAssetsDir()
+        repository = CatalogRepository(FileAssetReader(assetsDir))
+        nmapManifest = repository.loadManifest("nmap")
+    }
+
+    @Test
+    fun catalogRepositoryDeserializesRealIndexManifestAndGuide() {
+        val index = repository.loadIndex()
+        assertEquals(1, index.schemaVersion)
+        assertTrue(index.modules.any { it.id == "nmap" && it.category == ModuleCategory.NETWORK })
+
+        assertEquals("nmap", nmapManifest.id)
+        assertEquals("nmap", nmapManifest.binary)
+        assertEquals(InstallSource.ALPINE_APK, nmapManifest.installSource)
+        assertEquals(ModuleCategory.NETWORK, nmapManifest.category)
+        assertEquals(3, nmapManifest.presets.size)
+
+        val guideText = repository.loadGuide(nmapManifest.guidePath)
+        assertTrue(guideText.isNotBlank())
+    }
+
+    @Test
+    fun catalogRepositoryRejectsPathTraversalInIdsAndGuidePaths() {
+        assertThrows(IllegalArgumentException::class.java) {
+            repository.loadManifest("../etc/passwd")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            repository.loadManifest("nmap/../../secret")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            repository.loadGuide("guides/../../etc/passwd")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            repository.loadGuide("catalog/nmap.json")
+        }
+    }
+
+    @Test
+    fun nmapPresetsBuildExactExpectedArgumentVectors() {
+        val quickPreset = nmapManifest.presets.first { it.id == "quick_service_scan" }
+        val quickArgs = SafeCommandBuilder.buildFromPreset(
+            manifest = nmapManifest,
+            preset = quickPreset,
+            overrides = mapOf("target" to "10.10.10.10"),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(
+            listOf("nmap", "-sT", "-sV", "-sC", "-Pn", "-T4", "10.10.10.10"),
+            quickArgs,
+        )
+
+        val stealthPreset = nmapManifest.presets.first { it.id == "stealth_syn_os" }
+        val stealthArgs = SafeCommandBuilder.buildFromPreset(
+            manifest = nmapManifest,
+            preset = stealthPreset,
+            overrides = mapOf("target" to "10.10.10.10"),
+            executionMode = ExecutionMode.ROOT,
+        )
+        assertEquals(
+            listOf("nmap", "-sS", "-O", "-sV", "-T3", "10.10.10.10"),
+            stealthArgs,
+        )
+
+        val fullSweepPreset = nmapManifest.presets.first { it.id == "full_tcp_sweep" }
+        val fullSweepArgs = SafeCommandBuilder.buildFromPreset(
+            manifest = nmapManifest,
+            preset = fullSweepPreset,
+            overrides = mapOf("target" to "192.168.1.0/24"),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(
+            listOf("nmap", "-sT", "-Pn", "-p-", "-T4", "192.168.1.0/24"),
+            fullSweepArgs,
+        )
+    }
+
+    @Test
+    fun rejectsCommandInjectionAndOptionInjectionOnTarget() {
+        val maliciousPayloads = listOf(
+            "10.10.10.10; id",
+            "10.10.10.10\$(whoami)",
+            "10.10.10.10`id`",
+            "10.10.10.10 | cat /etc/passwd",
+            "10.10.10.10 & echo pwned",
+            "10.10.10.10 > /tmp/x",
+            "10.10.10.10 < /etc/passwd",
+            "10.10.10.10\nid",
+            "10.10.10.10\rid",
+            "10.10.10.10\u0000id",
+            "--script=evil",
+            "-iL",
+        )
+
+        for (payload in maliciousPayloads) {
+            assertThrows(
+                "Expected payload '$payload' to be rejected",
+                CommandBuildException.InvalidInputException::class.java,
+            ) {
+                SafeCommandBuilder.build(
+                    manifest = nmapManifest,
+                    values = mapOf("target" to payload),
+                    executionMode = ExecutionMode.PROOT,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun rejectsControlCharactersEvenOnOptionalParameters() {
+        assertThrows(CommandBuildException.InvalidInputException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = nmapManifest,
+                values = mapOf(
+                    "target" to "10.10.10.10",
+                    "ports" to "\n",
+                ),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+        assertThrows(CommandBuildException.InvalidInputException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = nmapManifest,
+                values = mapOf(
+                    "target" to "10.10.10.10",
+                    "ports" to "\u0000",
+                ),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+    }
+
+    @Test
+    fun validatesIpCidrIpv6AndHostnameFormats() {
+        val validHosts = listOf(
+            "10.10.10.10",
+            "192.168.1.0/24",
+            "0.0.0.0/0",
+            "::1",
+            "2001:db8::1",
+            "2001:db8::/32",
+            "fe80::1",
+            "scanme.nmap.org",
+            "ctf-box-1.htb",
+            "localhost",
+        )
+        for (host in validHosts) {
+            val result = InputValidator.validate(host, InputFormat.IP_OR_HOST)
+            assertTrue("Expected '$host' to be valid, got $result", result is ValidationResult.Valid)
+        }
+
+        val invalidHosts = listOf(
+            "256.1.1.1",
+            "999.999.999.999",
+            "192.168.1.0/33",
+            "192.168.1.0/-1",
+            "010.0.0.1",
+            "2001:db8:::1",
+            "2001:db8::1/129",
+            "-example.com",
+            "example.com/path",
+            "bad host.com",
+            "10.10.10.10;id",
+        )
+        for (host in invalidHosts) {
+            val result = InputValidator.validate(host, InputFormat.IP_OR_HOST)
+            assertTrue("Expected '$host' to be invalid, got $result", result is ValidationResult.Invalid)
+        }
+    }
+
+    @Test
+    fun validatesPortRangesAndRejectsMalformedOrOutOfBoundsPorts() {
+        val validPorts = listOf("80", "22,80,443", "1-1000", "1-65535", "22,80-90,443")
+        for (ports in validPorts) {
+            val args = SafeCommandBuilder.build(
+                manifest = nmapManifest,
+                values = mapOf("target" to "10.10.10.10", "ports" to ports),
+                executionMode = ExecutionMode.PROOT,
+            )
+            assertEquals(listOf("nmap", "-p", ports, "10.10.10.10"), args)
+        }
+
+        val invalidPorts = listOf("0", "70000", "abc", "1000-80", "80,,443", ",80", "80,", "1-65536", "80;id")
+        for (ports in invalidPorts) {
+            assertThrows(
+                "Expected ports '$ports' to be rejected",
+                CommandBuildException.InvalidInputException::class.java,
+            ) {
+                SafeCommandBuilder.build(
+                    manifest = nmapManifest,
+                    values = mapOf("target" to "10.10.10.10", "ports" to ports),
+                    executionMode = ExecutionMode.PROOT,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun validatesUrlsAndWordlistPaths() {
+        val validUrls = listOf(
+            "http://10.10.10.10",
+            "https://example.com/login",
+            "http://10.10.10.10:8080/api/v1",
+            "http://[::1]:8000/status",
+        )
+        for (url in validUrls) {
+            val result = InputValidator.validate(url, InputFormat.URL)
+            assertTrue("Expected URL '$url' to be valid, got $result", result is ValidationResult.Valid)
+        }
+
+        val invalidUrls = listOf(
+            "ftp://example.com",
+            "javascript:alert(1)",
+            "https://",
+            "http://example.com/a;id",
+            "http://example.com/a?x=1&y=2",
+            "http://bad host.com",
+            "-https://example.com",
+        )
+        for (url in invalidUrls) {
+            val result = InputValidator.validate(url, InputFormat.URL)
+            assertTrue("Expected URL '$url' to be invalid, got $result", result is ValidationResult.Invalid)
+        }
+
+        val validWordlists = listOf(
+            "/usr/share/wordlists/common.txt",
+            "/usr/share/wordlists/dirb/small.txt",
+            "/work/custom-words.txt",
+        )
+        for (path in validWordlists) {
+            val result = InputValidator.validate(path, InputFormat.WORDLIST_PATH)
+            assertTrue("Expected wordlist '$path' to be valid, got $result", result is ValidationResult.Valid)
+        }
+
+        val invalidWordlists = listOf(
+            "../../etc/passwd",
+            "/usr/share/wordlists/../../etc/passwd",
+            "/work/../etc/shadow",
+            "/etc/passwd",
+            "/usr/share/wordlists/",
+            "/work/",
+            "/usr/share/wordlists/common.txt;id",
+            "/usr/share/wordlists/common.txt\u0000",
+        )
+        for (path in invalidWordlists) {
+            val result = InputValidator.validate(path, InputFormat.WORDLIST_PATH)
+            assertTrue("Expected wordlist '$path' to be invalid, got $result", result is ValidationResult.Invalid)
+        }
+    }
+
+    @Test
+    fun enforcesRootLockInProotAndAllowsInRootMode() {
+        // -sS rejected in PROOT
+        assertThrows(CommandBuildException.RootRequiredException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = nmapManifest,
+                values = mapOf("target" to "10.10.10.10", "syn_scan" to true),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+
+        // -O rejected in PROOT
+        assertThrows(CommandBuildException.RootRequiredException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = nmapManifest,
+                values = mapOf("target" to "10.10.10.10", "os_detect" to true),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+
+        // Both allowed in ROOT
+        val rootArgs = SafeCommandBuilder.build(
+            manifest = nmapManifest,
+            values = mapOf(
+                "target" to "10.10.10.10",
+                "syn_scan" to true,
+                "os_detect" to true,
+            ),
+            executionMode = ExecutionMode.ROOT,
+        )
+        assertEquals(listOf("nmap", "-sS", "-O", "10.10.10.10"), rootArgs)
+    }
+
+    @Test
+    fun enforcesConflictsWithInBothDirections() {
+        // tcp_connect + syn_scan
+        assertThrows(CommandBuildException.ConflictingParametersException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = nmapManifest,
+                values = mapOf(
+                    "target" to "10.10.10.10",
+                    "tcp_connect" to true,
+                    "syn_scan" to true,
+                ),
+                executionMode = ExecutionMode.ROOT,
+            )
+        }
+
+        // ports + all_ports
+        assertThrows(CommandBuildException.ConflictingParametersException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = nmapManifest,
+                values = mapOf(
+                    "target" to "10.10.10.10",
+                    "ports" to "80,443",
+                    "all_ports" to true,
+                ),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+
+        // Unidirectional conflict declaration must still reject when both are active.
+        val oneWayManifest = ToolManifest(
+            id = "demo",
+            name = "Demo",
+            category = ModuleCategory.WEB,
+            binary = "demo",
+            installSource = InstallSource.ALPINE_APK,
+            estimatedSizeMb = 1.0,
+            guidePath = "guides/demo.md",
+            parameters = listOf(
+                ToolParameter(id = "first", label = "First", flag = "-a", type = ParameterType.TOGGLE),
+                ToolParameter(
+                    id = "second",
+                    label = "Second",
+                    flag = "-b",
+                    type = ParameterType.TOGGLE,
+                    conflictsWith = listOf("first"),
+                ),
+            ),
+        )
+        assertThrows(CommandBuildException.ConflictingParametersException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = oneWayManifest,
+                values = mapOf("first" to true, "second" to true),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+    }
+
+    @Test
+    fun enforcesRequiredParametersUnknownKeysSelectAllowlistAndManifestSafety() {
+        // Missing required target
+        assertThrows(CommandBuildException.MissingRequiredParameterException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = nmapManifest,
+                values = mapOf("tcp_connect" to true),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+
+        // Unknown parameter key
+        assertThrows(CommandBuildException.UnknownParameterException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = nmapManifest,
+                values = mapOf("target" to "10.10.10.10", "evil_flag" to "--script=all"),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+
+        // Select value outside allowlist
+        assertThrows(CommandBuildException.InvalidInputException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = nmapManifest,
+                values = mapOf("target" to "10.10.10.10", "timing" to "-T5"),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+
+        // Invalid binary in manifest
+        val badBinaryManifest = nmapManifest.copy(binary = "nmap; rm -rf /")
+        assertThrows(CommandBuildException.InvalidManifestException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = badBinaryManifest,
+                values = mapOf("target" to "10.10.10.10"),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+    }
+
+    private class FileAssetReader(private val rootDir: File) : AssetReader {
+        override fun readText(assetPath: String): String {
+            return File(rootDir, assetPath).readText(Charsets.UTF_8)
+        }
+    }
+
+    private companion object {
+        fun resolveAssetsDir(): File {
+            val candidates = listOf(
+                File("src/main/assets"),
+                File("app/src/main/assets"),
+            )
+            return candidates.firstOrNull { it.isDirectory }
+                ?: error("Unable to locate app/src/main/assets from ${File(".").absolutePath}")
+        }
+    }
+}

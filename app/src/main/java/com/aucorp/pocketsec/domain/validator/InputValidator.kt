@@ -1,0 +1,288 @@
+package com.aucorp.pocketsec.domain.validator
+
+import com.aucorp.pocketsec.domain.model.InputFormat
+import com.aucorp.pocketsec.domain.model.ParameterType
+import com.aucorp.pocketsec.domain.model.ToolParameter
+import java.net.URI
+import java.net.URISyntaxException
+
+/**
+ * Result of validating a single user-provided parameter value.
+ */
+sealed class ValidationResult {
+    data class Valid(val value: String) : ValidationResult()
+    data class Invalid(val reason: String) : ValidationResult()
+}
+
+/**
+ * Strict input validator preventing command injection, option injection, and path traversal.
+ */
+object InputValidator {
+
+    private val SHELL_METACHARS: Set<Char> = setOf(';', '|', '&', '$', '`', '>', '<')
+    private val IPV4_OCTET_REGEX = Regex("^(0|[1-9][0-9]{0,2})$")
+    private val CIDR_V4_PREFIX_REGEX = Regex("^(0|[1-9]|[12][0-9]|3[0-2])$")
+    private val CIDR_V6_PREFIX_REGEX = Regex("^(0|[1-9][0-9]{0,2})$")
+    private val HEX_GROUP_REGEX = Regex("^[0-9a-fA-F]{1,4}$")
+    private val HOSTNAME_LABEL_REGEX = Regex("^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$")
+    private val DIGITS_ONLY_REGEX = Regex("^[0-9]+$")
+    private val PORT_NUMBER_REGEX = Regex("^[1-9][0-9]{0,4}$")
+    private val POSITIVE_OR_ZERO_INT_REGEX = Regex("^[0-9]+$")
+    private val SIGNED_INT_REGEX = Regex("^-?[0-9]+$")
+    private val WORDLIST_ALLOWED_CHARS_REGEX = Regex("^[a-zA-Z0-9._/-]+$")
+
+    private val ALLOWED_WORDLIST_PREFIXES: List<String> = listOf(
+        "/usr/share/wordlists/",
+        "/work/",
+    )
+
+    /**
+     * Returns true if [value] contains any shell metacharacter, newline, NUL, or ISO control char.
+     */
+    fun containsForbiddenCharacters(value: String): Boolean {
+        return value.any { ch ->
+            ch == '\u0000' ||
+                ch == '\n' ||
+                ch == '\r' ||
+                ch.isISOControl() ||
+                ch in SHELL_METACHARS
+        }
+    }
+
+    /**
+     * Infers an [InputFormat] when a manifest parameter omits explicit `input_format`.
+     */
+    fun inferFormat(parameter: ToolParameter): InputFormat {
+        parameter.inputFormat?.let { return it }
+        return when {
+            parameter.type == ParameterType.NUMBER -> InputFormat.INTEGER
+            parameter.id == "target" -> InputFormat.IP_OR_HOST
+            parameter.id == "ports" -> InputFormat.PORT_RANGE
+            parameter.id.contains("url") -> InputFormat.URL
+            parameter.id.contains("wordlist") -> InputFormat.WORDLIST_PATH
+            else -> InputFormat.GENERIC
+        }
+    }
+
+    /**
+     * Validates [value] against [format] and global safety rules.
+     *
+     * When [allowLeadingDash] is false, values starting with `-` are rejected to prevent
+     * CLI option injection (e.g., passing `--script=evil` as a positional argument).
+     */
+    fun validate(
+        value: String,
+        format: InputFormat,
+        allowLeadingDash: Boolean = false,
+    ): ValidationResult {
+        if (containsForbiddenCharacters(value)) {
+            return ValidationResult.Invalid("Input contains forbidden shell metacharacters or control characters.")
+        }
+        if (value.isBlank()) {
+            return ValidationResult.Invalid("Input must not be blank.")
+        }
+        if (!allowLeadingDash && value.startsWith("-")) {
+            return ValidationResult.Invalid("Input must not start with '-' (option injection is disallowed).")
+        }
+
+        return when (format) {
+            InputFormat.IP_OR_HOST -> validateIpOrHost(value)
+            InputFormat.PORT_RANGE -> validatePortRange(value)
+            InputFormat.URL -> validateUrl(value)
+            InputFormat.WORDLIST_PATH -> validateWordlistPath(value)
+            InputFormat.INTEGER -> validateInteger(value, allowLeadingDash)
+            InputFormat.GENERIC -> ValidationResult.Valid(value)
+        }
+    }
+
+    private fun validateIpOrHost(value: String): ValidationResult {
+        if (value.any(Char::isWhitespace)) {
+            return ValidationResult.Invalid("Host or IP address must not contain whitespace.")
+        }
+        if (value.startsWith("-")) {
+            return ValidationResult.Invalid("Host or IP address must not start with '-'.")
+        }
+        if (isValidIpv4(value, allowCidr = true) ||
+            isValidIpv6(value, allowCidr = true) ||
+            isValidHostname(value)
+        ) {
+            return ValidationResult.Valid(value)
+        }
+        return ValidationResult.Invalid("Invalid IPv4, IPv4 CIDR, IPv6, or RFC hostname: '$value'.")
+    }
+
+    private fun validatePortRange(value: String): ValidationResult {
+        if (value.any(Char::isWhitespace)) {
+            return ValidationResult.Invalid("Port specification must not contain whitespace.")
+        }
+        if (value.startsWith("-")) {
+            return ValidationResult.Invalid("Port specification must not start with '-'.")
+        }
+        val tokens = value.split(',')
+        if (tokens.isEmpty() || tokens.any { it.isEmpty() }) {
+            return ValidationResult.Invalid("Port specification contains an empty entry.")
+        }
+        for (token in tokens) {
+            if (token.contains('-')) {
+                val bounds = token.split('-')
+                if (bounds.size != 2) {
+                    return ValidationResult.Invalid("Invalid port range '$token'.")
+                }
+                val start = parseValidPort(bounds[0])
+                    ?: return ValidationResult.Invalid("Invalid start port in '$token'.")
+                val end = parseValidPort(bounds[1])
+                    ?: return ValidationResult.Invalid("Invalid end port in '$token'.")
+                if (start > end) {
+                    return ValidationResult.Invalid("Port range start must be <= end in '$token'.")
+                }
+            } else {
+                parseValidPort(token)
+                    ?: return ValidationResult.Invalid("Invalid port number '$token' (must be 1..65535).")
+            }
+        }
+        return ValidationResult.Valid(value)
+    }
+
+    private fun parseValidPort(token: String): Int? {
+        if (!PORT_NUMBER_REGEX.matches(token)) return null
+        val port = token.toIntOrNull() ?: return null
+        return port.takeIf { it in 1..65535 }
+    }
+
+    private fun validateUrl(value: String): ValidationResult {
+        if (value.any(Char::isWhitespace)) {
+            return ValidationResult.Invalid("URL must not contain whitespace.")
+        }
+        if (value.startsWith("-")) {
+            return ValidationResult.Invalid("URL must not start with '-'.")
+        }
+        val uri = try {
+            URI(value)
+        } catch (_: URISyntaxException) {
+            return ValidationResult.Invalid("Malformed URL syntax.")
+        }
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") {
+            return ValidationResult.Invalid("URL must use http:// or https:// scheme.")
+        }
+        val host = uri.host
+        if (host.isNullOrBlank()) {
+            return ValidationResult.Invalid("URL must contain a valid host.")
+        }
+        val hostValid = if (host.startsWith("[") && host.endsWith("]")) {
+            isValidIpv6(host.substring(1, host.length - 1), allowCidr = false)
+        } else {
+            isValidIpv4(host, allowCidr = false) || isValidHostname(host)
+        }
+        if (!hostValid) {
+            return ValidationResult.Invalid("URL contains an invalid host '$host'.")
+        }
+        if (uri.port != -1 && uri.port !in 1..65535) {
+            return ValidationResult.Invalid("URL port must be between 1 and 65535.")
+        }
+        return ValidationResult.Valid(value)
+    }
+
+    private fun validateWordlistPath(value: String): ValidationResult {
+        if (value.any(Char::isWhitespace)) {
+            return ValidationResult.Invalid("Wordlist path must not contain whitespace.")
+        }
+        if (value.contains('\\') || !WORDLIST_ALLOWED_CHARS_REGEX.matches(value)) {
+            return ValidationResult.Invalid("Wordlist path contains disallowed characters.")
+        }
+        val matchedPrefix = ALLOWED_WORDLIST_PREFIXES.firstOrNull { value.startsWith(it) }
+            ?: return ValidationResult.Invalid(
+                "Wordlist path must be inside /usr/share/wordlists/ or /work/."
+            )
+        if (value.length <= matchedPrefix.length || value.endsWith("/")) {
+            return ValidationResult.Invalid("Wordlist path must reference a file, not a directory.")
+        }
+        val segments = value.split('/')
+        // segments[0] is empty due to leading '/'; disallow empty inner segments ('//'), '.' and '..'.
+        if (segments.drop(1).any { it.isEmpty() || it == "." || it == ".." }) {
+            return ValidationResult.Invalid("Wordlist path must be canonical without '..', '.', or empty segments.")
+        }
+        return ValidationResult.Valid(value)
+    }
+
+    private fun validateInteger(value: String, allowNegative: Boolean): ValidationResult {
+        if (value.any(Char::isWhitespace)) {
+            return ValidationResult.Invalid("Integer value must not contain whitespace.")
+        }
+        val regex = if (allowNegative) SIGNED_INT_REGEX else POSITIVE_OR_ZERO_INT_REGEX
+        if (!regex.matches(value) || value.toLongOrNull() == null) {
+            return ValidationResult.Invalid("Value '$value' is not a valid base-10 integer.")
+        }
+        return ValidationResult.Valid(value)
+    }
+
+    internal fun isValidIpv4(value: String, allowCidr: Boolean): Boolean {
+        val parts = value.split('/')
+        if (parts.size > 2) return false
+        if (parts.size == 2) {
+            if (!allowCidr) return false
+            if (!CIDR_V4_PREFIX_REGEX.matches(parts[1])) return false
+        }
+        val octets = parts[0].split('.')
+        if (octets.size != 4) return false
+        return octets.all { octet ->
+            val valueInt = octet.toIntOrNull()
+            IPV4_OCTET_REGEX.matches(octet) && valueInt != null && valueInt in 0..255
+        }
+    }
+
+    internal fun isValidIpv6(value: String, allowCidr: Boolean): Boolean {
+        val parts = value.split('/')
+        if (parts.size > 2) return false
+        if (parts.size == 2) {
+            if (!allowCidr) return false
+            val prefixStr = parts[1]
+            if (!CIDR_V6_PREFIX_REGEX.matches(prefixStr)) return false
+            val prefix = prefixStr.toIntOrNull() ?: return false
+            if (prefix !in 0..128) return false
+        }
+
+        val addr = parts[0]
+        if (!addr.contains(':') || addr.contains(":::")) return false
+
+        val halves = addr.split("::")
+        if (halves.size > 2) return false
+
+        fun parseGroups(segment: String, allowIpv4Tail: Boolean): Int? {
+            if (segment.isEmpty()) return 0
+            val groups = segment.split(':')
+            if (groups.any { it.isEmpty() }) return null
+            var count = 0
+            for (i in groups.indices) {
+                val group = groups[i]
+                if (allowIpv4Tail && i == groups.lastIndex && group.contains('.')) {
+                    if (!isValidIpv4(group, allowCidr = false)) return null
+                    count += 2
+                } else {
+                    if (!HEX_GROUP_REGEX.matches(group)) return null
+                    count += 1
+                }
+            }
+            return count
+        }
+
+        return if (halves.size == 2) {
+            val leftCount = parseGroups(halves[0], allowIpv4Tail = false) ?: return false
+            val rightCount = parseGroups(halves[1], allowIpv4Tail = true) ?: return false
+            (leftCount + rightCount) < 8
+        } else {
+            val totalCount = parseGroups(halves[0], allowIpv4Tail = true) ?: return false
+            totalCount == 8
+        }
+    }
+
+    internal fun isValidHostname(value: String): Boolean {
+        if (value.isEmpty() || value.length > 253 || value.contains('/')) return false
+        val labels = value.split('.')
+        if (labels.any { it.isEmpty() || !HOSTNAME_LABEL_REGEX.matches(it) }) return false
+        // Per RFC 1123 / RFC 3696, reject all-numeric top-level / single labels
+        // so malformed IPv4 addresses like "999.999.999.999" are never accepted as hostnames.
+        if (DIGITS_ONLY_REGEX.matches(labels.last())) return false
+        return true
+    }
+}

@@ -1,0 +1,175 @@
+package com.aucorp.pocketsec.domain.model
+
+import com.aucorp.pocketsec.domain.ModuleCategory
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonPrimitive
+
+@Serializable
+enum class ParameterType {
+    @SerialName("text")
+    TEXT,
+
+    @SerialName("toggle")
+    TOGGLE,
+
+    @SerialName("select")
+    SELECT,
+
+    @SerialName("number")
+    NUMBER,
+}
+
+@Serializable
+enum class InputFormat {
+    @SerialName("ip_or_host")
+    IP_OR_HOST,
+
+    @SerialName("port_range")
+    PORT_RANGE,
+
+    @SerialName("url")
+    URL,
+
+    @SerialName("wordlist_path")
+    WORDLIST_PATH,
+
+    @SerialName("integer")
+    INTEGER,
+
+    @SerialName("generic")
+    GENERIC,
+}
+
+@Serializable
+enum class ResourceImpact {
+    @SerialName("normal")
+    NORMAL,
+
+    @SerialName("high")
+    HIGH,
+}
+
+@Serializable
+enum class InstallSource {
+    @SerialName("alpine_apk")
+    ALPINE_APK,
+
+    @SerialName("static_binary")
+    STATIC_BINARY,
+
+    @SerialName("python_pip")
+    PYTHON_PIP,
+
+    @SerialName("wordlist_pack")
+    WORDLIST_PACK,
+}
+
+@Serializable
+enum class ArchiveFormat {
+    @SerialName("raw")
+    RAW,
+
+    @SerialName("tar.gz")
+    TAR_GZ,
+
+    @SerialName("zip")
+    ZIP,
+}
+
+/**
+ * Downloadable artifact specification for `static_binary` and `wordlist_pack` modules.
+ */
+@Serializable
+data class ArtifactSpec(
+    val url: String,
+    val sha256: String,
+    @SerialName("archive_format")
+    val archiveFormat: ArchiveFormat = ArchiveFormat.RAW,
+    @SerialName("entry_path")
+    val entryPath: String? = null,
+)
+
+/**
+ * ABI-keyed artifact descriptors for modules that fetch prebuilt binaries or wordlists.
+ */
+@Serializable
+data class ModuleArtifacts(
+    @SerialName("arm64-v8a")
+    val arm64V8a: ArtifactSpec? = null,
+    @SerialName("armeabi-v7a")
+    val armeabiV7a: ArtifactSpec? = null,
+    @SerialName("noarch")
+    val noarch: ArtifactSpec? = null,
+) {
+    /**
+     * Resolves the artifact matching [abi], falling back to [noarch] when available.
+     */
+    fun forAbi(abi: String): ArtifactSpec? = when (abi) {
+        "arm64-v8a" -> arm64V8a ?: noarch
+        "armeabi-v7a" -> armeabiV7a ?: noarch
+        else -> noarch
+    }
+}
+
+/**
+ * Declarative definition of a single CLI parameter rendered in the dynamic form UI
+ * and validated by `SafeCommandBuilder`.
+ */
+@Serializable
+data class ToolParameter(
+    val id: String,
+    val label: String,
+    val flag: String? = null,
+    val type: ParameterType,
+    @SerialName("input_format")
+    val inputFormat: InputFormat? = null,
+    val required: Boolean = false,
+    val placeholder: String? = null,
+    val options: List<String> = emptyList(),
+    @SerialName("requires_root")
+    val requiresRoot: Boolean = false,
+    @SerialName("resource_impact")
+    val resourceImpact: ResourceImpact = ResourceImpact.NORMAL,
+    @SerialName("warning_text")
+    val warningText: String? = null,
+    @SerialName("conflicts_with")
+    val conflictsWith: List<String> = emptyList(),
+    val description: String? = null,
+)
+
+/**
+ * Preconfigured parameter bundle used by the Quick Guide "Load into Form" flow.
+ */
+@Serializable
+data class ToolPreset(
+    val id: String,
+    val title: String,
+    val description: String? = null,
+    val values: Map<String, JsonPrimitive> = emptyMap(),
+)
+
+/**
+ * Full declarative module manifest matching `schemas/module.schema.json`.
+ */
+@Serializable
+data class ToolManifest(
+    val id: String,
+    val name: String,
+    val description: String? = null,
+    val category: ModuleCategory,
+    val binary: String,
+    @SerialName("install_source")
+    val installSource: InstallSource,
+    val packages: List<String> = emptyList(),
+    val dependencies: List<String> = emptyList(),
+    val artifacts: ModuleArtifacts? = null,
+    @SerialName("estimated_size_mb")
+    val estimatedSizeMb: Double,
+    @SerialName("requires_root_any")
+    val requiresRootAny: Boolean = false,
+    @SerialName("guide_path")
+    val guidePath: String,
+    val parameters: List<ToolParameter>,
+    val presets: List<ToolPreset> = emptyList(),
+)
