@@ -1,0 +1,116 @@
+{
+  "id": "strings",
+  "name": "strings",
+  "description": "Binutils utility that extracts readable text strings from binary files.",
+  "category": "forensics",
+  "binary": "strings",
+  "install_source": "alpine_apk",
+  "packages": [
+    "binutils"
+  ],
+  "estimated_size_mb": 6.0,
+  "requires_root_any": false,
+  "guide_path": "guides/strings.md",
+  "parameters": [
+    {
+      "id": "file_path",
+      "label": "Binary File Path",
+      "type": "text",
+      "input_format": "wordlist_path",
+      "required": true,
+      "placeholder": "/work/challenge.bin",
+      "description": "Path to the binary or file to scan inside /work/ or /usr/share/wordlists/."
+    },
+    {
+      "id": "min_length",
+      "label": "Minimum String Length",
+      "flag": "-n",
+      "type": "number",
+      "input_format": "integer",
+      "placeholder": "6",
+      "description": "Ignore sequences shorter than this number of characters."
+    },
+    {
+      "id": "all_sections",
+      "label": "Scan Entire File",
+      "flag": "-a",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Scans all sections instead of just initialized data segments."
+    },
+    {
+      "id": "offset_hex",
+      "label": "Print File Offset",
+      "flag": "-t",
+      "type": "select",
+      "options": [
+        "x",
+        "d",
+        "o"
+      ],
+      "requires_root": false,
+      "description": "Show byte offset of each string: x (hex), d (decimal), or o (octal)."
+    },
+    {
+      "id": "encoding",
+      "label": "Character Encoding",
+      "flag": "-e",
+      "type": "select",
+      "options": [
+        "s",
+        "l",
+        "b"
+      ],
+      "requires_root": false,
+      "description": "s (7-bit ASCII), l (16-bit little-endian), or b (16-bit big-endian)."
+    }
+  ],
+  "presets": [
+    {
+      "id": "ctf_quick_scan",
+      "title": "Quick ASCII Scan (min 6)",
+      "description": "Scan the whole file for readable ASCII strings of length 6 or more.",
+      "values": {
+        "all_sections": true,
+        "min_length": 6
+      }
+    },
+    {
+      "id": "hex_offset_scan",
+      "title": "Strings with Hex Offsets",
+      "description": "Print hexadecimal offsets alongside strings for binary inspection.",
+      "values": {
+        "all_sections": true,
+        "min_length": 8,
+        "offset_hex": "x"
+      }
+    },
+    {
+      "id": "utf16le_scan",
+      "title": "UTF-16LE Strings",
+      "description": "Find 16-bit little-endian strings common in Windows binaries.",
+      "values": {
+        "all_sections": true,
+        "min_length": 6,
+        "encoding": "l"
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "flag{",
+      "meaning": "Potential plaintext CTF flag embedded in the binary.",
+      "level": "highlight"
+    },
+    {
+      "token": "UPX!",
+      "meaning": "Indicates the binary is likely packed with UPX and may need unpacking first.",
+      "level": "warning"
+    },
+    {
+      "token": "lib",
+      "meaning": "Shared library references hinting at what APIs or functions the binary uses.",
+      "level": "info"
+    }
+  ]
+}

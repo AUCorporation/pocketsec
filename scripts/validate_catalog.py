@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Validate PocketSec tool manifests, index.json, presets, and offline guide paths."""
+"""Validate PocketSec tool manifests, index.json, presets, artifacts, and offline guides."""
 
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 from jsonschema import Draft202012Validator
 
@@ -16,6 +18,22 @@ ASSETS_DIR = ROOT / "app" / "src" / "main" / "assets"
 CATALOG_DIR = ASSETS_DIR / "catalog"
 GUIDES_DIR = ASSETS_DIR / "guides"
 INDEX_PATH = CATALOG_DIR / "index.json"
+
+FORBIDDEN_URL_HOSTS = {
+    "example.com",
+    "example.org",
+    "example.net",
+    "localhost",
+    "127.0.0.1",
+    "0.0.0.0",
+}
+PLACEHOLDER_SUBSTRINGS = ("placeholder", "todo", "changeme", "dummy", "fake")
+REQUIRED_GUIDE_PATTERNS = (
+    ("Overview", re.compile(r"^#{1,3}\s+.*overview", re.IGNORECASE | re.MULTILINE)),
+    ("Key Flags", re.compile(r"^#{1,3}\s+.*(key\s+flags|common\s+flags|flags|included\s+lists)", re.IGNORECASE | re.MULTILINE)),
+    ("CTF Scenarios", re.compile(r"^#{1,3}\s+.*(ctf\s+scenarios|scenarios|usage\s+examples)", re.IGNORECASE | re.MULTILINE)),
+    ("Reading Output", re.compile(r"^#{1,3}\s+.*(reading\s+(the\s+)?output|output|interpreting)", re.IGNORECASE | re.MULTILINE)),
+)
 
 
 def load_json(path: Path) -> object:
@@ -36,6 +54,29 @@ def resolve_confined(base_dir: Path, rel_path: str) -> Path | None:
     except ValueError:
         return None
     return resolved
+
+
+def is_placeholder_sha256(digest: str) -> bool:
+    lower = digest.lower()
+    if len(set(lower)) <= 2:
+        return True
+    if lower.startswith("00000000") or lower.startswith("12345678") or lower.startswith("deadbeef"):
+        return True
+    return False
+
+
+def validate_artifact_spec(rel_manifest: Path, arch: str, spec: dict, errors: list[str]) -> None:
+    url = spec.get("url", "")
+    sha = spec.get("sha256", "")
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not host or host in FORBIDDEN_URL_HOSTS:
+        errors.append(f"{rel_manifest}: artifact '{arch}' has invalid or forbidden URL '{url}'")
+    lower_url = url.lower()
+    if any(token in lower_url for token in PLACEHOLDER_SUBSTRINGS):
+        errors.append(f"{rel_manifest}: artifact '{arch}' URL looks like a placeholder: '{url}'")
+    if not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{64}", sha) or is_placeholder_sha256(sha):
+        errors.append(f"{rel_manifest}: artifact '{arch}' has invalid or placeholder sha256 '{sha}'")
 
 
 def main() -> int:
@@ -86,6 +127,24 @@ def main() -> int:
                     f"{rel_manifest}: filename stem '{manifest_path.stem}' does not match id '{tool_id}'"
                 )
 
+        install_source = data.get("install_source")
+        packages = data.get("packages") or []
+        artifacts = data.get("artifacts") or {}
+        if install_source in ("alpine_apk", "python_pip"):
+            if not isinstance(packages, list) or len(packages) == 0:
+                errors.append(
+                    f"{rel_manifest}: install_source '{install_source}' requires non-empty 'packages'"
+                )
+        elif install_source in ("static_binary", "wordlist_pack"):
+            if not isinstance(artifacts, dict) or len(artifacts) == 0:
+                errors.append(
+                    f"{rel_manifest}: install_source '{install_source}' requires 'artifacts' with verified HTTPS URL and SHA-256"
+                )
+            else:
+                for arch, spec in artifacts.items():
+                    if isinstance(spec, dict):
+                        validate_artifact_spec(rel_manifest, arch, spec, errors)
+
         guide_path = data.get("guide_path")
         if isinstance(guide_path, str):
             resolved_guide = resolve_confined(GUIDES_DIR, guide_path)
@@ -95,6 +154,15 @@ def main() -> int:
                 )
             elif not resolved_guide.is_file():
                 errors.append(f"{rel_manifest}: missing guide file '{guide_path}'")
+            else:
+                guide_text = resolved_guide.read_text(encoding="utf-8")
+                if len(guide_text.encode("utf-8")) > 16 * 1024:
+                    errors.append(f"{rel_manifest}: guide '{guide_path}' exceeds 16 KB size budget")
+                for section_name, pattern in REQUIRED_GUIDE_PATTERNS:
+                    if not pattern.search(guide_text):
+                        errors.append(
+                            f"{rel_manifest}: guide '{guide_path}' missing '{section_name}' heading section"
+                        )
 
         params = data.get("parameters", [])
         param_map: dict[str, dict] = {}
@@ -129,6 +197,8 @@ def main() -> int:
 
         presets = data.get("presets", []) or []
         if isinstance(presets, list):
+            if len(presets) < 2:
+                errors.append(f"{rel_manifest}: expected at least 2 CTF presets")
             seen_presets: set[str] = set()
             for preset in presets:
                 if not isinstance(preset, dict):
@@ -190,6 +260,8 @@ def main() -> int:
 
         output_tips = data.get("output_tips", []) or []
         if isinstance(output_tips, list):
+            if len(output_tips) == 0:
+                errors.append(f"{rel_manifest}: expected at least 1 output_tips entry")
             seen_tokens: set[str] = set()
             for tip in output_tips:
                 if isinstance(tip, dict) and isinstance(tip.get("token"), str):

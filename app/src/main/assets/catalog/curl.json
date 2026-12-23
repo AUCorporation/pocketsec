@@ -1,0 +1,139 @@
+{
+  "id": "curl",
+  "name": "cURL",
+  "description": "Command-line HTTP client for inspecting headers, APIs, redirects, and responses.",
+  "category": "web",
+  "binary": "curl",
+  "install_source": "alpine_apk",
+  "packages": [
+    "curl"
+  ],
+  "estimated_size_mb": 2.5,
+  "requires_root_any": false,
+  "guide_path": "guides/curl.md",
+  "parameters": [
+    {
+      "id": "url",
+      "label": "Target URL",
+      "type": "text",
+      "input_format": "url",
+      "required": true,
+      "placeholder": "http://10.10.10.10/",
+      "description": "HTTP or HTTPS URL to request."
+    },
+    {
+      "id": "method",
+      "label": "HTTP Method",
+      "flag": "-X",
+      "type": "select",
+      "options": [
+        "GET",
+        "POST",
+        "PUT",
+        "DELETE",
+        "OPTIONS"
+      ],
+      "requires_root": false,
+      "description": "HTTP verb to send with the request."
+    },
+    {
+      "id": "include_headers",
+      "label": "Include Response Headers",
+      "flag": "-i",
+      "type": "toggle",
+      "requires_root": false,
+      "conflicts_with": [
+        "head_only"
+      ],
+      "description": "Prints HTTP response headers above the response body."
+    },
+    {
+      "id": "head_only",
+      "label": "Headers Only (HEAD)",
+      "flag": "-I",
+      "type": "toggle",
+      "requires_root": false,
+      "conflicts_with": [
+        "include_headers"
+      ],
+      "description": "Fetches only HTTP response headers without downloading the body."
+    },
+    {
+      "id": "follow_redirects",
+      "label": "Follow Redirects",
+      "flag": "-L",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Automatically follows 3xx Location redirects."
+    },
+    {
+      "id": "verbose",
+      "label": "Verbose Debug",
+      "flag": "-v",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Shows TLS handshake, request headers, and response headers."
+    },
+    {
+      "id": "insecure",
+      "label": "Skip TLS Verification",
+      "flag": "-k",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Allows HTTPS connections to lab targets with self-signed certificates."
+    }
+  ],
+  "presets": [
+    {
+      "id": "headers_only",
+      "title": "Inspect Headers (HEAD)",
+      "description": "Fetch only response headers and follow redirects.",
+      "values": {
+        "head_only": true,
+        "follow_redirects": true
+      }
+    },
+    {
+      "id": "full_get_verbose",
+      "title": "Full GET with Headers",
+      "description": "Include response headers and follow redirects for a GET request.",
+      "values": {
+        "method": "GET",
+        "include_headers": true,
+        "follow_redirects": true
+      }
+    },
+    {
+      "id": "options_check",
+      "title": "Check Allowed Methods",
+      "description": "Send an OPTIONS request to inspect server capabilities.",
+      "values": {
+        "method": "OPTIONS",
+        "include_headers": true,
+        "insecure": true
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "HTTP/1.1 200",
+      "meaning": "The request succeeded and returned the target resource.",
+      "level": "highlight"
+    },
+    {
+      "token": "Location:",
+      "meaning": "Redirect destination URL returned by a 301/302/307 response.",
+      "level": "info"
+    },
+    {
+      "token": "Server:",
+      "meaning": "Web server software and sometimes version string useful for enumeration.",
+      "level": "highlight"
+    },
+    {
+      "token": "Set-Cookie:",
+      "meaning": "Session token or cookie assigned by the server; inspect for flags or JWTs.",
+      "level": "warning"
+    }
+  ]
+}

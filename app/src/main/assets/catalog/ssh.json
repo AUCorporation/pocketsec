@@ -1,0 +1,104 @@
+{
+  "id": "ssh",
+  "name": "SSH Client",
+  "description": "OpenSSH client for secure remote logins and lab box access.",
+  "category": "network",
+  "binary": "ssh",
+  "install_source": "alpine_apk",
+  "packages": [
+    "openssh-client-default"
+  ],
+  "estimated_size_mb": 5.5,
+  "requires_root_any": false,
+  "guide_path": "guides/ssh.md",
+  "parameters": [
+    {
+      "id": "target",
+      "label": "Target Host or IP",
+      "type": "text",
+      "input_format": "ip_or_host",
+      "required": true,
+      "placeholder": "10.10.10.10",
+      "description": "Remote SSH server IP address or hostname."
+    },
+    {
+      "id": "user",
+      "label": "Username",
+      "flag": "-l",
+      "type": "text",
+      "input_format": "generic",
+      "placeholder": "ctf",
+      "description": "Login username on the remote host."
+    },
+    {
+      "id": "port",
+      "label": "Port",
+      "flag": "-p",
+      "type": "number",
+      "input_format": "integer",
+      "placeholder": "22",
+      "description": "SSH server port (default 22)."
+    },
+    {
+      "id": "verbose",
+      "label": "Verbose Output",
+      "flag": "-v",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Prints handshake and authentication debug details."
+    },
+    {
+      "id": "no_command",
+      "label": "No Remote Command",
+      "flag": "-N",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Connects without starting a remote shell (useful for testing or forwarding)."
+    },
+    {
+      "id": "compression",
+      "label": "Enable Compression",
+      "flag": "-C",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Compresses session traffic to save bandwidth on slow mobile connections."
+    }
+  ],
+  "presets": [
+    {
+      "id": "standard_ssh",
+      "title": "Standard Login (Port 22)",
+      "description": "Connect on the default SSH port with compression enabled.",
+      "values": {
+        "port": 22,
+        "compression": true
+      }
+    },
+    {
+      "id": "verbose_auth_debug",
+      "title": "Verbose Auth Debug",
+      "description": "Show offered keys and authentication methods when troubleshooting login.",
+      "values": {
+        "port": 22,
+        "verbose": true
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "Permission denied",
+      "meaning": "Authentication failed. Check username, password, or offered SSH keys with -v.",
+      "level": "warning"
+    },
+    {
+      "token": "Connection refused",
+      "meaning": "SSH is not listening on that port. Verify the port with Nmap.",
+      "level": "warning"
+    },
+    {
+      "token": "Authentications that can continue",
+      "meaning": "Lists auth methods accepted by the server (e.g., publickey, password).",
+      "level": "info"
+    }
+  ]
+}

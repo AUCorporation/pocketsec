@@ -1,0 +1,95 @@
+{
+  "id": "smbclient",
+  "name": "smbclient",
+  "description": "SMB/CIFS client for listing and inspecting Windows or Samba network shares.",
+  "category": "network",
+  "binary": "smbclient",
+  "install_source": "alpine_apk",
+  "packages": [
+    "samba-client"
+  ],
+  "estimated_size_mb": 14.0,
+  "requires_root_any": false,
+  "guide_path": "guides/smbclient.md",
+  "parameters": [
+    {
+      "id": "list_host",
+      "label": "Target Host or IP",
+      "flag": "-L",
+      "type": "text",
+      "input_format": "ip_or_host",
+      "required": true,
+      "placeholder": "10.10.10.10",
+      "description": "Target host to list available SMB shares from."
+    },
+    {
+      "id": "no_pass",
+      "label": "Anonymous / No Password",
+      "flag": "-N",
+      "type": "toggle",
+      "requires_root": false,
+      "conflicts_with": [
+        "user"
+      ],
+      "description": "Attempts a null session without prompting for a password."
+    },
+    {
+      "id": "user",
+      "label": "Username",
+      "flag": "-U",
+      "type": "text",
+      "input_format": "generic",
+      "conflicts_with": [
+        "no_pass"
+      ],
+      "placeholder": "guest",
+      "description": "SMB username to authenticate with."
+    },
+    {
+      "id": "port",
+      "label": "SMB Port",
+      "flag": "-p",
+      "type": "number",
+      "input_format": "integer",
+      "placeholder": "445",
+      "description": "TCP port for SMB (usually 445 or 139)."
+    }
+  ],
+  "presets": [
+    {
+      "id": "anon_share_list",
+      "title": "Anonymous Share List",
+      "description": "Enumerate SMB shares using a null session on port 445.",
+      "values": {
+        "no_pass": true,
+        "port": 445
+      }
+    },
+    {
+      "id": "guest_share_list",
+      "title": "Guest Share List",
+      "description": "Attempt to list shares using the guest username.",
+      "values": {
+        "user": "guest",
+        "port": 445
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "Disk",
+      "meaning": "A browsable file share; non-default shares (not IPC$/ADMIN$) are often CTF entry points.",
+      "level": "highlight"
+    },
+    {
+      "token": "NT_STATUS_ACCESS_DENIED",
+      "meaning": "Null or guest login was denied; valid credentials are required.",
+      "level": "warning"
+    },
+    {
+      "token": "NT_STATUS_CONNECTION_REFUSED",
+      "meaning": "SMB service is not open on the selected port.",
+      "level": "info"
+    }
+  ]
+}

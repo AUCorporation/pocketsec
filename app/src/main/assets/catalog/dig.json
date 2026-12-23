@@ -1,0 +1,150 @@
+{
+  "id": "dig",
+  "name": "Dig",
+  "description": "DNS lookup utility for querying A, MX, TXT, NS, and zone records.",
+  "category": "network",
+  "binary": "dig",
+  "install_source": "alpine_apk",
+  "packages": [
+    "bind-tools"
+  ],
+  "estimated_size_mb": 4.5,
+  "requires_root_any": false,
+  "guide_path": "guides/dig.md",
+  "parameters": [
+    {
+      "id": "target",
+      "label": "Domain or IP",
+      "type": "text",
+      "input_format": "ip_or_host",
+      "required": true,
+      "placeholder": "target.local",
+      "description": "Domain name or IP address to query."
+    },
+    {
+      "id": "record_type",
+      "label": "Record Type",
+      "flag": "-t",
+      "type": "select",
+      "options": [
+        "A",
+        "AAAA",
+        "MX",
+        "NS",
+        "TXT",
+        "CNAME",
+        "SOA",
+        "ANY"
+      ],
+      "requires_root": false,
+      "conflicts_with": [
+        "reverse_lookup"
+      ],
+      "description": "DNS record type to request from the resolver."
+    },
+    {
+      "id": "reverse_lookup",
+      "label": "Reverse Lookup (PTR)",
+      "flag": "-x",
+      "type": "toggle",
+      "requires_root": false,
+      "conflicts_with": [
+        "record_type"
+      ],
+      "description": "Resolves an IP address back to its hostname using PTR records."
+    },
+    {
+      "id": "query_type",
+      "label": "Query Type (Alternate)",
+      "flag": "-q",
+      "type": "text",
+      "input_format": "generic",
+      "placeholder": "target.local",
+      "description": "Explicitly specify the query name."
+    },
+    {
+      "id": "port",
+      "label": "DNS Port",
+      "flag": "-p",
+      "type": "number",
+      "input_format": "integer",
+      "placeholder": "53",
+      "description": "Non-standard DNS port if the target server does not listen on 53."
+    },
+    {
+      "id": "ipv4_only",
+      "label": "IPv4 Only",
+      "flag": "-4",
+      "type": "toggle",
+      "requires_root": false,
+      "conflicts_with": [
+        "ipv6_only"
+      ],
+      "description": "Forces dig to send DNS queries over IPv4 only."
+    },
+    {
+      "id": "ipv6_only",
+      "label": "IPv6 Only",
+      "flag": "-6",
+      "type": "toggle",
+      "requires_root": false,
+      "conflicts_with": [
+        "ipv4_only"
+      ],
+      "description": "Forces dig to send DNS queries over IPv6 only."
+    }
+  ],
+  "presets": [
+    {
+      "id": "txt_record_check",
+      "title": "TXT Record Check",
+      "description": "Query TXT records to look for verification tokens, SPF rules, or CTF clues.",
+      "values": {
+        "record_type": "TXT"
+      }
+    },
+    {
+      "id": "nameserver_enum",
+      "title": "Nameserver Lookup",
+      "description": "Discover authoritative DNS servers for a domain.",
+      "values": {
+        "record_type": "NS"
+      }
+    },
+    {
+      "id": "mail_server_enum",
+      "title": "Mail Server (MX) Lookup",
+      "description": "Identify mail exchanger records associated with the target domain.",
+      "values": {
+        "record_type": "MX"
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "NOERROR",
+      "meaning": "The query succeeded. Check the ANSWER SECTION for returned records.",
+      "level": "highlight"
+    },
+    {
+      "token": "NXDOMAIN",
+      "meaning": "The queried domain name does not exist on the DNS server.",
+      "level": "info"
+    },
+    {
+      "token": "SERVFAIL",
+      "meaning": "The DNS server encountered an error or refused to resolve the zone.",
+      "level": "warning"
+    },
+    {
+      "token": "REFUSED",
+      "meaning": "The DNS server rejected the query due to policy or ACL restrictions.",
+      "level": "warning"
+    },
+    {
+      "token": "ANSWER SECTION",
+      "meaning": "Lists the matching DNS records returned along with their TTL values.",
+      "level": "highlight"
+    }
+  ]
+}

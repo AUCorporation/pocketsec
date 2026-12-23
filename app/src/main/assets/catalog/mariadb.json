@@ -1,0 +1,99 @@
+{
+  "id": "mariadb",
+  "name": "MariaDB Client",
+  "description": "Command-line MySQL/MariaDB client for connecting to authorized database services.",
+  "category": "database",
+  "binary": "mariadb",
+  "install_source": "alpine_apk",
+  "packages": [
+    "mariadb-client"
+  ],
+  "estimated_size_mb": 12.0,
+  "requires_root_any": false,
+  "guide_path": "guides/mariadb.md",
+  "parameters": [
+    {
+      "id": "host",
+      "label": "Database Host",
+      "flag": "-h",
+      "type": "text",
+      "input_format": "ip_or_host",
+      "required": true,
+      "placeholder": "10.10.10.10",
+      "description": "IP address or hostname of the MariaDB/MySQL server."
+    },
+    {
+      "id": "port",
+      "label": "Port",
+      "flag": "-P",
+      "type": "number",
+      "input_format": "integer",
+      "placeholder": "3306",
+      "description": "TCP port of the database server (default 3306)."
+    },
+    {
+      "id": "user",
+      "label": "Username",
+      "flag": "-u",
+      "type": "text",
+      "input_format": "generic",
+      "required": true,
+      "placeholder": "root",
+      "description": "Database account username."
+    },
+    {
+      "id": "database",
+      "label": "Database Name",
+      "flag": "-D",
+      "type": "text",
+      "input_format": "generic",
+      "placeholder": "app_db",
+      "description": "Optional database to select immediately upon login."
+    },
+    {
+      "id": "skip_ssl",
+      "label": "Skip SSL",
+      "flag": "--skip-ssl",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Disables TLS verification for older CTF lab MariaDB/MySQL instances."
+    }
+  ],
+  "presets": [
+    {
+      "id": "root_lab_connect",
+      "title": "Root Lab Login",
+      "description": "Connect as root to port 3306 with SSL skipped for legacy lab boxes.",
+      "values": {
+        "user": "root",
+        "port": 3306,
+        "skip_ssl": true
+      }
+    },
+    {
+      "id": "standard_connect",
+      "title": "Standard Port 3306",
+      "description": "Connect on the default MariaDB/MySQL port.",
+      "values": {
+        "port": 3306
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "Access denied",
+      "meaning": "The username/password combination was rejected by the server.",
+      "level": "warning"
+    },
+    {
+      "token": "Can't connect to server",
+      "meaning": "The host is unreachable or port 3306 is closed/firewalled.",
+      "level": "warning"
+    },
+    {
+      "token": "TLS/SSL error",
+      "meaning": "The lab server uses a self-signed certificate; try enabling Skip SSL.",
+      "level": "info"
+    }
+  ]
+}

@@ -1,0 +1,121 @@
+{
+  "id": "radare2",
+  "name": "radare2",
+  "description": "Lightweight reverse engineering framework for inspecting binaries, functions, and imports.",
+  "category": "forensics",
+  "binary": "r2",
+  "install_source": "alpine_apk",
+  "packages": [
+    "radare2"
+  ],
+  "estimated_size_mb": 22.0,
+  "requires_root_any": false,
+  "guide_path": "guides/radare2.md",
+  "parameters": [
+    {
+      "id": "file_path",
+      "label": "Binary File Path",
+      "type": "text",
+      "input_format": "wordlist_path",
+      "required": true,
+      "placeholder": "/work/challenge.elf",
+      "description": "Path to the executable or object file inside /work/ or /usr/share/wordlists/."
+    },
+    {
+      "id": "auto_analyze",
+      "label": "Auto-Analyze (-A)",
+      "flag": "-A",
+      "type": "toggle",
+      "requires_root": false,
+      "resource_impact": "high",
+      "conflicts_with": [
+        "no_analysis"
+      ],
+      "warning_text": "Full auto-analysis can consume significant RAM and CPU on large binaries on low-RAM phones.",
+      "description": "Runs initial analysis to detect functions, strings, and cross-references."
+    },
+    {
+      "id": "no_analysis",
+      "label": "Skip Analysis (-n)",
+      "flag": "-n",
+      "type": "toggle",
+      "requires_root": false,
+      "conflicts_with": [
+        "auto_analyze"
+      ],
+      "description": "Opens the binary fast without loading headers or performing analysis."
+    },
+    {
+      "id": "quiet",
+      "label": "Quiet Mode (-q)",
+      "flag": "-q",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Exits cleanly after running -c commands without opening an interactive prompt."
+    },
+    {
+      "id": "write_mode",
+      "label": "Write Mode (-w)",
+      "flag": "-w",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Opens the binary in read-write mode for patching (use on a copy!)."
+    },
+    {
+      "id": "command",
+      "label": "Startup Command (-c)",
+      "flag": "-c",
+      "type": "text",
+      "input_format": "generic",
+      "placeholder": "afl",
+      "description": "Single radare2 command to run immediately (e.g., afl for functions, ii for imports)."
+    }
+  ],
+  "presets": [
+    {
+      "id": "list_functions",
+      "title": "List Functions (afl)",
+      "description": "Analyze and print discovered functions, then exit.",
+      "values": {
+        "auto_analyze": true,
+        "quiet": true,
+        "command": "afl"
+      }
+    },
+    {
+      "id": "list_imports",
+      "title": "List Imports (ii)",
+      "description": "Quickly print imported library functions without heavy analysis.",
+      "values": {
+        "quiet": true,
+        "command": "ii"
+      }
+    },
+    {
+      "id": "list_strings",
+      "title": "List Data Strings (iz)",
+      "description": "Show strings stored in the binary's data sections.",
+      "values": {
+        "quiet": true,
+        "command": "iz"
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "sym.main",
+      "meaning": "The main entry function where C/C++ program logic usually starts.",
+      "level": "highlight"
+    },
+    {
+      "token": "strcmp",
+      "meaning": "Imported string comparison function\u2014often points directly to a password check.",
+      "level": "highlight"
+    },
+    {
+      "token": "entry0",
+      "meaning": "Low-level program entry point before main is invoked.",
+      "level": "info"
+    }
+  ]
+}

@@ -1,0 +1,111 @@
+{
+  "id": "john",
+  "name": "John the Ripper",
+  "description": "Offline password hash cracker for CTF hash files and wordlists.",
+  "category": "password",
+  "binary": "john",
+  "install_source": "alpine_apk",
+  "packages": [
+    "john"
+  ],
+  "estimated_size_mb": 9.0,
+  "requires_root_any": false,
+  "guide_path": "guides/john.md",
+  "parameters": [
+    {
+      "id": "hash_file",
+      "label": "Hash File Path",
+      "type": "text",
+      "input_format": "wordlist_path",
+      "required": true,
+      "placeholder": "/work/hashes.txt",
+      "description": "Path to the file containing password hashes under /work/ or /usr/share/wordlists/."
+    },
+    {
+      "id": "wordlist",
+      "label": "Wordlist Path",
+      "flag": "--wordlist",
+      "type": "text",
+      "input_format": "wordlist_path",
+      "conflicts_with": [
+        "incremental"
+      ],
+      "placeholder": "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt",
+      "description": "Dictionary file to test candidate passwords from."
+    },
+    {
+      "id": "incremental",
+      "label": "Incremental Brute-Force",
+      "flag": "--incremental",
+      "type": "toggle",
+      "requires_root": false,
+      "resource_impact": "high",
+      "conflicts_with": [
+        "wordlist"
+      ],
+      "warning_text": "Incremental mode uses sustained high CPU, drains battery rapidly, and heats up mobile devices.",
+      "description": "Performs exhaustive character-by-character cracking without a wordlist."
+    },
+    {
+      "id": "show_cracked",
+      "label": "Show Cracked Passwords",
+      "flag": "--show",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Displays passwords that have already been cracked and saved in the pot file."
+    },
+    {
+      "id": "format",
+      "label": "Hash Format",
+      "flag": "--format",
+      "type": "text",
+      "input_format": "generic",
+      "placeholder": "raw-md5",
+      "description": "Force a specific hash format (e.g., raw-md5, raw-sha256, bcrypt)."
+    }
+  ],
+  "presets": [
+    {
+      "id": "wordlist_crack",
+      "title": "Quick Wordlist Crack",
+      "description": "Test a hash file against the bundled common.txt wordlist.",
+      "values": {
+        "wordlist": "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt"
+      }
+    },
+    {
+      "id": "show_results",
+      "title": "Show Cracked Hashes",
+      "description": "Display previously recovered plaintext passwords for this hash file.",
+      "values": {
+        "show_cracked": true
+      }
+    },
+    {
+      "id": "md5_wordlist_crack",
+      "title": "Raw MD5 Wordlist",
+      "description": "Force raw-md5 mode with the bundled common.txt wordlist.",
+      "values": {
+        "format": "raw-md5",
+        "wordlist": "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt"
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "password hash cracked",
+      "meaning": "A plaintext password was recovered. Run with --show to print it clearly.",
+      "level": "highlight"
+    },
+    {
+      "token": "No password hashes loaded",
+      "meaning": "John could not auto-detect the hash type. Specify --format manually.",
+      "level": "warning"
+    },
+    {
+      "token": "Session completed",
+      "meaning": "Finished checking the wordlist. Try a larger wordlist or rule set if nothing cracked.",
+      "level": "info"
+    }
+  ]
+}

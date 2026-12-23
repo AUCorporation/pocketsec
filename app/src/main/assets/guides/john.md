@@ -1,0 +1,44 @@
+# John the Ripper
+
+## Overview
+John the Ripper (`john`) is an offline password hash cracking tool. It tests candidate passwords from a wordlist or brute-force rules against hash files captured in authorized CTF labs.
+
+## Key Flags
+- **`--wordlist <path>` (Wordlist):** Dictionary file of candidate passwords (conflicts with `--incremental`).
+- **`--incremental` (Brute-Force):** Exhaustive character-by-character cracking (**high resource impact** on phone CPU and battery).
+- **`--show` (Show Cracked):** Prints passwords already cracked and stored in John's pot file.
+- **`--format <name>` (Hash Format):** Forces a specific hash format such as `raw-md5`, `raw-sha256`, or `bcrypt`.
+
+## Common CTF Scenarios
+
+### 1. Quick Wordlist Crack
+Matches preset: **Quick Wordlist Crack** (`--wordlist common.txt`)
+
+Tests a hash file against the bundled `common.txt` wordlist.
+
+```sh
+john --wordlist /usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt /work/hashes.txt
+```
+
+### 2. Show Cracked Hashes
+Matches preset: **Show Cracked Hashes** (`--show`)
+
+Displays plaintext passwords already recovered for the given hash file.
+
+```sh
+john --show /work/hashes.txt
+```
+
+### 3. Raw MD5 Wordlist
+Matches preset: **Raw MD5 Wordlist** (`--format raw-md5 --wordlist common.txt`)
+
+Forces `raw-md5` mode when John cannot auto-detect the hash type.
+
+```sh
+john --format raw-md5 --wordlist /usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt /work/hashes.txt
+```
+
+## Reading the Output
+- **`password hash cracked`:** A plaintext password was recovered; re-run with `--show` to view it.
+- **`No password hashes loaded`:** John could not auto-detect the hash format—set `--format` explicitly.
+- **`Session completed`:** Finished testing the wordlist without crashing or pending work.

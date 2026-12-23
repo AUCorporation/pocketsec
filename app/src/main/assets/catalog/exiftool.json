@@ -1,0 +1,108 @@
+{
+  "id": "exiftool",
+  "name": "ExifTool",
+  "description": "Metadata reader for images, PDFs, audio, and documents in forensics challenges.",
+  "category": "forensics",
+  "binary": "exiftool",
+  "install_source": "alpine_apk",
+  "packages": [
+    "exiftool"
+  ],
+  "estimated_size_mb": 8.0,
+  "requires_root_any": false,
+  "guide_path": "guides/exiftool.md",
+  "parameters": [
+    {
+      "id": "file_path",
+      "label": "File Path",
+      "type": "text",
+      "input_format": "wordlist_path",
+      "required": true,
+      "placeholder": "/work/sample.jpg",
+      "description": "Path to the file to inspect inside /work/ or /usr/share/wordlists/."
+    },
+    {
+      "id": "all_tags",
+      "label": "All / Duplicate Tags",
+      "flag": "-a",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Shows duplicate tags that might otherwise be hidden."
+    },
+    {
+      "id": "gps_short",
+      "label": "Short Tag Names",
+      "flag": "-s",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Prints concise internal tag names instead of long descriptions."
+    },
+    {
+      "id": "json_output",
+      "label": "JSON Output",
+      "flag": "-j",
+      "type": "toggle",
+      "requires_root": false,
+      "conflicts_with": [
+        "short_tags"
+      ],
+      "description": "Formats extracted metadata as JSON."
+    },
+    {
+      "id": "short_tags",
+      "label": "Very Short Output",
+      "flag": "-S",
+      "type": "toggle",
+      "requires_root": false,
+      "conflicts_with": [
+        "json_output"
+      ],
+      "description": "Compact key:value output with no padding spaces."
+    },
+    {
+      "id": "binary_data",
+      "label": "Include Binary Data",
+      "flag": "-b",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Outputs raw binary tag data (such as embedded thumbnails) when present."
+    }
+  ],
+  "presets": [
+    {
+      "id": "full_metadata_dump",
+      "title": "Full Metadata Inspection",
+      "description": "Show all tags including duplicates in short tag format.",
+      "values": {
+        "all_tags": true,
+        "gps_short": true
+      }
+    },
+    {
+      "id": "json_metadata",
+      "title": "JSON Metadata Export",
+      "description": "Dump all metadata fields as structured JSON.",
+      "values": {
+        "all_tags": true,
+        "json_output": true
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "Comment",
+      "meaning": "Common hiding spot for CTF flags, hints, or Base64 strings.",
+      "level": "highlight"
+    },
+    {
+      "token": "GPS Position",
+      "meaning": "Embedded geolocation coordinates where a photo was captured.",
+      "level": "highlight"
+    },
+    {
+      "token": "Author",
+      "meaning": "Creator name stored in document/image metadata; useful for OSINT or passwords.",
+      "level": "info"
+    }
+  ]
+}

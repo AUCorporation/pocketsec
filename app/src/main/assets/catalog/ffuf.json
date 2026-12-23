@@ -1,0 +1,146 @@
+{
+  "id": "ffuf",
+  "name": "ffuf",
+  "description": "Fast web fuzzer for discovering hidden directories, files, and virtual hosts.",
+  "category": "web",
+  "binary": "ffuf",
+  "install_source": "static_binary",
+  "dependencies": [
+    "ctf-mini-wordlists"
+  ],
+  "artifacts": {
+    "arm64-v8a": {
+      "url": "https://github.com/ffuf/ffuf/releases/download/v2.3.0/ffuf_2.3.0_linux_arm64.tar.gz",
+      "sha256": "e2d712615d53da797ee929006e41f2df5a7960a5353133db9c150ddaa22ae4e8",
+      "archive_format": "tar.gz",
+      "entry_path": "ffuf"
+    },
+    "armeabi-v7a": {
+      "url": "https://github.com/ffuf/ffuf/releases/download/v2.3.0/ffuf_2.3.0_linux_armv6.tar.gz",
+      "sha256": "d1808e8b4a5e3c7362d95f174094e9bfc76cdf47bb35aea3b19b23c7c8fc1f4f",
+      "archive_format": "tar.gz",
+      "entry_path": "ffuf"
+    }
+  },
+  "estimated_size_mb": 8.5,
+  "requires_root_any": false,
+  "guide_path": "guides/ffuf.md",
+  "parameters": [
+    {
+      "id": "url",
+      "label": "Target URL (with FUZZ)",
+      "flag": "-u",
+      "type": "text",
+      "input_format": "url",
+      "required": true,
+      "placeholder": "http://10.10.10.10/FUZZ",
+      "description": "Target HTTP/HTTPS URL containing the FUZZ keyword where wordlist entries are injected."
+    },
+    {
+      "id": "wordlist",
+      "label": "Wordlist Path",
+      "flag": "-w",
+      "type": "text",
+      "input_format": "wordlist_path",
+      "required": true,
+      "placeholder": "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt",
+      "description": "Path to a wordlist inside /usr/share/wordlists/ or /work/."
+    },
+    {
+      "id": "threads",
+      "label": "Threads",
+      "flag": "-t",
+      "type": "number",
+      "input_format": "integer",
+      "placeholder": "20",
+      "description": "Number of concurrent requests. Keep at 10-40 on low-RAM Android devices."
+    },
+    {
+      "id": "match_codes",
+      "label": "Match HTTP Codes",
+      "flag": "-mc",
+      "type": "text",
+      "input_format": "generic",
+      "placeholder": "200,204,301,302,307,401,403",
+      "description": "Comma-separated HTTP status codes to show in results."
+    },
+    {
+      "id": "filter_size",
+      "label": "Filter Response Size",
+      "flag": "-fs",
+      "type": "text",
+      "input_format": "generic",
+      "placeholder": "42",
+      "description": "Hide responses matching a noisy default byte size (e.g., custom 404 pages)."
+    },
+    {
+      "id": "recursion",
+      "label": "Recursive Fuzzing",
+      "flag": "-recursion",
+      "type": "toggle",
+      "requires_root": false,
+      "resource_impact": "high",
+      "warning_text": "Recursive fuzzing multiplies HTTP requests dramatically and can drain battery or hit rate limits quickly.",
+      "description": "Automatically fuzz inside discovered directories."
+    }
+  ],
+  "presets": [
+    {
+      "id": "quick_dir_scan",
+      "title": "Quick Directory Scan",
+      "description": "Gentle 20-thread directory discovery using the bundled dirb common.txt list.",
+      "values": {
+        "wordlist": "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt",
+        "threads": 20,
+        "match_codes": "200,204,301,302,307,401,403"
+      }
+    },
+    {
+      "id": "status_200_only",
+      "title": "200 OK Endpoints Only",
+      "description": "Focus strictly on pages returning HTTP 200 OK.",
+      "values": {
+        "wordlist": "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt",
+        "threads": 20,
+        "match_codes": "200"
+      }
+    },
+    {
+      "id": "recursive_dir_scan",
+      "title": "Recursive Directory Scan",
+      "description": "High-impact recursive scan that dives into newly discovered folders.",
+      "values": {
+        "wordlist": "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/small.txt",
+        "threads": 15,
+        "recursion": true
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "Status: 200",
+      "meaning": "Resource exists and returned content. Inspect it in a browser or with curl.",
+      "level": "highlight"
+    },
+    {
+      "token": "Status: 301",
+      "meaning": "Permanent redirect, often indicating a directory (missing trailing slash) or login page.",
+      "level": "info"
+    },
+    {
+      "token": "Status: 403",
+      "meaning": "Forbidden. The path exists but access is restricted\u2014still worth noting in CTFs.",
+      "level": "warning"
+    },
+    {
+      "token": "Status: 401",
+      "meaning": "Authentication required. May reveal a protected admin or API endpoint.",
+      "level": "warning"
+    },
+    {
+      "token": "Size:",
+      "meaning": "Response body length in bytes. If every hit has the same size, filter it with -fs.",
+      "level": "info"
+    }
+  ]
+}

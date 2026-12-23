@@ -1,0 +1,158 @@
+{
+  "id": "sqlmap",
+  "name": "sqlmap",
+  "description": "Automated SQL injection detection and database enumeration tool (authorized labs only).",
+  "category": "web",
+  "binary": "sqlmap",
+  "install_source": "python_pip",
+  "packages": [
+    "sqlmap"
+  ],
+  "estimated_size_mb": 18.0,
+  "requires_root_any": false,
+  "guide_path": "guides/sqlmap.md",
+  "parameters": [
+    {
+      "id": "url",
+      "label": "Target URL",
+      "flag": "-u",
+      "type": "text",
+      "input_format": "url",
+      "required": true,
+      "placeholder": "http://10.10.10.10/item.php?id=1",
+      "description": "Full HTTP/HTTPS URL with query parameters to test for SQL injection."
+    },
+    {
+      "id": "batch",
+      "label": "Non-Interactive Batch",
+      "flag": "--batch",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Never prompt for user input; automatically uses default answers."
+    },
+    {
+      "id": "dbs",
+      "label": "Enumerate Databases",
+      "flag": "--dbs",
+      "type": "toggle",
+      "requires_root": false,
+      "conflicts_with": [
+        "dump_all"
+      ],
+      "description": "Lists available database names if injection is confirmed."
+    },
+    {
+      "id": "tables",
+      "label": "Enumerate Tables",
+      "flag": "--tables",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Lists tables inside the selected or current database."
+    },
+    {
+      "id": "current_db",
+      "label": "Current Database",
+      "flag": "--current-db",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Retrieves the name of the database used by the web application."
+    },
+    {
+      "id": "level",
+      "label": "Test Level",
+      "flag": "--level",
+      "type": "select",
+      "options": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5"
+      ],
+      "requires_root": false,
+      "description": "Depth of tests performed (1 is fastest default, 5 is most thorough)."
+    },
+    {
+      "id": "risk",
+      "label": "Risk Level",
+      "flag": "--risk",
+      "type": "select",
+      "options": [
+        "1",
+        "2",
+        "3"
+      ],
+      "requires_root": false,
+      "resource_impact": "high",
+      "warning_text": "Higher risk levels (2-3) send heavy time-based and OR-based payloads that can slow or alter target databases.",
+      "description": "Aggressiveness of SQL payloads (1 default, 3 highest risk)."
+    },
+    {
+      "id": "dump_all",
+      "label": "Dump All Tables",
+      "flag": "--dump-all",
+      "type": "toggle",
+      "requires_root": false,
+      "resource_impact": "high",
+      "conflicts_with": [
+        "dbs"
+      ],
+      "warning_text": "Dumping all databases can generate massive output, high storage usage, and long execution times.",
+      "description": "Exports all rows from all accessible databases."
+    }
+  ],
+  "presets": [
+    {
+      "id": "enum_dbs",
+      "title": "Enumerate Databases",
+      "description": "Non-interactive detection and database listing at default level 1.",
+      "values": {
+        "batch": true,
+        "dbs": true,
+        "level": "1"
+      }
+    },
+    {
+      "id": "current_db_tables",
+      "title": "Current DB & Tables",
+      "description": "Find the active database name and list its tables.",
+      "values": {
+        "batch": true,
+        "current_db": true,
+        "tables": true
+      }
+    },
+    {
+      "id": "deep_check",
+      "title": "Level 3 Injection Check",
+      "description": "Broader cookie/header injection check with non-interactive batch mode.",
+      "values": {
+        "batch": true,
+        "dbs": true,
+        "level": "3"
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "is vulnerable",
+      "meaning": "A parameter responded positively to SQL injection probes.",
+      "level": "highlight"
+    },
+    {
+      "token": "back-end DBMS:",
+      "meaning": "Identifies the database engine (e.g., MySQL, PostgreSQL, SQLite).",
+      "level": "highlight"
+    },
+    {
+      "token": "available databases",
+      "meaning": "Lists databases discovered on the target DBMS.",
+      "level": "info"
+    },
+    {
+      "token": "does not seem to be injectable",
+      "meaning": "No injection found at the current level/risk; verify parameters or try another endpoint.",
+      "level": "warning"
+    }
+  ]
+}

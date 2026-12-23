@@ -1,0 +1,136 @@
+{
+  "id": "netcat",
+  "name": "Netcat",
+  "description": "Lightweight TCP/UDP networking utility for banner grabbing, port checks, and listeners.",
+  "category": "network",
+  "binary": "nc",
+  "install_source": "alpine_apk",
+  "packages": [
+    "netcat-openbsd"
+  ],
+  "estimated_size_mb": 0.4,
+  "requires_root_any": false,
+  "guide_path": "guides/netcat.md",
+  "parameters": [
+    {
+      "id": "target",
+      "label": "Target Host or IP",
+      "type": "text",
+      "input_format": "ip_or_host",
+      "required": true,
+      "placeholder": "10.10.10.10",
+      "description": "Remote host IP or hostname to connect to."
+    },
+    {
+      "id": "port",
+      "label": "Port",
+      "flag": "-p",
+      "type": "number",
+      "input_format": "integer",
+      "placeholder": "4444",
+      "description": "Port number to listen on (with -l) or source port."
+    },
+    {
+      "id": "zero_io",
+      "label": "Zero-I/O Port Scan",
+      "flag": "-z",
+      "type": "toggle",
+      "requires_root": false,
+      "conflicts_with": [
+        "listen_mode"
+      ],
+      "description": "Checks whether a port is open without sending application data."
+    },
+    {
+      "id": "listen_mode",
+      "label": "Listen Mode",
+      "flag": "-l",
+      "type": "toggle",
+      "requires_root": false,
+      "conflicts_with": [
+        "zero_io"
+      ],
+      "description": "Listens for an incoming connection on the specified port."
+    },
+    {
+      "id": "verbose",
+      "label": "Verbose Output",
+      "flag": "-v",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Prints detailed connection status and error messages."
+    },
+    {
+      "id": "udp_mode",
+      "label": "UDP Mode",
+      "flag": "-u",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Uses UDP instead of the default TCP protocol."
+    },
+    {
+      "id": "timeout",
+      "label": "Timeout (seconds)",
+      "flag": "-w",
+      "type": "number",
+      "input_format": "integer",
+      "placeholder": "3",
+      "description": "Stops waiting for a connection or idle transfer after N seconds."
+    }
+  ],
+  "presets": [
+    {
+      "id": "tcp_port_check",
+      "title": "TCP Port Check",
+      "description": "Verbose zero-I/O check with a 3-second timeout.",
+      "values": {
+        "zero_io": true,
+        "verbose": true,
+        "timeout": 3
+      }
+    },
+    {
+      "id": "udp_probe",
+      "title": "UDP Probe",
+      "description": "Check a UDP service port with verbose status and timeout.",
+      "values": {
+        "zero_io": true,
+        "udp_mode": true,
+        "verbose": true,
+        "timeout": 3
+      }
+    },
+    {
+      "id": "listener_4444",
+      "title": "TCP Listener (4444)",
+      "description": "Open a local verbose TCP listener on port 4444 for lab exercises.",
+      "values": {
+        "listen_mode": true,
+        "verbose": true,
+        "port": 4444
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "succeeded!",
+      "meaning": "The TCP or UDP port accepted the probe and is reachable.",
+      "level": "highlight"
+    },
+    {
+      "token": "Connection refused",
+      "meaning": "The host is up, but no service is listening on the target port.",
+      "level": "info"
+    },
+    {
+      "token": "timed out",
+      "meaning": "No reply arrived before the -w timeout; a firewall may be dropping traffic.",
+      "level": "warning"
+    },
+    {
+      "token": "Listening on",
+      "meaning": "Netcat is waiting for an incoming connection on the configured port.",
+      "level": "info"
+    }
+  ]
+}

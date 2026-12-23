@@ -1,0 +1,99 @@
+{
+  "id": "whois",
+  "name": "Whois",
+  "description": "Domain and IP registration lookup client for OSINT and scope verification.",
+  "category": "network",
+  "binary": "whois",
+  "install_source": "alpine_apk",
+  "packages": [
+    "whois"
+  ],
+  "estimated_size_mb": 0.5,
+  "requires_root_any": false,
+  "guide_path": "guides/whois.md",
+  "parameters": [
+    {
+      "id": "target",
+      "label": "Domain or IP",
+      "type": "text",
+      "input_format": "ip_or_host",
+      "required": true,
+      "placeholder": "iana.org or 8.8.8.8",
+      "description": "Domain name, IPv4/IPv6 address, or ASN to look up."
+    },
+    {
+      "id": "host",
+      "label": "Whois Server",
+      "flag": "-h",
+      "type": "text",
+      "input_format": "ip_or_host",
+      "placeholder": "whois.iana.org",
+      "description": "Query a specific WHOIS server instead of the automatic referral."
+    },
+    {
+      "id": "port",
+      "label": "Server Port",
+      "flag": "-p",
+      "type": "number",
+      "input_format": "integer",
+      "placeholder": "43",
+      "description": "TCP port to connect to on the WHOIS server (default is 43)."
+    },
+    {
+      "id": "hide_legal",
+      "label": "Hide Legal Notice",
+      "flag": "-H",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Omits lengthy legal disclaimers from supported WHOIS servers."
+    },
+    {
+      "id": "verbose",
+      "label": "Verbose Output",
+      "flag": "--verbose",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Displays which WHOIS servers are contacted during the lookup."
+    }
+  ],
+  "presets": [
+    {
+      "id": "quick_domain_info",
+      "title": "Quick Domain Info",
+      "description": "Clean WHOIS lookup with legal disclaimers stripped.",
+      "values": {
+        "hide_legal": true
+      }
+    },
+    {
+      "id": "verbose_referral_trace",
+      "title": "Verbose Referral Trace",
+      "description": "Show server referrals while querying registration details.",
+      "values": {
+        "verbose": true
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "Registrar",
+      "meaning": "The organization where the domain name is registered.",
+      "level": "info"
+    },
+    {
+      "token": "Name Server",
+      "meaning": "Authoritative DNS servers responsible for resolving the domain.",
+      "level": "highlight"
+    },
+    {
+      "token": "CIDR",
+      "meaning": "The IP network block assigned to the organization owning the address.",
+      "level": "highlight"
+    },
+    {
+      "token": "No match for",
+      "meaning": "The domain or object was not found in the queried WHOIS database.",
+      "level": "warning"
+    }
+  ]
+}

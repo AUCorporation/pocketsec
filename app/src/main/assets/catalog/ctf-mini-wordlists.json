@@ -1,0 +1,93 @@
+{
+  "id": "ctf-mini-wordlists",
+  "name": "CTF Mini Wordlists",
+  "description": "Compact dirb 2.22 wordlist collection (~3.5 MB) for web directory and CTF fuzzing.",
+  "category": "wordlist",
+  "binary": "ls",
+  "install_source": "wordlist_pack",
+  "artifacts": {
+    "noarch": {
+      "url": "https://deb.debian.org/debian/pool/main/d/dirb/dirb_2.22+dfsg.orig.tar.gz",
+      "sha256": "fb24f2e3b33f6e752395c3e090e26aa5f500202c97ca65993415187f20d1541a",
+      "archive_format": "tar.gz"
+    }
+  },
+  "estimated_size_mb": 3.5,
+  "requires_root_any": false,
+  "guide_path": "guides/ctf-mini-wordlists.md",
+  "parameters": [
+    {
+      "id": "directory",
+      "label": "Wordlist Folder Path",
+      "type": "text",
+      "input_format": "wordlist_path",
+      "required": true,
+      "placeholder": "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists",
+      "description": "Path inside /usr/share/wordlists/ to list available wordlist files."
+    },
+    {
+      "id": "long_format",
+      "label": "Long Listing",
+      "flag": "-l",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Displays permissions, owner, file sizes, and modification dates."
+    },
+    {
+      "id": "human_readable",
+      "label": "Human-Readable Sizes",
+      "flag": "-h",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Formats file sizes as KB/MB when used with -l."
+    },
+    {
+      "id": "recursive",
+      "label": "List Recursively",
+      "flag": "-R",
+      "type": "toggle",
+      "requires_root": false,
+      "resource_impact": "high",
+      "warning_text": "Recursive directory listing prints all nested subdirectories and can produce long output.",
+      "description": "Lists files inside all subdirectories as well."
+    }
+  ],
+  "presets": [
+    {
+      "id": "browse_wordlists",
+      "title": "Browse Installed Lists",
+      "description": "List bundled dirb wordlists with human-readable sizes.",
+      "values": {
+        "directory": "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists",
+        "long_format": true,
+        "human_readable": true
+      }
+    },
+    {
+      "id": "list_all_subfolders",
+      "title": "List All Subfolders",
+      "description": "Recursively list every wordlist file including vulns/ and stress/.",
+      "values": {
+        "directory": "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists",
+        "recursive": true
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "common.txt",
+      "meaning": "Balanced ~4,600-entry directory list ideal for quick phone-friendly ffuf scans.",
+      "level": "highlight"
+    },
+    {
+      "token": "small.txt",
+      "meaning": "Compact ~950-entry list great for slow targets or recursive fuzzing.",
+      "level": "info"
+    },
+    {
+      "token": "big.txt",
+      "meaning": "Larger ~20,000-entry list for thorough web enumeration when common.txt finds nothing.",
+      "level": "warning"
+    }
+  ]
+}

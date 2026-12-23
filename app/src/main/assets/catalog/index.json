@@ -9,6 +9,132 @@
       "estimated_size_mb": 6.5,
       "requires_root_any": true,
       "manifest_path": "catalog/nmap.json"
+    },
+    {
+      "id": "dig",
+      "name": "Dig",
+      "category": "network",
+      "description": "DNS lookup utility for querying A, MX, TXT, NS, and zone records.",
+      "estimated_size_mb": 4.5,
+      "requires_root_any": false,
+      "manifest_path": "catalog/dig.json"
+    },
+    {
+      "id": "whois",
+      "name": "Whois",
+      "category": "network",
+      "description": "Domain and IP registration lookup client for OSINT and scope verification.",
+      "estimated_size_mb": 0.5,
+      "requires_root_any": false,
+      "manifest_path": "catalog/whois.json"
+    },
+    {
+      "id": "netcat",
+      "name": "Netcat",
+      "category": "network",
+      "description": "Lightweight TCP/UDP networking utility for banner grabbing, port checks, and listeners.",
+      "estimated_size_mb": 0.4,
+      "requires_root_any": false,
+      "manifest_path": "catalog/netcat.json"
+    },
+    {
+      "id": "ffuf",
+      "name": "ffuf",
+      "category": "web",
+      "description": "Fast web fuzzer for discovering hidden directories, files, and virtual hosts.",
+      "estimated_size_mb": 8.5,
+      "requires_root_any": false,
+      "manifest_path": "catalog/ffuf.json"
+    },
+    {
+      "id": "curl",
+      "name": "cURL",
+      "category": "web",
+      "description": "Command-line HTTP client for inspecting headers, APIs, redirects, and responses.",
+      "estimated_size_mb": 2.5,
+      "requires_root_any": false,
+      "manifest_path": "catalog/curl.json"
+    },
+    {
+      "id": "sqlmap",
+      "name": "sqlmap",
+      "category": "web",
+      "description": "Automated SQL injection detection and database enumeration tool (authorized labs only).",
+      "estimated_size_mb": 18.0,
+      "requires_root_any": false,
+      "manifest_path": "catalog/sqlmap.json"
+    },
+    {
+      "id": "mariadb",
+      "name": "MariaDB Client",
+      "category": "database",
+      "description": "Command-line MySQL/MariaDB client for connecting to authorized database services.",
+      "estimated_size_mb": 12.0,
+      "requires_root_any": false,
+      "manifest_path": "catalog/mariadb.json"
+    },
+    {
+      "id": "ssh",
+      "name": "SSH Client",
+      "category": "network",
+      "description": "OpenSSH client for secure remote logins and lab box access.",
+      "estimated_size_mb": 5.5,
+      "requires_root_any": false,
+      "manifest_path": "catalog/ssh.json"
+    },
+    {
+      "id": "smbclient",
+      "name": "smbclient",
+      "category": "network",
+      "description": "SMB/CIFS client for listing and inspecting Windows or Samba network shares.",
+      "estimated_size_mb": 14.0,
+      "requires_root_any": false,
+      "manifest_path": "catalog/smbclient.json"
+    },
+    {
+      "id": "john",
+      "name": "John the Ripper",
+      "category": "password",
+      "description": "Offline password hash cracker for CTF hash files and wordlists.",
+      "estimated_size_mb": 9.0,
+      "requires_root_any": false,
+      "manifest_path": "catalog/john.json"
+    },
+    {
+      "id": "exiftool",
+      "name": "ExifTool",
+      "category": "forensics",
+      "description": "Metadata reader for images, PDFs, audio, and documents in forensics challenges.",
+      "estimated_size_mb": 8.0,
+      "requires_root_any": false,
+      "manifest_path": "catalog/exiftool.json"
+    },
+    {
+      "id": "strings",
+      "name": "strings",
+      "category": "forensics",
+      "description": "Binutils utility that extracts readable text strings from binary files.",
+      "estimated_size_mb": 6.0,
+      "requires_root_any": false,
+      "manifest_path": "catalog/strings.json"
+    },
+    {
+      "id": "radare2",
+      "name": "radare2",
+      "category": "forensics",
+      "description": "Lightweight reverse engineering framework for inspecting binaries, functions, and imports.",
+      "estimated_size_mb": 22.0,
+      "requires_root_any": false,
+      "manifest_path": "catalog/radare2.json"
+    },
+    {
+      "id": "ctf-mini-wordlists",
+      "name": "CTF Mini Wordlists",
+      "category": "wordlist",
+      "description": "Compact dirb 2.22 wordlist collection (~3.5 MB) for web directory and CTF fuzzing.",
+      "estimated_size_mb": 3.5,
+      "requires_root_any": false,
+      "manifest_path": "catalog/ctf-mini-wordlists.json"
     }
   ]
 }
