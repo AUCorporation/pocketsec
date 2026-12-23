@@ -27,6 +27,14 @@ OPTIONAL_ALLOWED_LIBS_PER_ABI = (
 ALLOWED_LIBS_PER_ABI = frozenset(REQUIRED_LIBS_PER_ABI) | frozenset(OPTIONAL_ALLOWED_LIBS_PER_ABI)
 REQUIRED_ABIS = ("arm64-v8a", "armeabi-v7a")
 ALLOWED_ABIS = frozenset(REQUIRED_ABIS)
+REQUIRED_LICENSE_ASSETS = (
+    "assets/licenses/third_party_licenses.md",
+    "assets/licenses/GPL-2.0.txt",
+    "assets/licenses/LGPL-3.0.txt",
+    "assets/licenses/GPL-3.0.txt",
+    "assets/licenses/Apache-2.0.txt",
+)
+MIN_LICENSE_ASSET_BYTES = 100
 ELF_MAGIC = b"\x7fELF"
 MIN_ELF_BYTES = 4096
 
@@ -141,6 +149,18 @@ def verify_apk(apk_path: Path) -> int:
                 continue
             verify_elf_entry(zf, apk_path.name, entry_name, info, errors)
 
+        # Verify offline license notices and full verbatim texts survive packaging / R8 shrinking.
+        for license_asset in REQUIRED_LICENSE_ASSETS:
+            lic_info = entries.get(license_asset)
+            if lic_info is None:
+                errors.append(
+                    f"{apk_path.name}: missing required bundled license asset '{license_asset}'"
+                )
+            elif lic_info.file_size < MIN_LICENSE_ASSET_BYTES:
+                errors.append(
+                    f"{apk_path.name}: bundled license asset '{license_asset}' is unexpectedly small ({lic_info.file_size} bytes)"
+                )
+
     verify_extract_native_libs(apk_path, errors)
 
     if errors:
@@ -150,9 +170,10 @@ def verify_apk(apk_path: Path) -> int:
         return 1
 
     print(
-        f"APK proot W^X & native allowlist verification PASSED for {apk_path.name} "
+        f"APK proot W^X, native allowlist & license assets verification PASSED for {apk_path.name} "
         f"({len(REQUIRED_ABIS)} ABIs x {len(REQUIRED_LIBS_PER_ABI)} required ELF binaries; "
-        f"{discovered_libs} total lib/ entries all allowlisted)."
+        f"{discovered_libs} total lib/ entries all allowlisted; "
+        f"{len(REQUIRED_LICENSE_ASSETS)}/{len(REQUIRED_LICENSE_ASSETS)} assets/licenses/ files verified)."
     )
     return 0
 

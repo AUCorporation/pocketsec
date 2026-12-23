@@ -189,6 +189,7 @@
     <string name="system_about_version">Version %1$s</string>
     <string name="system_about_license">MIT License</string>
     <string name="system_about_disclaimer">PocketSec is an independent open-source interface. Listed security tools are not bundled in the APK and are downloaded at runtime from official upstream sources under their own licenses.</string>
+    <string name="system_about_authorized_use">Intended strictly for authorized security testing, education, and CTF exercises.</string>
     <string name="system_about_view_licenses">View Open Source Licenses</string>
     <string name="licenses_dialog_title">Open Source Licenses</string>
     <string name="licenses_loading">Loading license notices…</string>
