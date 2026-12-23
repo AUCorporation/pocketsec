@@ -31,6 +31,9 @@ enum class InputFormat {
     @SerialName("url")
     URL,
 
+    @SerialName("file_path")
+    FILE_PATH,
+
     @SerialName("wordlist_path")
     WORDLIST_PATH,
 
@@ -115,6 +118,25 @@ data class ModuleArtifacts(
     }
 }
 
+@Serializable
+enum class FilePickerMode {
+    @SerialName("ephemeral")
+    EPHEMERAL,
+
+    @SerialName("persistent_wordlist")
+    PERSISTENT_WORDLIST,
+}
+
+/**
+ * Declarative Android SAF file-picker configuration attached to a file or wordlist parameter.
+ */
+@Serializable
+data class FilePickerSpec(
+    val mode: FilePickerMode,
+    @SerialName("mime_types")
+    val mimeTypes: List<String>,
+)
+
 /**
  * Declarative definition of a single CLI parameter rendered in the dynamic form UI
  * and validated by `SafeCommandBuilder`.
@@ -127,6 +149,8 @@ data class ToolParameter(
     val type: ParameterType,
     @SerialName("input_format")
     val inputFormat: InputFormat? = null,
+    @SerialName("file_picker")
+    val filePicker: FilePickerSpec? = null,
     @SerialName("default_value")
     val defaultValue: JsonPrimitive? = null,
     val required: Boolean = false,

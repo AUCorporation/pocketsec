@@ -117,8 +117,12 @@ class FullCatalogInjectionMatrixTest {
             payloads.addAll(NON_URL_AMPERSAND_PAYLOADS)
         }
 
-        if (format == InputFormat.WORDLIST_PATH) {
+        if (format == InputFormat.WORDLIST_PATH || format == InputFormat.FILE_PATH) {
             payloads.addAll(WORDLIST_TRAVERSAL_PAYLOADS)
+        }
+
+        if (format == InputFormat.FILE_PATH) {
+            payloads.add("/usr/share/wordlists/common.txt")
         }
 
         if (format == InputFormat.NETWORK_INTERFACE) {
@@ -157,6 +161,7 @@ class FullCatalogInjectionMatrixTest {
                     InputFormat.IP_OR_HOST -> "10.10.10.10"
                     InputFormat.PORT_RANGE -> "80,443"
                     InputFormat.URL -> "https://target.lab/test?a=1&b=2"
+                    InputFormat.FILE_PATH -> "/work/.ephemeral/test/sample.bin"
                     InputFormat.WORDLIST_PATH -> "/work/input.txt"
                     InputFormat.NETWORK_INTERFACE -> "wlan0"
                     InputFormat.INTEGER -> "10"

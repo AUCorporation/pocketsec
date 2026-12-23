@@ -18,6 +18,7 @@ data class StorageBreakdown(
     val wordlistsBytes: Long = 0L,
     val savedLogsBytes: Long = 0L,
     val perModuleBytes: Map<String, Long> = emptyMap(),
+    val ephemeralBytes: Long = 0L,
 ) {
     val totalAppManagedBytes: Long
         get() = alpineRootfsBytes + savedLogsBytes
@@ -29,9 +30,12 @@ data class StorageBreakdown(
 object StorageUsageCalculator {
 
     private const val WORDLISTS_REL_PATH: String = "usr/share/wordlists"
+    private const val USER_WORDLISTS_REL_PATH: String = "work/wordlists/user"
+    private const val EPHEMERAL_REL_PATH: String = "work/.ephemeral"
 
     /**
-     * Computes a symlink-safe [StorageBreakdown] across rootfs, wordlists, installed modules, and logs.
+     * Computes a symlink-safe [StorageBreakdown] across rootfs, bundled + user wordlists,
+     * ephemeral workspace copies, installed modules, and logs.
      */
     fun calculateBreakdown(
         rootfsDir: File,
@@ -40,7 +44,13 @@ object StorageUsageCalculator {
     ): StorageBreakdown {
         val alpineRootfsBytes = calculateSizeBytes(rootfsDir)
         val savedLogsBytes = calculateSizeBytes(logsDir)
-        val wordlistsBytes = calculateSizeBytes(File(rootfsDir, WORDLISTS_REL_PATH))
+        val wordlistsBytes = calculateTotalBytes(
+            listOf(
+                File(rootfsDir, WORDLISTS_REL_PATH),
+                File(rootfsDir, USER_WORDLISTS_REL_PATH),
+            )
+        )
+        val ephemeralBytes = calculateSizeBytes(File(rootfsDir, EPHEMERAL_REL_PATH))
 
         val perModule = LinkedHashMap<String, Long>(installedModules.size)
         val allModuleFiles = mutableListOf<File>()
@@ -57,6 +67,7 @@ object StorageUsageCalculator {
             wordlistsBytes = wordlistsBytes,
             savedLogsBytes = savedLogsBytes,
             perModuleBytes = perModule,
+            ephemeralBytes = ephemeralBytes,
         )
     }
 

@@ -22,6 +22,7 @@ import com.aucorp.pocketsec.core.execution.SavedLogInfo
 import com.aucorp.pocketsec.core.execution.TerminalSessionManager
 import com.aucorp.pocketsec.data.AndroidAssetReader
 import com.aucorp.pocketsec.data.CatalogRepository
+import com.aucorp.pocketsec.data.files.WorkspaceFileRepository
 import com.aucorp.pocketsec.data.packages.InstalledModulesStore
 import com.aucorp.pocketsec.data.packages.ModulePackageManager
 import com.aucorp.pocketsec.data.packages.StorageBreakdown
@@ -189,6 +190,11 @@ class AppContainer(appContext: Context) {
 
     val outputArchiver: OutputArchiver = OutputArchiver(logsDir)
 
+    val workspaceFileRepository: WorkspaceFileRepository = WorkspaceFileRepository(
+        rootfsDir = rootfsDir,
+        onStorageChanged = { refreshLogsAndStorage() },
+    )
+
     val terminalSessionManager: TerminalSessionManager = TerminalSessionManager(
         scope = appScope,
         backendProvider = ::activeBackend,
@@ -229,6 +235,16 @@ class AppContainer(appContext: Context) {
             settingsRepository = settingsRepository,
         ) {
             terminalSessionManager.stop()
+        }
+        appScope.launch {
+            try {
+                workspaceFileRepository.cleanupEphemeralOnStartup()
+                workspaceFileRepository.refreshWordlists()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                // Keep startup resilient if rootfs has not been bootstrapped yet.
+            }
         }
         refreshRuntimeState()
     }
@@ -342,6 +358,7 @@ class AppContainer(appContext: Context) {
                         _isRootfsReady.value = false
                         _installedModuleIds.value = emptySet()
                         _bootstrapState.value = BootstrapState.Idle
+                        workspaceFileRepository.refreshWordlists()
                         refreshLogsAndStorageSnapshotLocked()
                         _operationMessages.tryEmit(
                             RuntimeOperationEvent(RuntimeOperationEventType.ALPINE_RESET_DONE)
@@ -394,6 +411,7 @@ class AppContainer(appContext: Context) {
                         when (state) {
                             is BootstrapState.Ready -> {
                                 _isRootfsReady.value = true
+                                workspaceFileRepository.refreshWordlists()
                                 refreshLogsAndStorageSnapshotLocked()
                                 _operationMessages.tryEmit(
                                     RuntimeOperationEvent(RuntimeOperationEventType.BOOTSTRAP_READY)
@@ -442,6 +460,7 @@ class AppContainer(appContext: Context) {
                 runtimeOperationMutex.withLock {
                     modulePackageManager.install(manifest)
                     _installedModuleIds.value = installedModulesStore.getAll().keys
+                    workspaceFileRepository.refreshWordlists()
                     refreshLogsAndStorageSnapshotLocked()
                     _operationMessages.tryEmit(
                         RuntimeOperationEvent(
@@ -477,6 +496,7 @@ class AppContainer(appContext: Context) {
                 runtimeOperationMutex.withLock {
                     modulePackageManager.uninstall(manifest)
                     _installedModuleIds.value = installedModulesStore.getAll().keys
+                    workspaceFileRepository.refreshWordlists()
                     refreshLogsAndStorageSnapshotLocked()
                     _operationMessages.tryEmit(
                         RuntimeOperationEvent(

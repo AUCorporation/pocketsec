@@ -293,6 +293,31 @@ class SafeCommandBuilderTest {
             val result = InputValidator.validate(path, InputFormat.WORDLIST_PATH)
             assertTrue("Expected wordlist '$path' to be invalid, got $result", result is ValidationResult.Invalid)
         }
+
+        val validFilePaths = listOf(
+            "/work/.ephemeral/exiftool/photo.jpg",
+            "/work/.ephemeral/john/hashes.txt",
+            "/work/sample.bin",
+        )
+        for (path in validFilePaths) {
+            val result = InputValidator.validate(path, InputFormat.FILE_PATH)
+            assertTrue("Expected file_path '$path' to be valid, got $result", result is ValidationResult.Valid)
+        }
+
+        val invalidFilePaths = listOf(
+            "/usr/share/wordlists/common.txt",
+            "/etc/passwd",
+            "/work/../etc/passwd",
+            "/work/./sample.bin",
+            "/work//sample.bin",
+            "/work/",
+            "../../etc/passwd",
+            "/work/sample.bin;id",
+        )
+        for (path in invalidFilePaths) {
+            val result = InputValidator.validate(path, InputFormat.FILE_PATH)
+            assertTrue("Expected file_path '$path' to be invalid, got $result", result is ValidationResult.Invalid)
+        }
     }
 
     @Test

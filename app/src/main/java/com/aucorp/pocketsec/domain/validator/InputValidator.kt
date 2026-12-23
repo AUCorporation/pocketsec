@@ -37,6 +37,7 @@ object InputValidator {
         "/usr/share/wordlists/",
         "/work/",
     )
+    private const val WORKSPACE_FILE_PREFIX: String = "/work/"
 
     /**
      * Returns true if [value] contains any shell metacharacter, newline, NUL, or ISO control char.
@@ -69,6 +70,7 @@ object InputValidator {
             parameter.id == "ports" -> InputFormat.PORT_RANGE
             parameter.id.contains("url") -> InputFormat.URL
             parameter.id.contains("wordlist") -> InputFormat.WORDLIST_PATH
+            parameter.id.contains("file") -> InputFormat.FILE_PATH
             parameter.id.contains("interface") -> InputFormat.NETWORK_INTERFACE
             else -> InputFormat.GENERIC
         }
@@ -99,6 +101,7 @@ object InputValidator {
             InputFormat.IP_OR_HOST -> validateIpOrHost(value)
             InputFormat.PORT_RANGE -> validatePortRange(value)
             InputFormat.URL -> validateUrl(value)
+            InputFormat.FILE_PATH -> validateFilePath(value)
             InputFormat.WORDLIST_PATH -> validateWordlistPath(value)
             InputFormat.NETWORK_INTERFACE -> validateNetworkInterface(value)
             InputFormat.INTEGER -> validateInteger(value, allowLeadingDash)
@@ -195,6 +198,28 @@ object InputValidator {
         }
         if (uri.port != -1 && uri.port !in 1..65535) {
             return ValidationResult.Invalid("URL port must be between 1 and 65535.")
+        }
+        return ValidationResult.Valid(value)
+    }
+
+    private fun validateFilePath(value: String): ValidationResult {
+        if (value.any(Char::isWhitespace)) {
+            return ValidationResult.Invalid("File path must not contain whitespace.")
+        }
+        if (value.contains('\\') || !WORDLIST_ALLOWED_CHARS_REGEX.matches(value)) {
+            return ValidationResult.Invalid("File path contains disallowed characters.")
+        }
+        if (!value.startsWith(WORKSPACE_FILE_PREFIX)) {
+            return ValidationResult.Invalid("File path must be inside /work/.")
+        }
+        if (value.length <= WORKSPACE_FILE_PREFIX.length || value.endsWith("/")) {
+            return ValidationResult.Invalid("File path must reference a file, not a directory.")
+        }
+        val segments = value.split('/')
+        // segments[0] is empty due to leading '/'; disallow empty inner segments ('//'), '.' and '..'.
+        // Hidden directories such as '.ephemeral' remain allowed because they are neither '.' nor '..'.
+        if (segments.drop(1).any { it.isEmpty() || it == "." || it == ".." }) {
+            return ValidationResult.Invalid("File path must be canonical without '..', '.', or empty segments.")
         }
         return ValidationResult.Valid(value)
     }
