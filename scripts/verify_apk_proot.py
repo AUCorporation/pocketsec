@@ -18,7 +18,12 @@ REQUIRED_LIBS_PER_ABI = (
     "libtalloc.so",
     "libandroid-shmem.so",
 )
+OPTIONAL_ALLOWED_LIBS_PER_ABI = (
+    "libproot_loader32.so",
+)
+ALLOWED_LIBS_PER_ABI = frozenset(REQUIRED_LIBS_PER_ABI) | frozenset(OPTIONAL_ALLOWED_LIBS_PER_ABI)
 REQUIRED_ABIS = ("arm64-v8a", "armeabi-v7a")
+ALLOWED_ABIS = frozenset(REQUIRED_ABIS)
 ELF_MAGIC = b"\x7fELF"
 MIN_ELF_BYTES = 4096
 
@@ -96,6 +101,34 @@ def verify_apk(apk_path: Path) -> int:
                         f"{apk_path.name}: '{entry_name}' is not a valid ELF binary (magic={header!r})"
                     )
 
+        # Enforce strict native-binary allowlist under lib/ so no undocumented third-party .so
+        # can be bundled into the APK without legal review and THIRD_PARTY_LICENSES.md updates.
+        discovered_libs = 0
+        for entry_name, info in sorted(entries.items()):
+            if not entry_name.startswith("lib/") or info.is_dir():
+                continue
+            discovered_libs += 1
+            parts = entry_name.split("/")
+            if len(parts) != 3:
+                errors.append(
+                    f"{apk_path.name}: unexpected path layout under lib/: '{entry_name}'"
+                )
+                continue
+            _, abi, lib_name = parts
+            if abi not in ALLOWED_ABIS:
+                errors.append(
+                    f"{apk_path.name}: unexpected ABI directory '{abi}' in '{entry_name}' "
+                    f"(allowed ABIs: {sorted(ALLOWED_ABIS)})"
+                )
+                continue
+            if lib_name not in ALLOWED_LIBS_PER_ABI:
+                errors.append(
+                    f"{apk_path.name}: unexpected native library '{entry_name}' not in documented allowlist "
+                    f"{sorted(ALLOWED_LIBS_PER_ABI)}. Audit its open-source license, update "
+                    f"THIRD_PARTY_LICENSES.md and app/src/main/assets/licenses/third_party_licenses.md, "
+                    f"and add it to ALLOWED_LIBS_PER_ABI before bundling."
+                )
+
     verify_extract_native_libs(apk_path, errors)
 
     if errors:
@@ -105,8 +138,9 @@ def verify_apk(apk_path: Path) -> int:
         return 1
 
     print(
-        f"APK proot W^X verification PASSED for {apk_path.name} "
-        f"({len(REQUIRED_ABIS)} ABIs x {len(REQUIRED_LIBS_PER_ABI)} verified ELF binaries)."
+        f"APK proot W^X & native allowlist verification PASSED for {apk_path.name} "
+        f"({len(REQUIRED_ABIS)} ABIs x {len(REQUIRED_LIBS_PER_ABI)} required ELF binaries; "
+        f"{discovered_libs} total lib/ entries all allowlisted)."
     )
     return 0
 

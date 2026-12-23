@@ -27,7 +27,48 @@ FORBIDDEN_URL_HOSTS = {
     "127.0.0.1",
     "0.0.0.0",
 }
-PLACEHOLDER_SUBSTRINGS = ("placeholder", "todo", "changeme", "dummy", "fake")
+PLACEHOLDER_SUBSTRINGS = ("placeholder", "todo", "tbd", "changeme", "dummy", "fake")
+FORBIDDEN_LEGAL_SUBSTRINGS = (
+    "todo",
+    "tbd",
+    "example.com",
+    "example.org",
+    "example.net",
+    "unknown",
+    "proprietary",
+    "placeholder",
+    "changeme",
+    "dummy",
+    "fake",
+)
+ALLOWED_SPDX_LICENSES = frozenset({
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "MPL-2.0",
+    "GPL-1.0-or-later",
+    "GPL-2.0-only",
+    "GPL-2.0-or-later",
+    "GPL-3.0-only",
+    "GPL-3.0-or-later",
+    "LGPL-2.0-or-later",
+    "LGPL-2.1-only",
+    "LGPL-2.1-or-later",
+    "LGPL-3.0-only",
+    "LGPL-3.0-or-later",
+    "AGPL-3.0-only",
+    "AGPL-3.0-or-later",
+    "Artistic-1.0-Perl",
+    "Artistic-2.0",
+    "curl",
+    "SSH-OpenSSH",
+    "Zlib",
+    "Unlicense",
+    "CC0-1.0",
+    "LicenseRef-NPSL-0.95",
+})
 REQUIRED_GUIDE_PATTERNS = (
     ("Overview", re.compile(r"^#{1,3}\s+.*overview", re.IGNORECASE | re.MULTILINE)),
     ("Key Flags", re.compile(r"^#{1,3}\s+.*(key\s+flags|common\s+flags|flags|included\s+lists)", re.IGNORECASE | re.MULTILINE)),
@@ -79,6 +120,62 @@ def validate_artifact_spec(rel_manifest: Path, arch: str, spec: dict, errors: li
         errors.append(f"{rel_manifest}: artifact '{arch}' has invalid or placeholder sha256 '{sha}'")
 
 
+def has_forbidden_legal_placeholder(value: str) -> bool:
+    lower = value.lower()
+    for token in FORBIDDEN_LEGAL_SUBSTRINGS:
+        if "." in token:
+            if token in lower:
+                return True
+        elif re.search(rf"\b{re.escape(token)}\b", lower):
+            return True
+    return False
+
+
+def validate_legal_block(rel_manifest: Path, legal: object, errors: list[str]) -> None:
+    if not isinstance(legal, dict):
+        errors.append(f"{rel_manifest}: missing or non-object required 'legal' block")
+        return
+
+    distribution = legal.get("distribution")
+    if distribution != "runtime_download":
+        errors.append(
+            f"{rel_manifest}: legal.distribution must be 'runtime_download' (got {distribution!r})"
+        )
+
+    spdx = legal.get("license_spdx")
+    if not isinstance(spdx, str) or not spdx.strip():
+        errors.append(f"{rel_manifest}: legal.license_spdx must be a non-empty SPDX identifier")
+    else:
+        if has_forbidden_legal_placeholder(spdx):
+            errors.append(f"{rel_manifest}: legal.license_spdx contains forbidden placeholder/value '{spdx}'")
+        tokens = re.split(r"\s+(?:OR|AND)\s+", spdx.strip())
+        invalid_tokens = [tok for tok in tokens if tok not in ALLOWED_SPDX_LICENSES]
+        if not tokens or invalid_tokens:
+            errors.append(
+                f"{rel_manifest}: legal.license_spdx '{spdx}' contains unapproved or non-OSS license token(s): "
+                f"{invalid_tokens}. Allowed tokens: {sorted(ALLOWED_SPDX_LICENSES)}"
+            )
+
+    for url_field in ("upstream_url", "license_url"):
+        url = legal.get(url_field)
+        if not isinstance(url, str) or not url.strip():
+            errors.append(f"{rel_manifest}: legal.{url_field} must be a non-empty https:// URL")
+            continue
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or not host or host in FORBIDDEN_URL_HOSTS:
+            errors.append(f"{rel_manifest}: legal.{url_field} has invalid or forbidden URL '{url}'")
+        if has_forbidden_legal_placeholder(url):
+            errors.append(f"{rel_manifest}: legal.{url_field} contains forbidden placeholder '{url}'")
+
+    attribution = legal.get("attribution")
+    if attribution is not None:
+        if not isinstance(attribution, str) or not attribution.strip():
+            errors.append(f"{rel_manifest}: legal.attribution must be a non-empty string when provided")
+        elif has_forbidden_legal_placeholder(attribution):
+            errors.append(f"{rel_manifest}: legal.attribution contains forbidden placeholder '{attribution}'")
+
+
 def main() -> int:
     errors: list[str] = []
 
@@ -126,6 +223,8 @@ def main() -> int:
                 errors.append(
                     f"{rel_manifest}: filename stem '{manifest_path.stem}' does not match id '{tool_id}'"
                 )
+
+        validate_legal_block(rel_manifest, data.get("legal"), errors)
 
         install_source = data.get("install_source")
         packages = data.get("packages") or []
