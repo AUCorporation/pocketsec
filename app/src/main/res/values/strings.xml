@@ -2,6 +2,121 @@
 <resources>
     <string name="app_name">PocketSec</string>
     <string name="shell_subtitle">Lightweight modular security toolkit</string>
-    <string name="phase_status_title">Phase 1 Ready</string>
-    <string name="phase_status_body">Foundation shell is initialized. Alpine bootstrap, execution engine, and modular tool catalog will arrive in upcoming phases.</string>
+
+    <!-- Navigation Tabs -->
+    <string name="tab_my_tools">My Tools</string>
+    <string name="tab_store">Store</string>
+    <string name="tab_terminal">Terminal</string>
+    <string name="tab_logs_system">Logs &amp; System</string>
+
+    <!-- Common Actions & Badges -->
+    <string name="action_back">Back</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_enable">Enable</string>
+    <string name="action_open">Open</string>
+    <string name="action_install">Install</string>
+    <string name="action_uninstall">Uninstall</string>
+    <string name="action_run">Run</string>
+    <string name="action_stop">Stop</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_save_log">Save Log</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_search">Search</string>
+    <string name="badge_root">ROOT</string>
+    <string name="badge_high">HIGH</string>
+    <string name="badge_low_ram">Low-RAM Mode</string>
+    <string name="format_size_mb">%.1f MB</string>
+    <string name="format_ram_gb">%.1f GB</string>
+
+    <!-- My Tools Screen -->
+    <string name="my_tools_empty_title">No tools installed yet</string>
+    <string name="my_tools_empty_body">Install lightweight security modules from the Store to build your toolkit without bloating storage.</string>
+    <string name="my_tools_browse_store">Browse Store</string>
+
+    <!-- Store Screen -->
+    <string name="store_category_all">All</string>
+    <string name="store_search_hint">Search tools…</string>
+    <string name="store_empty_title">No matching modules</string>
+    <string name="store_empty_body">Try another category filter or search term.</string>
+    <string name="store_installing">Installing…</string>
+    <string name="store_uninstalling">Removing…</string>
+    <string name="store_installed">Installed</string>
+    <string name="store_requires_runtime_note">Install the Alpine runtime first to install and run tools.</string>
+
+    <!-- Alpine Bootstrap -->
+    <string name="alpine_card_title">Alpine Linux Runtime</string>
+    <string name="alpine_card_body">Required lightweight rootfs (~3–5 MB) for running modules safely inside proot.</string>
+    <string name="alpine_install_button">Install Alpine Runtime</string>
+    <string name="alpine_reinstall_button">Reinstall</string>
+    <string name="alpine_status_idle">Not installed</string>
+    <string name="alpine_status_ready">Ready (%1$s, %2$s)</string>
+    <string name="alpine_status_downloading">Downloading… %1$d%%</string>
+    <string name="alpine_status_downloading_bytes">Downloading… %1$d KB</string>
+    <string name="alpine_status_verifying">Verifying SHA-256 checksum…</string>
+    <string name="alpine_status_extracting">Extracting minirootfs…</string>
+    <string name="alpine_status_configuring">Configuring environment…</string>
+    <string name="alpine_status_failed">Failed: %1$s</string>
+
+    <!-- Terminal Placeholder -->
+    <string name="terminal_placeholder_title">Interactive Terminal</string>
+    <string name="terminal_placeholder_body">The lightweight interactive shell with a bounded ring buffer and quick-key bar arrives in Phase 4.</string>
+    <string name="terminal_runtime_label">Runtime Status</string>
+    <string name="terminal_runtime_ready">Alpine runtime ready</string>
+    <string name="terminal_runtime_missing">Alpine runtime not installed</string>
+    <string name="terminal_mode_label">Execution Mode</string>
+    <string name="terminal_mode_proot">Proot (No Root)</string>
+    <string name="terminal_mode_root">Root (su / chroot)</string>
+
+    <!-- Logs & System Screen -->
+    <string name="system_section_appearance">Appearance</string>
+    <string name="system_theme_label">Theme</string>
+    <string name="system_theme_system">System</string>
+    <string name="system_theme_light">Light</string>
+    <string name="system_theme_dark">Dark</string>
+    <string name="system_amoled_title">AMOLED Pure Black</string>
+    <string name="system_amoled_subtitle">Use pure #000000 surfaces in dark mode to save OLED battery.</string>
+
+    <string name="system_section_execution">Execution Engine</string>
+    <string name="system_mode_proot">Proot (No Root)</string>
+    <string name="system_mode_root">Root (su / chroot)</string>
+    <string name="system_su_status_title">su Binary Detection</string>
+    <string name="system_su_detected">Detected (%1$s)</string>
+    <string name="system_su_not_detected">Not detected</string>
+
+    <string name="system_section_hardware">Device Hardware</string>
+    <string name="system_abi_label">Primary ABI</string>
+    <string name="system_abi_unknown">Unknown</string>
+    <string name="system_ram_label">Total RAM</string>
+    <string name="system_low_ram_note">Device has 4 GB RAM or less. Low-RAM advisories are enabled for high-impact flags.</string>
+    <string name="system_ram_standard">Standard memory profile</string>
+
+    <string name="system_section_logs">Saved Logs</string>
+    <string name="system_logs_count">%1$d saved scan log(s)</string>
+    <string name="system_logs_phase4_note">Full log viewer and per-module storage breakdown arrive in Phase 4.</string>
+
+    <!-- Root Confirmation Dialog -->
+    <string name="root_dialog_title">Enable Root Mode?</string>
+    <string name="root_dialog_body">Root Mode executes commands via su / chroot with elevated system privileges. Only enable this if you understand the security risks and trust the modules you run.</string>
+    <string name="root_dialog_no_su_warning">No executable su binary was passively detected on this device. Root commands may fail unless your device is rooted.</string>
+    <string name="root_dialog_confirm">Enable Root Mode</string>
+
+    <!-- Tool Detail & Dynamic Form -->
+    <string name="tool_tab_run">Run</string>
+    <string name="tool_tab_guide">Quick Guide</string>
+    <string name="tool_tab_tips">Output Tips</string>
+    <string name="form_preview_label">Live Command Preview</string>
+    <string name="form_root_required_snackbar">This option requires root access.</string>
+    <string name="form_root_required_parameter_snackbar">%1$s requires root access.</string>
+    <string name="form_low_ram_advisory">Low-RAM device (≤ 4 GB): this option may slow down your device or increase battery drain.</string>
+    <string name="form_output_label">Output</string>
+    <string name="form_output_empty">Tap Run to execute the command and stream output here.</string>
+    <string name="form_command_copied">Command copied to clipboard.</string>
+    <string name="form_log_saved">Log saved: %1$s</string>
+    <string name="form_log_save_failed">Failed to save log.</string>
+    <string name="form_exit_code">Process exited with code %1$d.</string>
+    <string name="guide_presets_title">Presets</string>
+    <string name="guide_apply_preset">Apply to Form</string>
+    <string name="guide_preset_applied">Loaded preset: %1$s</string>
+    <string name="guide_content_title">Guide</string>
+    <string name="tips_empty">No output tips provided for this module.</string>
 </resources>

@@ -10,6 +10,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import com.aucorp.pocketsec.data.settings.ThemeMode
 
 private val FallbackDarkColorScheme = darkColorScheme(
     primary = Color(0xFF9ACBF9),
@@ -54,12 +55,37 @@ private val FallbackLightColorScheme = lightColorScheme(
 )
 
 /**
+ * Pure Material 3 (Material You) theme driven by [ThemeMode].
+ * Supports Android 12+ Dynamic Color and optional pure black AMOLED dark mode.
+ */
+@Composable
+fun PocketSecTheme(
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    dynamicColor: Boolean = true,
+    amoledDark: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    val systemDark = isSystemInDarkTheme()
+    val darkTheme = when (themeMode) {
+        ThemeMode.SYSTEM -> systemDark
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+    PocketSecTheme(
+        darkTheme = darkTheme,
+        dynamicColor = dynamicColor,
+        amoledDark = amoledDark,
+        content = content,
+    )
+}
+
+/**
  * Pure Material 3 (Material You) theme for PocketSec.
  * Supports Android 12+ Dynamic Color and optional pure black AMOLED dark mode.
  */
 @Composable
 fun PocketSecTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean,
     dynamicColor: Boolean = true,
     amoledDark: Boolean = false,
     content: @Composable () -> Unit,
@@ -77,6 +103,7 @@ fun PocketSecTheme(
         baseColorScheme.copy(
             background = Color.Black,
             surface = Color.Black,
+            surfaceContainerLowest = Color.Black,
         )
     } else {
         baseColorScheme
