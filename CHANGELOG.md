@@ -4,7 +4,7 @@ All notable changes to **PocketSec** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.1] - Unreleased
+## [0.1.1] - 2026-12-23
 
 ### Added
 - **Nmap Non-Root Compatibility Mode (`--unprivileged`):** Enabled by default in `PROOT` mode to prevent Android 10+ SELinux `Failed to determine route` errors caused by `proot -0` emulated UID 0. Mutually exclusive (`conflicts_with`) with root-only raw-socket flags (`-sS`, `-O`).
