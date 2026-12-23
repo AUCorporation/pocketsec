@@ -1,0 +1,189 @@
+package com.aucorp.pocketsec.core.bootstrap
+
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.apache.commons.compress.archivers.tar.TarConstants
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.zip.GZIPOutputStream
+
+class AlpineBootstrapManagerTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @Test
+    fun pinnedReleaseCatalogContainsExpectedAlpine32110Abis() {
+        val arm64 = AlpineReleaseCatalog.forAbi("arm64-v8a")!!
+        assertEquals("3.21.10", arm64.version)
+        assertEquals("aarch64", arm64.alpineArch)
+        assertEquals(3831092L, arm64.sizeBytes)
+        assertEquals(
+            "fc957a820e80660eec7c1dde2b619385f153f1c04d0eb537449eb6b6c24ba107",
+            arm64.sha256,
+        )
+
+        val armv7 = AlpineReleaseCatalog.forAbi("armeabi-v7a")!!
+        assertEquals("3.21.10", armv7.version)
+        assertEquals("armv7", armv7.alpineArch)
+        assertEquals(3001244L, armv7.sizeBytes)
+        assertEquals(
+            "ec4f55df5f302ddcb92ebeae5d72f5a9155c2c0046e5b1136e9be2f7005128fe",
+            armv7.sha256,
+        )
+    }
+
+    @Test
+    fun fullBootstrapExtractsConfiguresResolvConfDirsAndCleansUpArchive() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val filesDir = tempFolder.newFolder("files")
+        val tarGzBytes = createMinimalAlpineTarGz()
+        val sha256 = Sha256Verifier.computeSha256(ByteArrayInputStream(tarGzBytes))
+
+        val spec = AlpineReleaseSpec(
+            version = "3.21.10",
+            androidAbi = "arm64-v8a",
+            alpineArch = "aarch64",
+            url = "https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/aarch64/alpine-minirootfs-3.21.10-aarch64.tar.gz",
+            sizeBytes = tarGzBytes.size.toLong(),
+            sha256 = sha256,
+        )
+
+        val fakeDownloader = object : HttpsDownloader {
+            override suspend fun downloadVerified(
+                url: String,
+                destinationFile: File,
+                expectedSha256: String,
+                maxBytes: Long,
+                onProgress: (DownloadProgress) -> Unit,
+            ): File {
+                destinationFile.writeBytes(tarGzBytes)
+                onProgress(DownloadProgress(tarGzBytes.size.toLong(), tarGzBytes.size.toLong()))
+                Sha256Verifier.verifyOrThrow(destinationFile, expectedSha256, deleteOnFailure = true)
+                return destinationFile
+            }
+        }
+
+        val manager = AlpineBootstrapManager(
+            filesDir = filesDir,
+            downloader = fakeDownloader,
+            dispatcher = dispatcher,
+        )
+
+        val states = manager.bootstrap(spec).toList()
+
+        assertTrue(states.first() is BootstrapState.Idle)
+        assertTrue(states.any { it is BootstrapState.Downloading })
+        assertTrue(states.any { it is BootstrapState.Verifying })
+        assertTrue(states.any { it is BootstrapState.Extracting })
+        assertTrue(states.any { it is BootstrapState.Configuring })
+
+        val finalState = states.last()
+        assertTrue("Expected Ready state, got $finalState", finalState is BootstrapState.Ready)
+        val ready = finalState as BootstrapState.Ready
+        assertEquals(manager.rootfsDir, ready.rootfsDir)
+        assertTrue(manager.isBootstrapped(spec))
+
+        // Verify resolv.conf content
+        val resolvConf = File(ready.rootfsDir, "etc/resolv.conf")
+        assertTrue(resolvConf.isFile)
+        assertEquals("nameserver 9.9.9.9\nnameserver 1.1.1.1\n", resolvConf.readText(Charsets.UTF_8))
+
+        // Verify required rootfs directories
+        assertTrue(File(ready.rootfsDir, "tmp").isDirectory)
+        assertTrue(File(ready.rootfsDir, "root").isDirectory)
+        assertTrue(File(ready.rootfsDir, "work").isDirectory)
+        assertTrue(File(ready.rootfsDir, "bin/busybox").isFile)
+
+        // Verify downloaded archive and staging directory are cleaned up
+        val archiveFile = File(filesDir, "alpine-minirootfs-3.21.10-aarch64.tar.gz")
+        assertFalse("Archive tarball must be deleted after extraction", archiveFile.exists())
+        assertFalse("Staging dir must not remain after promotion", File(filesDir, "rootfs.tmp").exists())
+    }
+
+    @Test
+    fun sha256MismatchFailsBootstrapAndCleansUpCorruptedArchiveAndStaging() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val filesDir = tempFolder.newFolder("files-bad")
+        val corruptedBytes = "not-a-valid-alpine-archive".toByteArray(Charsets.UTF_8)
+
+        val spec = AlpineReleaseSpec(
+            version = "3.21.10",
+            androidAbi = "arm64-v8a",
+            alpineArch = "aarch64",
+            url = "https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/aarch64/alpine-minirootfs-3.21.10-aarch64.tar.gz",
+            sizeBytes = corruptedBytes.size.toLong(),
+            sha256 = "0".repeat(64),
+        )
+
+        // Deliberately return the unverified file to test AlpineBootstrapManager's defense-in-depth check.
+        val unverifiedDownloader = object : HttpsDownloader {
+            override suspend fun downloadVerified(
+                url: String,
+                destinationFile: File,
+                expectedSha256: String,
+                maxBytes: Long,
+                onProgress: (DownloadProgress) -> Unit,
+            ): File {
+                destinationFile.writeBytes(corruptedBytes)
+                return destinationFile
+            }
+        }
+
+        val manager = AlpineBootstrapManager(
+            filesDir = filesDir,
+            downloader = unverifiedDownloader,
+            dispatcher = dispatcher,
+        )
+
+        val states = manager.bootstrap(spec).toList()
+        val lastState = states.last()
+
+        assertTrue("Expected Failed state, got $lastState", lastState is BootstrapState.Failed)
+        assertTrue((lastState as BootstrapState.Failed).cause is ChecksumMismatchException)
+        assertFalse(manager.isBootstrapped(spec))
+        assertFalse(File(filesDir, "alpine-minirootfs-3.21.10-aarch64.tar.gz").exists())
+        assertFalse(File(filesDir, "rootfs").exists())
+        assertFalse(File(filesDir, "rootfs.tmp").exists())
+    }
+
+    private fun createMinimalAlpineTarGz(): ByteArray {
+        val out = ByteArrayOutputStream()
+        GZIPOutputStream(out).use { gzip ->
+            TarArchiveOutputStream(gzip).use { tar ->
+                tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
+
+                val binDir = TarArchiveEntry("./bin/", TarConstants.LF_DIR)
+                binDir.mode = 0b111_101_101
+                tar.putArchiveEntry(binDir)
+                tar.closeArchiveEntry()
+
+                val busyboxBytes = "#!/bin/sh\necho ok\n".toByteArray(Charsets.UTF_8)
+                val busybox = TarArchiveEntry("./bin/busybox", TarConstants.LF_NORMAL)
+                busybox.size = busyboxBytes.size.toLong()
+                busybox.mode = 0b111_101_101
+                tar.putArchiveEntry(busybox)
+                tar.write(busyboxBytes)
+                tar.closeArchiveEntry()
+
+                val shLink = TarArchiveEntry("./bin/sh", TarConstants.LF_SYMLINK)
+                shLink.linkName = "busybox"
+                tar.putArchiveEntry(shLink)
+                tar.closeArchiveEntry()
+
+                tar.finish()
+            }
+        }
+        return out.toByteArray()
+    }
+}
