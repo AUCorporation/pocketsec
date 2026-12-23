@@ -20,11 +20,17 @@
     <string name="action_copy">Copy</string>
     <string name="action_save_log">Save Log</string>
     <string name="action_clear">Clear</string>
+    <string name="action_close">Close</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_share">Share</string>
+    <string name="action_send">Send</string>
+    <string name="action_restart">Restart</string>
     <string name="action_search">Search</string>
     <string name="badge_root">ROOT</string>
     <string name="badge_high">HIGH</string>
     <string name="badge_low_ram">Low-RAM Mode</string>
     <string name="format_size_mb">%.1f MB</string>
+    <string name="format_size_kb">%.1f KB</string>
     <string name="format_ram_gb">%.1f GB</string>
 
     <!-- My Tools Screen -->
@@ -56,15 +62,28 @@
     <string name="alpine_status_configuring">Configuring environment…</string>
     <string name="alpine_status_failed">Failed: %1$s</string>
 
-    <!-- Terminal Placeholder -->
-    <string name="terminal_placeholder_title">Interactive Terminal</string>
-    <string name="terminal_placeholder_body">The lightweight interactive shell with a bounded ring buffer and quick-key bar arrives in Phase 4.</string>
-    <string name="terminal_runtime_label">Runtime Status</string>
-    <string name="terminal_runtime_ready">Alpine runtime ready</string>
-    <string name="terminal_runtime_missing">Alpine runtime not installed</string>
-    <string name="terminal_mode_label">Execution Mode</string>
-    <string name="terminal_mode_proot">Proot (No Root)</string>
-    <string name="terminal_mode_root">Root (su / chroot)</string>
+    <!-- Interactive Terminal -->
+    <string name="terminal_setup_title">Alpine Runtime Required</string>
+    <string name="terminal_setup_body">Install the lightweight Alpine Linux runtime to open an interactive /bin/sh session.</string>
+    <string name="terminal_open_system_button">Open Logs &amp; System</string>
+    <string name="terminal_status_running">Running (%1$s)</string>
+    <string name="terminal_status_stopped">Stopped (%1$s)</string>
+    <string name="terminal_mode_proot">Proot</string>
+    <string name="terminal_mode_root">Root</string>
+    <string name="terminal_dropped_lines">%1$d earlier line(s) evicted by ring buffer.</string>
+    <string name="terminal_input_placeholder">Enter command…</string>
+    <string name="terminal_empty_output">Shell ready. Type a command below or use the quick-key bar.</string>
+    <string name="terminal_key_ctrl">CTRL</string>
+    <string name="terminal_key_ctrl_c">^C</string>
+    <string name="terminal_key_ctrl_d">^D</string>
+    <string name="terminal_key_ctrl_l">^L</string>
+    <string name="terminal_key_tab">TAB</string>
+    <string name="terminal_key_pipe">|</string>
+    <string name="terminal_key_dash">-</string>
+    <string name="terminal_key_slash">/</string>
+    <string name="terminal_key_esc">ESC</string>
+    <string name="terminal_key_up">↑</string>
+    <string name="terminal_key_down">↓</string>
 
     <!-- Logs & System Screen -->
     <string name="system_section_appearance">Appearance</string>
@@ -89,9 +108,27 @@
     <string name="system_low_ram_note">Device has 4 GB RAM or less. Low-RAM advisories are enabled for high-impact flags.</string>
     <string name="system_ram_standard">Standard memory profile</string>
 
+    <string name="system_section_storage">Storage Breakdown</string>
+    <string name="system_storage_rootfs">Alpine Rootfs</string>
+    <string name="system_storage_modules">Installed Modules</string>
+    <string name="system_storage_wordlists">Wordlists</string>
+    <string name="system_storage_logs">Saved Logs</string>
+    <string name="system_storage_per_module">Per-Module Breakdown</string>
+    <string name="system_reset_alpine_button">Reset Alpine Environment</string>
+    <string name="system_reset_dialog_title">Reset Alpine Environment?</string>
+    <string name="system_reset_dialog_body">This will delete the Alpine Linux rootfs and all installed tools and wordlists. Saved scan logs will be kept.</string>
+    <string name="system_reset_dialog_confirm">Reset Environment</string>
+
     <string name="system_section_logs">Saved Logs</string>
-    <string name="system_logs_count">%1$d saved scan log(s)</string>
-    <string name="system_logs_phase4_note">Full log viewer and per-module storage breakdown arrive in Phase 4.</string>
+    <string name="system_logs_empty">No saved scan or terminal logs yet.</string>
+    <string name="system_logs_clear_all">Clear All</string>
+    <string name="system_logs_delete_title">Delete Log?</string>
+    <string name="system_logs_delete_body">Permanently delete %1$s?</string>
+    <string name="system_logs_clear_title">Clear All Logs?</string>
+    <string name="system_logs_clear_body">Permanently delete all %1$d saved log file(s)?</string>
+    <string name="system_log_preview_truncated">Preview truncated (max 128 KB / 1,500 lines).</string>
+    <string name="system_log_preview_error">Failed to load log preview: %1$s</string>
+    <string name="system_log_share_error">Unable to share log: %1$s</string>
 
     <!-- Root Confirmation Dialog -->
     <string name="root_dialog_title">Enable Root Mode?</string>
@@ -128,5 +165,9 @@
     <string name="op_module_install_failed">Failed to install %1$s: %2$s</string>
     <string name="op_module_uninstall_failed">Failed to uninstall %1$s: %2$s</string>
     <string name="op_root_downgraded">No su binary detected. Execution mode reset to Proot.</string>
+    <string name="op_alpine_reset_done">Alpine environment has been reset.</string>
+    <string name="op_alpine_reset_failed">Failed to reset Alpine environment: %1$s</string>
+    <string name="op_log_deleted">Deleted log: %1$s</string>
+    <string name="op_logs_cleared">Deleted %1$s saved log(s).</string>
     <string name="store_operation_failed">Operation failed: %1$s</string>
 </resources>

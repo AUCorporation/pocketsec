@@ -1,0 +1,451 @@
+package com.aucorp.pocketsec.ui.screens.terminal
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.Clear
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aucorp.pocketsec.R
+import com.aucorp.pocketsec.core.ExecutionMode
+import com.aucorp.pocketsec.core.execution.StreamType
+import com.aucorp.pocketsec.core.execution.TerminalSessionManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+/**
+ * Interactive Alpine `/bin/sh` terminal backed by a bounded ring buffer and quick-key bar.
+ */
+@Composable
+fun TerminalScreen(
+    terminalSessionManager: TerminalSessionManager,
+    isRootfsReady: Boolean,
+    snackbarHostState: SnackbarHostState,
+    onInstallAlpine: () -> Unit,
+    onOpenLogsAndSystem: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (!isRootfsReady) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_terminal),
+                contentDescription = null,
+                modifier = Modifier.size(48.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = stringResource(R.string.terminal_setup_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = stringResource(R.string.terminal_setup_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Button(onClick = onInstallAlpine) {
+                        Text(text = stringResource(R.string.alpine_install_button))
+                    }
+                    OutlinedButton(onClick = onOpenLogsAndSystem) {
+                        Text(text = stringResource(R.string.terminal_open_system_button))
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val state by terminalSessionManager.state.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+
+    var inputText by remember { mutableStateOf("") }
+    var ctrlActive by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isRootfsReady) {
+        if (isRootfsReady) {
+            terminalSessionManager.startIfNeeded()
+        }
+    }
+
+    // Auto-scroll to bottom when new lines arrive and the user is near the end.
+    LaunchedEffect(state.lines.size) {
+        if (state.lines.isNotEmpty()) {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            val nearBottom = lastVisible >= state.lines.size - 5
+            if (nearBottom) {
+                listState.scrollToItem(state.lines.lastIndex)
+            }
+        }
+    }
+
+    fun submitInput() {
+        val raw = inputText
+        if (ctrlActive && raw.length == 1) {
+            ctrlActive = false
+            inputText = ""
+            when (raw.lowercase()) {
+                "c" -> terminalSessionManager.sendControlC()
+                "d" -> terminalSessionManager.sendEof()
+                "l" -> terminalSessionManager.clearOutput()
+                else -> terminalSessionManager.sendCommand(raw)
+            }
+            return
+        }
+        ctrlActive = false
+        inputText = ""
+        terminalSessionManager.sendCommand(raw)
+    }
+
+    val modeLabel = when (state.executionMode) {
+        ExecutionMode.PROOT -> stringResource(R.string.terminal_mode_proot)
+        ExecutionMode.ROOT -> stringResource(R.string.terminal_mode_root)
+    }
+    val statusText = if (state.isRunning) {
+        stringResource(R.string.terminal_status_running, modeLabel)
+    } else {
+        stringResource(R.string.terminal_status_stopped, modeLabel)
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // Compact status + session actions header
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = if (state.isRunning) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+                contentColor = if (state.isRunning) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            ) {
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { terminalSessionManager.restart() }) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = stringResource(R.string.action_restart),
+                    )
+                }
+                IconButton(onClick = { terminalSessionManager.clearOutput() }) {
+                    Icon(
+                        imageVector = Icons.Outlined.Clear,
+                        contentDescription = stringResource(R.string.action_clear),
+                    )
+                }
+                IconButton(
+                    enabled = state.lines.isNotEmpty(),
+                    onClick = {
+                        scope.launch {
+                            try {
+                                val saved = terminalSessionManager.saveLog()
+                                snackbarHostState.showSnackbar(
+                                    context.getString(R.string.form_log_saved, saved.name)
+                                )
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: Exception) {
+                                snackbarHostState.showSnackbar(
+                                    context.getString(R.string.form_log_save_failed)
+                                )
+                            }
+                        }
+                    },
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_save),
+                        contentDescription = stringResource(R.string.action_save_log),
+                    )
+                }
+            }
+        }
+
+        if (state.totalDroppedLines > 0L) {
+            Text(
+                text = stringResource(R.string.terminal_dropped_lines, state.totalDroppedLines.toInt()),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        // Bounded output viewport
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            shape = MaterialTheme.shapes.small,
+            tonalElevation = 1.dp,
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        ) {
+            if (state.lines.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.terminal_empty_output),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(12.dp),
+                )
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    items(
+                        items = state.lines,
+                        key = { line -> line.sequenceId },
+                    ) { line ->
+                        val color = when (line.stream) {
+                            StreamType.STDERR -> MaterialTheme.colorScheme.error
+                            StreamType.SYSTEM -> MaterialTheme.colorScheme.primary
+                            StreamType.STDOUT -> MaterialTheme.colorScheme.onSurface
+                        }
+                        Text(
+                            text = line.text,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                            ),
+                            color = color,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Single-row quick-key bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilterChip(
+                selected = ctrlActive,
+                onClick = { ctrlActive = !ctrlActive },
+                label = {
+                    Text(
+                        text = stringResource(R.string.terminal_key_ctrl),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                },
+            )
+            if (ctrlActive) {
+                SuggestionChip(
+                    onClick = {
+                        ctrlActive = false
+                        terminalSessionManager.sendControlC()
+                    },
+                    label = { Text(stringResource(R.string.terminal_key_ctrl_c)) },
+                )
+                SuggestionChip(
+                    onClick = {
+                        ctrlActive = false
+                        terminalSessionManager.sendEof()
+                    },
+                    label = { Text(stringResource(R.string.terminal_key_ctrl_d)) },
+                )
+                SuggestionChip(
+                    onClick = {
+                        ctrlActive = false
+                        terminalSessionManager.clearOutput()
+                    },
+                    label = { Text(stringResource(R.string.terminal_key_ctrl_l)) },
+                )
+            }
+            QuickKeyChip(
+                label = stringResource(R.string.terminal_key_tab),
+                onClick = { inputText += "\t" },
+            )
+            QuickKeyChip(
+                label = stringResource(R.string.terminal_key_pipe),
+                onClick = { inputText += "|" },
+            )
+            QuickKeyChip(
+                label = stringResource(R.string.terminal_key_dash),
+                onClick = { inputText += "-" },
+            )
+            QuickKeyChip(
+                label = stringResource(R.string.terminal_key_slash),
+                onClick = { inputText += "/" },
+            )
+            QuickKeyChip(
+                label = stringResource(R.string.terminal_key_esc),
+                onClick = { ctrlActive = false },
+            )
+            QuickKeyChip(
+                label = stringResource(R.string.terminal_key_up),
+                onClick = { inputText = terminalSessionManager.navigateHistoryUp(inputText) },
+            )
+            QuickKeyChip(
+                label = stringResource(R.string.terminal_key_down),
+                onClick = { inputText = terminalSessionManager.navigateHistoryDown() },
+            )
+        }
+
+        // Single-line command input row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = inputText,
+                onValueChange = { updated ->
+                    if (ctrlActive && updated.length == 1) {
+                        val lower = updated.lowercase()
+                        when (lower) {
+                            "c" -> {
+                                ctrlActive = false
+                                inputText = ""
+                                terminalSessionManager.sendControlC()
+                                return@OutlinedTextField
+                            }
+                            "d" -> {
+                                ctrlActive = false
+                                inputText = ""
+                                terminalSessionManager.sendEof()
+                                return@OutlinedTextField
+                            }
+                            "l" -> {
+                                ctrlActive = false
+                                inputText = ""
+                                terminalSessionManager.clearOutput()
+                                return@OutlinedTextField
+                            }
+                        }
+                    }
+                    inputText = updated
+                },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                ),
+                placeholder = {
+                    Text(
+                        text = stringResource(R.string.terminal_input_placeholder),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontFamily = FontFamily.Monospace,
+                        ),
+                    )
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { submitInput() }),
+            )
+            FilledTonalIconButton(onClick = { submitInput() }) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.Send,
+                    contentDescription = stringResource(R.string.action_send),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(0.dp))
+    }
+}
+
+@Composable
+private fun QuickKeyChip(
+    label: String,
+    onClick: () -> Unit,
+) {
+    SuggestionChip(
+        onClick = onClick,
+        label = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                ),
+            )
+        },
+    )
+}

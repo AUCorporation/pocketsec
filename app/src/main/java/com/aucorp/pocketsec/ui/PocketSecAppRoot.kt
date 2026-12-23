@@ -25,7 +25,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,7 +52,7 @@ import com.aucorp.pocketsec.ui.screens.mytools.MyToolsScreen
 import com.aucorp.pocketsec.ui.screens.store.StoreModuleItem
 import com.aucorp.pocketsec.ui.screens.store.StoreScreen
 import com.aucorp.pocketsec.ui.screens.system.LogsAndSystemScreen
-import com.aucorp.pocketsec.ui.screens.terminal.TerminalPlaceholderScreen
+import com.aucorp.pocketsec.ui.screens.terminal.TerminalScreen
 import com.aucorp.pocketsec.ui.theme.PocketSecTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -73,6 +72,8 @@ fun PocketSecAppRoot(container: AppContainer) {
     val isRootfsReady by container.isRootfsReady.collectAsStateWithLifecycle()
     val installedModuleIds by container.installedModuleIds.collectAsStateWithLifecycle()
     val busyModuleIds by container.busyModuleIds.collectAsStateWithLifecycle()
+    val savedLogs by container.savedLogs.collectAsStateWithLifecycle()
+    val storageBreakdown by container.storageBreakdown.collectAsStateWithLifecycle()
 
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -87,7 +88,6 @@ fun PocketSecAppRoot(container: AppContainer) {
     var showRootConfirmDialog by remember { mutableStateOf(false) }
 
     var catalogEntries by remember { mutableStateOf<List<Pair<CatalogIndexEntry, Boolean>>>(emptyList()) }
-    var savedLogsCount by remember { mutableIntStateOf(0) }
 
     val catalogItems = remember(catalogEntries, installedModuleIds) {
         catalogEntries.map { (entry, hasHighImpact) ->
@@ -99,14 +99,13 @@ fun PocketSecAppRoot(container: AppContainer) {
         }
     }
 
-    // Load static catalog index + saved logs count on IO once at start.
+    // Load static catalog index on IO once at start.
     LaunchedEffect(Unit) {
         container.refreshRuntimeState()
         val loaded = try {
             withContext(Dispatchers.IO) {
-                val logsCount = container.outputArchiver.listArchivedLogs().size
                 val index = container.catalogRepository.loadIndex()
-                val entries = index.modules.map { entry ->
+                index.modules.map { entry ->
                     val hasHighImpact = try {
                         container.catalogRepository.loadManifest(entry.id)
                             .parameters
@@ -118,7 +117,6 @@ fun PocketSecAppRoot(container: AppContainer) {
                     }
                     entry to hasHighImpact
                 }
-                entries to logsCount
             }
         } catch (ce: CancellationException) {
             throw ce
@@ -129,10 +127,16 @@ fun PocketSecAppRoot(container: AppContainer) {
                     e.message ?: e::class.java.simpleName,
                 )
             )
-            emptyList<Pair<CatalogIndexEntry, Boolean>>() to 0
+            emptyList()
         }
-        catalogEntries = loaded.first
-        savedLogsCount = loaded.second
+        catalogEntries = loaded
+    }
+
+    // Refresh logs and storage breakdown whenever user navigates to Logs & System.
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == PocketSecTab.LOGS_AND_SYSTEM) {
+            container.refreshLogsAndStorage()
+        }
     }
 
     // Surface app-scoped runtime operation outcomes as localized Snackbars.
@@ -161,6 +165,14 @@ fun PocketSecAppRoot(container: AppContainer) {
                     )
                 RuntimeOperationEventType.ROOT_DOWNGRADED_TO_PROOT ->
                     context.getString(R.string.op_root_downgraded)
+                RuntimeOperationEventType.ALPINE_RESET_DONE ->
+                    context.getString(R.string.op_alpine_reset_done)
+                RuntimeOperationEventType.ALPINE_RESET_FAILED ->
+                    context.getString(R.string.op_alpine_reset_failed, event.detail.orEmpty())
+                RuntimeOperationEventType.LOG_DELETED ->
+                    context.getString(R.string.op_log_deleted, event.detail.orEmpty())
+                RuntimeOperationEventType.LOGS_CLEARED ->
+                    context.getString(R.string.op_logs_cleared, event.detail.orEmpty())
             }
             snackbarHostState.showSnackbar(message)
         }
@@ -278,19 +290,7 @@ fun PocketSecAppRoot(container: AppContainer) {
                         outputArchiver = container.outputArchiver,
                         snackbarHostState = snackbarHostState,
                         onLockedRootRowClick = { _ -> showRootRequiredSnackbar() },
-                        onLogSaved = {
-                            scope.launch {
-                                savedLogsCount = try {
-                                    withContext(Dispatchers.IO) {
-                                        container.outputArchiver.listArchivedLogs().size
-                                    }
-                                } catch (ce: CancellationException) {
-                                    throw ce
-                                } catch (_: Exception) {
-                                    savedLogsCount
-                                }
-                            }
-                        },
+                        onLogSaved = { container.refreshLogsAndStorage() },
                         onBack = { openedToolId = null },
                     )
                 }
@@ -396,20 +396,29 @@ fun PocketSecAppRoot(container: AppContainer) {
                             onUninstallModule = { uninstallModule(it) },
                             onOpenTool = { openedToolId = it },
                         )
-                        PocketSecTab.TERMINAL -> TerminalPlaceholderScreen(
+                        PocketSecTab.TERMINAL -> TerminalScreen(
+                            terminalSessionManager = container.terminalSessionManager,
                             isRootfsReady = isRootfsReady,
-                            executionMode = settings.executionMode,
+                            snackbarHostState = snackbarHostState,
+                            onInstallAlpine = { container.startAlpineBootstrap(forceReinstall = false) },
+                            onOpenLogsAndSystem = { selectedTabName = PocketSecTab.LOGS_AND_SYSTEM.name },
                         )
                         PocketSecTab.LOGS_AND_SYSTEM -> LogsAndSystemScreen(
                             settings = settings,
                             deviceProfile = container.deviceProfile,
                             isRootfsReady = isRootfsReady,
                             bootstrapState = bootstrapState,
-                            savedLogsCount = savedLogsCount,
+                            storageBreakdown = storageBreakdown,
+                            savedLogs = savedLogs,
+                            outputArchiver = container.outputArchiver,
+                            snackbarHostState = snackbarHostState,
                             onThemeModeChanged = { container.settingsRepository.setThemeMode(it) },
                             onAmoledChanged = { container.settingsRepository.setAmoledPureBlack(it) },
                             onExecutionModeChanged = { container.settingsRepository.setExecutionMode(it) },
                             onBootstrapAlpine = { force -> container.startAlpineBootstrap(forceReinstall = force) },
+                            onResetAlpine = { container.resetAlpineEnvironment() },
+                            onDeleteLog = { fileName -> container.deleteSavedLog(fileName) },
+                            onClearAllLogs = { container.clearAllSavedLogs() },
                         )
                     }
                 }
