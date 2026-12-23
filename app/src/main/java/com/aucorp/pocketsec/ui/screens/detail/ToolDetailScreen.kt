@@ -1,0 +1,544 @@
+package com.aucorp.pocketsec.ui.screens.detail
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import com.aucorp.pocketsec.R
+import com.aucorp.pocketsec.core.ExecutionConfig
+import com.aucorp.pocketsec.core.ExecutionMode
+import com.aucorp.pocketsec.core.execution.ExecutionBackend
+import com.aucorp.pocketsec.core.execution.ExecutionEvent
+import com.aucorp.pocketsec.core.execution.LogArchiveFormat
+import com.aucorp.pocketsec.core.execution.LogLine
+import com.aucorp.pocketsec.core.execution.OutputArchiver
+import com.aucorp.pocketsec.core.execution.RingBufferLogStore
+import com.aucorp.pocketsec.core.execution.StreamType
+import com.aucorp.pocketsec.domain.CommandBuildException
+import com.aucorp.pocketsec.domain.SafeCommandBuilder
+import com.aucorp.pocketsec.domain.model.OutputTip
+import com.aucorp.pocketsec.domain.model.OutputTipLevel
+import com.aucorp.pocketsec.domain.model.ToolManifest
+import com.aucorp.pocketsec.ui.form.DynamicManifestForm
+import com.aucorp.pocketsec.ui.form.FormEffect
+import com.aucorp.pocketsec.ui.form.ToolFormStateReducer
+import com.aucorp.pocketsec.ui.markdown.LightweightMarkdownParser
+import com.aucorp.pocketsec.ui.markdown.LightweightMarkdownView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * 3-tab Tool Detail screen hosting the dynamic form (`Run`), offline Markdown guide (`Quick Guide`),
+ * and beginner-friendly token reference (`Output Tips`).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ToolDetailScreen(
+    manifest: ToolManifest,
+    guideMarkdown: String,
+    executionMode: ExecutionMode,
+    isLowRamDevice: Boolean,
+    isRootfsReady: Boolean,
+    rootfsDir: File,
+    executionBackend: ExecutionBackend,
+    outputArchiver: OutputArchiver,
+    snackbarHostState: SnackbarHostState,
+    onLockedRootRowClick: (String) -> Unit,
+    onLogSaved: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BackHandler(onBack = onBack)
+
+    val scope = rememberCoroutineScope()
+    val clipboardManager = LocalClipboardManager.current
+    val reducer = remember { ToolFormStateReducer(SafeCommandBuilder) }
+
+    var selectedTabIndex by remember { mutableIntStateOf(0) }
+    var formState by remember(manifest.id) {
+        mutableStateOf(
+            reducer.initialState(
+                manifest = manifest,
+                executionMode = executionMode,
+                isLowRamDevice = isLowRamDevice,
+            )
+        )
+    }
+
+    // Automatically sync execution mode changes (e.g. ROOT -> PROOT clears locked toggles).
+    LaunchedEffect(executionMode) {
+        formState = reducer.onExecutionModeChanged(formState, executionMode).state
+    }
+
+    val logStore = remember(manifest.id) { RingBufferLogStore(maxLines = RingBufferLogStore.DEFAULT_MAX_LINES) }
+    var outputLines by remember(manifest.id) { mutableStateOf<List<LogLine>>(emptyList()) }
+    var runningJob by remember(manifest.id) { mutableStateOf<Job?>(null) }
+
+    val parsedGuideBlocks = remember(guideMarkdown) {
+        LightweightMarkdownParser.parse(guideMarkdown)
+    }
+
+    DisposableEffect(manifest.id) {
+        onDispose {
+            runningJob?.cancel()
+            executionBackend.cancelAll()
+        }
+    }
+
+    val runtimeRequiredMsg = stringResource(R.string.form_runtime_required)
+    val commandCopiedMsg = stringResource(R.string.form_command_copied)
+    val logSaveFailedMsg = stringResource(R.string.form_log_save_failed)
+
+    fun startExecution() {
+        if (!isRootfsReady) {
+            scope.launch { snackbarHostState.showSnackbar(runtimeRequiredMsg) }
+            return
+        }
+        val validatedArgv = try {
+            // Re-validate strictly through SafeCommandBuilder on every Run click.
+            SafeCommandBuilder.build(manifest, formState.values, executionMode)
+        } catch (exception: CommandBuildException) {
+            scope.launch {
+                snackbarHostState.showSnackbar(exception.message ?: runtimeRequiredMsg)
+            }
+            return
+        }
+
+        runningJob?.cancel()
+        logStore.clear()
+        outputLines = emptyList()
+
+        runningJob = scope.launch {
+            val config = ExecutionConfig(
+                mode = executionMode,
+                workingDirectory = ExecutionConfig.DEFAULT_WORKING_DIRECTORY,
+                rootfsPath = withContext(Dispatchers.IO) { rootfsDir.canonicalPath },
+            )
+            try {
+                executionBackend.execute(validatedArgv, config, logStore).collect { event ->
+                    when (event) {
+                        is ExecutionEvent.Output -> {
+                            outputLines = logStore.snapshot()
+                        }
+                        is ExecutionEvent.Exited -> {
+                            logStore.append(
+                                LogLine(
+                                    timestampMs = System.currentTimeMillis(),
+                                    stream = StreamType.SYSTEM,
+                                    text = "Process exited with code ${event.exitCode}.",
+                                )
+                            )
+                            outputLines = logStore.snapshot()
+                        }
+                    }
+                }
+            } catch (throwable: Throwable) {
+                if (throwable is kotlinx.coroutines.CancellationException) throw throwable
+                logStore.append(
+                    LogLine(
+                        timestampMs = System.currentTimeMillis(),
+                        stream = StreamType.STDERR,
+                        text = throwable.message ?: "Execution failed.",
+                    )
+                )
+                outputLines = logStore.snapshot()
+            } finally {
+                runningJob = null
+            }
+        }
+    }
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = { Text(text = manifest.name) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back),
+                        )
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            PrimaryTabRow(selectedTabIndex = selectedTabIndex) {
+                Tab(
+                    selected = selectedTabIndex == 0,
+                    onClick = { selectedTabIndex = 0 },
+                    text = { Text(text = stringResource(R.string.tool_tab_run)) },
+                )
+                Tab(
+                    selected = selectedTabIndex == 1,
+                    onClick = { selectedTabIndex = 1 },
+                    text = { Text(text = stringResource(R.string.tool_tab_guide)) },
+                )
+                Tab(
+                    selected = selectedTabIndex == 2,
+                    onClick = { selectedTabIndex = 2 },
+                    text = { Text(text = stringResource(R.string.tool_tab_tips)) },
+                )
+            }
+
+            when (selectedTabIndex) {
+                0 -> {
+                    // Single outer LazyColumn avoids nested vertical scroll crashes.
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        item(key = "dynamic_form") {
+                            DynamicManifestForm(
+                                state = formState,
+                                onToggleChanged = { paramId, enabled ->
+                                    val result = reducer.onToggleChanged(formState, paramId, enabled)
+                                    formState = result.state
+                                    result.effects.forEach { effect ->
+                                        if (effect is FormEffect.ShowRootRequiredSnackbar) {
+                                            onLockedRootRowClick(effect.parameterLabel)
+                                        }
+                                    }
+                                },
+                                onTextChanged = { paramId, text ->
+                                    val result = reducer.onTextChanged(formState, paramId, text)
+                                    formState = result.state
+                                    result.effects.forEach { effect ->
+                                        if (effect is FormEffect.ShowRootRequiredSnackbar) {
+                                            onLockedRootRowClick(effect.parameterLabel)
+                                        }
+                                    }
+                                },
+                                onSelectChanged = { paramId, option ->
+                                    val result = reducer.onSelectChanged(formState, paramId, option)
+                                    formState = result.state
+                                    result.effects.forEach { effect ->
+                                        if (effect is FormEffect.ShowRootRequiredSnackbar) {
+                                            onLockedRootRowClick(effect.parameterLabel)
+                                        }
+                                    }
+                                },
+                                onLockedRootRowClick = onLockedRootRowClick,
+                                onCopyCommand = { cmd ->
+                                    clipboardManager.setText(AnnotatedString(cmd))
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(commandCopiedMsg)
+                                    }
+                                },
+                            )
+                        }
+
+                        item(key = "run_controls") {
+                            val isRunning = runningJob?.isActive == true
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (isRunning) {
+                                    Button(
+                                        onClick = {
+                                            runningJob?.cancel()
+                                            executionBackend.cancelAll()
+                                        },
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_stop),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(text = stringResource(R.string.action_stop))
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = { startExecution() },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.PlayArrow,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(text = stringResource(R.string.action_run))
+                                    }
+                                }
+
+                                if (outputLines.isNotEmpty()) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                val snapshot = outputLines
+                                                val fileName = "${manifest.id}_${System.currentTimeMillis()}"
+                                                val savedFile = runCatching {
+                                                    withContext(Dispatchers.IO) {
+                                                        outputArchiver.archiveLines(
+                                                            baseName = fileName,
+                                                            lines = snapshot,
+                                                            format = LogArchiveFormat.TXT,
+                                                        )
+                                                    }
+                                                }.getOrNull()
+                                                if (savedFile != null) {
+                                                    onLogSaved()
+                                                    snackbarHostState.showSnackbar(
+                                                        "Log saved: ${savedFile.name}"
+                                                    )
+                                                } else {
+                                                    snackbarHostState.showSnackbar(logSaveFailedMsg)
+                                                }
+                                            }
+                                        },
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_save),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(text = stringResource(R.string.action_save_log))
+                                    }
+                                }
+                            }
+                        }
+
+                        item(key = "output_header") {
+                            Text(
+                                text = stringResource(R.string.form_output_label),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+
+                        if (outputLines.isEmpty()) {
+                            item(key = "output_empty") {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = MaterialTheme.shapes.small,
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.form_output_empty),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(12.dp),
+                                    )
+                                }
+                            }
+                        } else {
+                            itemsIndexed(
+                                items = outputLines,
+                                key = { index, line -> "${line.timestampMs}_$index" },
+                            ) { _, line ->
+                                val lineColor = when (line.stream) {
+                                    StreamType.STDERR -> MaterialTheme.colorScheme.error
+                                    StreamType.SYSTEM -> MaterialTheme.colorScheme.primary
+                                    StreamType.STDOUT -> MaterialTheme.colorScheme.onSurface
+                                }
+                                Text(
+                                    text = line.text,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                    ),
+                                    color = lineColor,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                1 -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (manifest.presets.isNotEmpty()) {
+                            item(key = "presets_header") {
+                                Text(
+                                    text = stringResource(R.string.guide_presets_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                            }
+                            items(manifest.presets, key = { it.id }) { preset ->
+                                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = preset.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                        )
+                                        if (!preset.description.isNullOrBlank()) {
+                                            Text(
+                                                text = preset.description,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        FilledTonalButton(
+                                            onClick = {
+                                                val result = reducer.onApplyPreset(formState, preset)
+                                                formState = result.state
+                                                selectedTabIndex = 0
+                                                val firstRootEffect = result.effects
+                                                    .filterIsInstance<FormEffect.ShowRootRequiredSnackbar>()
+                                                    .firstOrNull()
+                                                if (firstRootEffect != null) {
+                                                    onLockedRootRowClick(firstRootEffect.parameterLabel)
+                                                } else {
+                                                    scope.launch {
+                                                        snackbarHostState.showSnackbar(
+                                                            "Loaded preset: ${preset.title}"
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                        ) {
+                                            Text(text = stringResource(R.string.guide_apply_preset))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item(key = "guide_header") {
+                            Text(
+                                text = stringResource(R.string.guide_content_title),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                        }
+                        item(key = "guide_body") {
+                            LightweightMarkdownView(blocks = parsedGuideBlocks)
+                        }
+                    }
+                }
+
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (manifest.outputTips.isEmpty()) {
+                            item(key = "tips_empty") {
+                                Text(
+                                    text = stringResource(R.string.tips_empty),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else {
+                            items(manifest.outputTips, key = { it.token }) { tip ->
+                                OutputTipCard(tip = tip)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OutputTipCard(tip: OutputTip) {
+    val containerColor = when (tip.level) {
+        OutputTipLevel.HIGHLIGHT -> MaterialTheme.colorScheme.primaryContainer
+        OutputTipLevel.WARNING -> MaterialTheme.colorScheme.tertiaryContainer
+        OutputTipLevel.INFO -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val contentColor = when (tip.level) {
+        OutputTipLevel.HIGHLIGHT -> MaterialTheme.colorScheme.onPrimaryContainer
+        OutputTipLevel.WARNING -> MaterialTheme.colorScheme.onTertiaryContainer
+        OutputTipLevel.INFO -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = containerColor,
+                contentColor = contentColor,
+            ) {
+                Text(
+                    text = tip.token,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = FontFamily.Monospace,
+                    ),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+            Text(
+                text = tip.meaning,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}

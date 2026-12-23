@@ -119,4 +119,9 @@
     <string name="guide_preset_applied">Loaded preset: %1$s</string>
     <string name="guide_content_title">Guide</string>
     <string name="tips_empty">No output tips provided for this module.</string>
+    <string name="detail_loading">Loading module…</string>
+    <string name="detail_load_error">Failed to load module: %1$s</string>
+    <string name="form_runtime_required">Install the Alpine runtime first before running this tool.</string>
+    <string name="form_execution_error">Execution error: %1$s</string>
+    <string name="store_operation_failed">Operation failed: %1$s</string>
 </resources>
