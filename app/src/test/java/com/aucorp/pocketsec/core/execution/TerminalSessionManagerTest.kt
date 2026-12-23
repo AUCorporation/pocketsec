@@ -77,10 +77,9 @@ class TerminalSessionManagerTest {
             assertEquals(0L, manager.state.value.totalDroppedLines)
 
             // Ctrl-C terminates long-running foreground command and cleanly restarts fresh /bin/sh.
-            manager.sendCommand("sleep 30")
+            manager.sendCommand("exec sleep 30")
             delay(120L)
             manager.sendControlC()
-            delay(150L)
             awaitCondition("Terminal should restart promptly after Ctrl-C") {
                 manager.state.value.isRunning && manager.hasLiveProcess()
             }
@@ -200,7 +199,7 @@ class TerminalSessionManagerTest {
             awaitCondition("Terminal did not start") { manager.state.value.isRunning }
 
             // Start a command that stops reading stdin, then saturate the stdin pipe (> 64 KB).
-            manager.sendCommand("sleep 30")
+            manager.sendCommand("exec sleep 30")
             delay(100L)
             val bigPayload = "echo " + "A".repeat(3_500)
             repeat(24) {
@@ -211,7 +210,6 @@ class TerminalSessionManagerTest {
             // sendControlC must never deadlock even with blocked stdin writes.
             withTimeout(4_000L) {
                 manager.sendControlC()
-                delay(150L)
                 awaitCondition("Terminal should recover cleanly after Ctrl-C on saturated stdin") {
                     manager.state.value.isRunning && manager.hasLiveProcess()
                 }

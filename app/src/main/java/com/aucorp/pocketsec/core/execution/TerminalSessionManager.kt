@@ -20,6 +20,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -62,9 +63,15 @@ class TerminalSessionManager(
         require(maxLineChars > 0) { "maxLineChars must be positive." }
     }
 
+    private class ActiveSession(
+        val process: Process,
+        val stdin: OutputStream,
+        val stdinLock: Any = Any(),
+        val stopRequested: AtomicBoolean = AtomicBoolean(false),
+    )
+
     private val logStore = RingBufferLogStore(maxLines = maxLines)
     private val sessionMutex = Mutex()
-    private val stdinLock = Any()
     private val historyLock = Any()
     private val dirty = AtomicBoolean(false)
 
@@ -73,10 +80,7 @@ class TerminalSessionManager(
     private var draftBeforeHistory: String = ""
 
     @Volatile
-    private var activeProcess: Process? = null
-
-    @Volatile
-    private var activeStdin: OutputStream? = null
+    private var activeSession: ActiveSession? = null
 
     private var sessionJob: Job? = null
 
@@ -141,22 +145,24 @@ class TerminalSessionManager(
         flushSnapshot()
 
         scope.launch(ioDispatcher) {
-            val stdin = activeStdin
-            val process = activeProcess
-            if (stdin == null || process?.isAlive != true) {
+            val session = activeSession
+            if (session == null || session.stopRequested.get() || !session.process.isAlive) {
                 appendSystemLine("Terminal session is not running. Restart the shell to execute commands.")
                 flushSnapshot()
                 return@launch
             }
             try {
-                synchronized(stdinLock) {
+                synchronized(session.stdinLock) {
+                    if (session.stopRequested.get() || !session.process.isAlive) return@synchronized
                     val payload = "$cleaned\n".toByteArray(Charsets.UTF_8)
-                    stdin.write(payload)
-                    stdin.flush()
+                    session.stdin.write(payload)
+                    session.stdin.flush()
                 }
             } catch (e: IOException) {
-                appendSystemLine("Failed to write command to terminal: ${e.message ?: "stream closed"}")
-                flushSnapshot()
+                if (!session.stopRequested.get()) {
+                    appendSystemLine("Failed to write command to terminal: ${e.message ?: "stream closed"}")
+                    flushSnapshot()
+                }
             }
         }
     }
@@ -187,9 +193,9 @@ class TerminalSessionManager(
         flushSnapshot()
 
         scope.launch(ioDispatcher) {
-            val stdin = activeStdin
-            if (stdin != null) {
-                runCatching { stdin.close() }
+            val session = activeSession
+            if (session != null && !session.stopRequested.get()) {
+                runCatching { session.stdin.close() }
             }
         }
     }
@@ -234,15 +240,11 @@ class TerminalSessionManager(
     }
 
     private fun preemptActiveProcess() {
-        val stdin = activeStdin
-        val process = activeProcess
-        if (stdin != null) {
-            runCatching { stdin.close() }
-        }
-        if (process != null) {
-            runCatching { process.destroy() }
-            closeStreamsQuietly(process)
-        }
+        val session = activeSession ?: return
+        session.stopRequested.set(true)
+        runCatching { session.stdin.close() }
+        runCatching { session.process.destroy() }
+        closeStreamsQuietly(session.process)
     }
 
     /**
@@ -280,7 +282,8 @@ class TerminalSessionManager(
         commandHistory.toList()
     }
 
-    internal fun hasLiveProcess(): Boolean = activeProcess?.isAlive == true
+    internal fun hasLiveProcess(): Boolean =
+        activeSession?.let { !it.stopRequested.get() && it.process.isAlive } == true
 
     private fun recordHistory(command: String) {
         synchronized(historyLock) {
@@ -317,11 +320,13 @@ class TerminalSessionManager(
             try {
                 backend.withPreparedSession(listOf(SHELL_EXECUTABLE), config) { invocation ->
                     val process = processStarter(invocation)
-                    activeProcess = process
-                    activeStdin = process.outputStream
+                    val session = ActiveSession(process = process, stdin = process.outputStream)
+                    activeSession = session
 
                     val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
                         if (cause != null) {
+                            session.stopRequested.set(true)
+                            runCatching { session.stdin.close() }
                             runCatching { process.destroy() }
                             closeStreamsQuietly(process)
                         }
@@ -357,15 +362,21 @@ class TerminalSessionManager(
                         val exitCode = runInterruptible(ioDispatcher) {
                             process.waitFor()
                         }
-                        stdoutJob.join()
-                        stderrJob.join()
-                        _state.update {
-                            it.copy(
-                                isRunning = false,
-                                lastExitCode = exitCode,
-                            )
+                        if (!session.stopRequested.get()) {
+                            withTimeoutOrNull(STREAM_DRAIN_TIMEOUT_MS) {
+                                stdoutJob.join()
+                                stderrJob.join()
+                            }
                         }
-                        flushSnapshot()
+                        if (activeSession === session) {
+                            _state.update {
+                                it.copy(
+                                    isRunning = false,
+                                    lastExitCode = exitCode,
+                                )
+                            }
+                            flushSnapshot()
+                        }
                     } finally {
                         cancelHandle?.dispose()
                         withContext(NonCancellable + ioDispatcher) {
@@ -374,12 +385,11 @@ class TerminalSessionManager(
                             stdoutJob.cancel()
                             stderrJob.cancel()
                             closeStreamsQuietly(process)
-                            if (activeProcess === process) {
-                                activeProcess = null
-                                activeStdin = null
+                            if (activeSession === session) {
+                                activeSession = null
+                                _state.update { it.copy(isRunning = false) }
+                                flushSnapshot()
                             }
-                            _state.update { it.copy(isRunning = false) }
-                            flushSnapshot()
                         }
                     }
                 }
@@ -407,21 +417,23 @@ class TerminalSessionManager(
 
     private suspend fun stopLocked() {
         val job = sessionJob
-        val process = activeProcess
-        if (process != null) {
-            runCatching { process.destroy() }
-            closeStreamsQuietly(process)
-        }
-        if (job != null) {
-            job.cancel()
-            runCatching { job.join() }
+        val session = activeSession
+        val process = session?.process
+        if (session != null) {
+            session.stopRequested.set(true)
+            runCatching { session.stdin.close() }
         }
         if (process != null) {
             terminateProcessSafely(process)
             closeStreamsQuietly(process)
         }
-        activeProcess = null
-        activeStdin = null
+        if (job != null) {
+            job.cancel()
+            withTimeoutOrNull(STOP_JOIN_TIMEOUT_MS) {
+                runCatching { job.join() }
+            }
+        }
+        activeSession = null
         sessionJob = null
         _state.update { it.copy(isRunning = false) }
         flushSnapshot()
@@ -537,6 +549,8 @@ class TerminalSessionManager(
         private const val READ_CHUNK_SIZE: Int = 4_096
         private const val GRACEFUL_STOP_TIMEOUT_MS: Long = 500L
         private const val FORCE_KILL_WAIT_MS: Long = 500L
+        private const val STREAM_DRAIN_TIMEOUT_MS: Long = 300L
+        private const val STOP_JOIN_TIMEOUT_MS: Long = 1_500L
         private const val TRUNCATED_SUFFIX: String = " [truncated]"
 
         internal fun defaultStartProcess(invocation: ProcessInvocation): Process {
