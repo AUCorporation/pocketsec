@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">PocketSec</string>
-    <string name="shell_subtitle">Lightweight modular security toolkit</string>
 
     <!-- Navigation Tabs -->
     <string name="tab_my_tools">My Tools</string>
@@ -106,7 +105,6 @@
     <string name="tool_tab_tips">Output Tips</string>
     <string name="form_preview_label">Live Command Preview</string>
     <string name="form_root_required_snackbar">This option requires root access.</string>
-    <string name="form_root_required_parameter_snackbar">%1$s requires root access.</string>
     <string name="form_low_ram_advisory">Low-RAM device (≤ 4 GB): this option may slow down your device or increase battery drain.</string>
     <string name="form_output_label">Output</string>
     <string name="form_output_empty">Tap Run to execute the command and stream output here.</string>
@@ -122,6 +120,13 @@
     <string name="detail_loading">Loading module…</string>
     <string name="detail_load_error">Failed to load module: %1$s</string>
     <string name="form_runtime_required">Install the Alpine runtime first before running this tool.</string>
-    <string name="form_execution_error">Execution error: %1$s</string>
+    <string name="form_execution_error">Execution failed: %1$s</string>
+    <string name="op_bootstrap_ready">Alpine Linux runtime is ready.</string>
+    <string name="op_bootstrap_failed">Alpine setup failed: %1$s</string>
+    <string name="op_module_installed">Installed %1$s.</string>
+    <string name="op_module_uninstalled">Uninstalled %1$s.</string>
+    <string name="op_module_install_failed">Failed to install %1$s: %2$s</string>
+    <string name="op_module_uninstall_failed">Failed to uninstall %1$s: %2$s</string>
+    <string name="op_root_downgraded">No su binary detected. Execution mode reset to Proot.</string>
     <string name="store_operation_failed">Operation failed: %1$s</string>
 </resources>

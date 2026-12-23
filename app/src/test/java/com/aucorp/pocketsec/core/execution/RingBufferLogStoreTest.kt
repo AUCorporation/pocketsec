@@ -38,6 +38,31 @@ class RingBufferLogStoreTest {
     }
 
     @Test
+    fun assignsStrictlyIncreasingUniqueSequenceIdsAcrossFifoEvictionAndClear() {
+        val store = RingBufferLogStore(maxLines = 4)
+
+        for (i in 1..4) {
+            store.append(LogLine(timestampMs = i.toLong(), stream = StreamType.STDOUT, text = "a-$i"))
+        }
+        val initialIds = store.snapshot().map { it.sequenceId }
+        assertEquals(listOf(1L, 2L, 3L, 4L), initialIds)
+
+        // Wrap around FIFO capacity several times and ensure evicted IDs are never reused.
+        for (i in 5..10) {
+            store.append(LogLine(timestampMs = i.toLong(), stream = StreamType.STDOUT, text = "a-$i"))
+        }
+        val wrappedIds = store.snapshot().map { it.sequenceId }
+        assertEquals(listOf(7L, 8L, 9L, 10L), wrappedIds)
+        assertEquals(wrappedIds.size, wrappedIds.toSet().size)
+        assertTrue(wrappedIds.zipWithNext().all { (prev, next) -> next > prev })
+
+        // Clearing the ring buffer must also keep sequence IDs strictly monotonic.
+        store.clear()
+        store.append(LogLine(timestampMs = 11L, stream = StreamType.SYSTEM, text = "after-clear"))
+        assertEquals(listOf(11L), store.snapshot().map { it.sequenceId })
+    }
+
+    @Test
     fun appendAllAndConcurrentAppendsRemainThreadSafeAndBounded() {
         val store = RingBufferLogStore(maxLines = 500)
         val threads = 8

@@ -141,7 +141,10 @@ fun RootEnableConfirmDialog(
             }
         },
         confirmButton = {
-            Button(onClick = onConfirm) {
+            Button(
+                onClick = onConfirm,
+                enabled = suDetected,
+            ) {
                 Text(text = stringResource(R.string.root_dialog_confirm))
             }
         },

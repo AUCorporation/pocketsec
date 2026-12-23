@@ -1,5 +1,6 @@
 package com.aucorp.pocketsec.data.settings
 
+import com.aucorp.pocketsec.AppContainer
 import com.aucorp.pocketsec.core.ExecutionMode
 import com.aucorp.pocketsec.data.AssetReader
 import com.aucorp.pocketsec.data.CatalogRepository
@@ -53,6 +54,23 @@ class SettingsRepositoryTest {
         assertEquals(ExecutionMode.PROOT, SharedPreferencesSettingsRepository.parseExecutionMode(null))
         assertEquals(ExecutionMode.PROOT, SharedPreferencesSettingsRepository.parseExecutionMode("INVALID"))
         assertEquals(ExecutionMode.ROOT, SharedPreferencesSettingsRepository.parseExecutionMode("ROOT"))
+    }
+
+    @Test
+    fun enforceRootAvailabilityDowngradesStaleRootWhenSuAbsentAndPreservesWhenPresent() {
+        val repoWithoutSu = InMemorySettingsRepository(
+            AppSettings(executionMode = ExecutionMode.ROOT)
+        )
+        val downgraded = AppContainer.enforceRootAvailability(repoWithoutSu, suBinaryPresent = false)
+        assertTrue("Expected stale ROOT mode to downgrade when su is absent", downgraded)
+        assertEquals(ExecutionMode.PROOT, repoWithoutSu.settings.value.executionMode)
+
+        val repoWithSu = InMemorySettingsRepository(
+            AppSettings(executionMode = ExecutionMode.ROOT)
+        )
+        val preserved = AppContainer.enforceRootAvailability(repoWithSu, suBinaryPresent = true)
+        assertFalse("Expected ROOT mode to be preserved when su is present", preserved)
+        assertEquals(ExecutionMode.ROOT, repoWithSu.settings.value.executionMode)
     }
 
     @Test

@@ -18,6 +18,7 @@ data class LogLine(
     val timestampMs: Long,
     val stream: StreamType,
     val text: String,
+    val sequenceId: Long = 0L,
 )
 
 /**

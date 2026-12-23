@@ -29,19 +29,21 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aucorp.pocketsec.AppContainer
 import com.aucorp.pocketsec.R
+import com.aucorp.pocketsec.RuntimeOperationEventType
 import com.aucorp.pocketsec.core.ExecutionMode
-import com.aucorp.pocketsec.core.bootstrap.AlpineReleaseCatalog
-import com.aucorp.pocketsec.core.bootstrap.BootstrapState
 import com.aucorp.pocketsec.domain.ModuleCategory
+import com.aucorp.pocketsec.domain.model.CatalogIndexEntry
 import com.aucorp.pocketsec.domain.model.ResourceImpact
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.ui.components.RootEnableConfirmDialog
@@ -53,78 +55,126 @@ import com.aucorp.pocketsec.ui.screens.store.StoreScreen
 import com.aucorp.pocketsec.ui.screens.system.LogsAndSystemScreen
 import com.aucorp.pocketsec.ui.screens.terminal.TerminalPlaceholderScreen
 import com.aucorp.pocketsec.ui.theme.PocketSecTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Root composable wiring settings, navigation bar, Store/My Tools state, Alpine bootstrap,
- * module package operations, and the 3-tab Tool Detail view.
+ * Root composable wiring persisted settings, app-scoped runtime operations, rotation-safe
+ * navigation state, Store/My Tools screens, and the 3-tab Tool Detail view.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PocketSecAppRoot(container: AppContainer) {
+    val context = LocalContext.current
     val settings by container.settingsRepository.settings.collectAsStateWithLifecycle()
+    val bootstrapState by container.bootstrapState.collectAsStateWithLifecycle()
+    val isRootfsReady by container.isRootfsReady.collectAsStateWithLifecycle()
+    val installedModuleIds by container.installedModuleIds.collectAsStateWithLifecycle()
+    val busyModuleIds by container.busyModuleIds.collectAsStateWithLifecycle()
+
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var selectedTab by remember { mutableStateOf(PocketSecTab.MY_TOOLS) }
-    var openedToolId by remember { mutableStateOf<String?>(null) }
+    var selectedTabName by rememberSaveable { mutableStateOf(PocketSecTab.MY_TOOLS.name) }
+    val selectedTab = remember(selectedTabName) {
+        PocketSecTab.entries.firstOrNull { it.name == selectedTabName } ?: PocketSecTab.MY_TOOLS
+    }
+    var openedToolId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedCategory by remember { mutableStateOf<ModuleCategory?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var showRootConfirmDialog by remember { mutableStateOf(false) }
 
-    var catalogItems by remember { mutableStateOf<List<StoreModuleItem>>(emptyList()) }
-    var busyModuleIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var isRootfsReady by remember { mutableStateOf(false) }
-    var bootstrapState by remember { mutableStateOf<BootstrapState>(BootstrapState.Idle) }
+    var catalogEntries by remember { mutableStateOf<List<Pair<CatalogIndexEntry, Boolean>>>(emptyList()) }
     var savedLogsCount by remember { mutableIntStateOf(0) }
 
-    suspend fun refreshWorkspaceState() {
-        val loaded = withContext(Dispatchers.IO) {
-            val rootfsReady = container.alpineBootstrapManager.isBootstrapped()
-            val installedIds = container.modulePackageManager.listInstalled().keys
-            val logsCount = container.outputArchiver.listArchivedLogs().size
-            val index = container.catalogRepository.loadIndex()
-            val items = index.modules.map { entry ->
-                val hasHighImpact = runCatching {
-                    container.catalogRepository.loadManifest(entry.id)
-                        .parameters
-                        .any { it.resourceImpact == ResourceImpact.HIGH }
-                }.getOrDefault(false)
-                StoreModuleItem(
-                    entry = entry,
-                    isInstalled = entry.id in installedIds,
-                    hasHighImpactFlag = hasHighImpact,
-                )
-            }
-            Triple(rootfsReady, logsCount, items)
-        }
-        isRootfsReady = loaded.first
-        savedLogsCount = loaded.second
-        catalogItems = loaded.third
-        if (isRootfsReady && bootstrapState is BootstrapState.Idle) {
-            val abi = container.deviceProfile.preferredAbi ?: AlpineReleaseCatalog.ARM64_V8A.androidAbi
-            bootstrapState = BootstrapState.Ready(
-                rootfsDir = container.rootfsDir,
-                version = AlpineReleaseCatalog.forAbi(abi)?.version ?: "alpine",
-                abi = abi,
+    val catalogItems = remember(catalogEntries, installedModuleIds) {
+        catalogEntries.map { (entry, hasHighImpact) ->
+            StoreModuleItem(
+                entry = entry,
+                isInstalled = entry.id in installedModuleIds,
+                hasHighImpactFlag = hasHighImpact,
             )
         }
     }
 
+    // Load static catalog index + saved logs count on IO once at start.
     LaunchedEffect(Unit) {
-        refreshWorkspaceState()
+        container.refreshRuntimeState()
+        val loaded = try {
+            withContext(Dispatchers.IO) {
+                val logsCount = container.outputArchiver.listArchivedLogs().size
+                val index = container.catalogRepository.loadIndex()
+                val entries = index.modules.map { entry ->
+                    val hasHighImpact = try {
+                        container.catalogRepository.loadManifest(entry.id)
+                            .parameters
+                            .any { it.resourceImpact == ResourceImpact.HIGH }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        false
+                    }
+                    entry to hasHighImpact
+                }
+                entries to logsCount
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            snackbarHostState.showSnackbar(
+                context.getString(
+                    R.string.store_operation_failed,
+                    e.message ?: e::class.java.simpleName,
+                )
+            )
+            emptyList<Pair<CatalogIndexEntry, Boolean>>() to 0
+        }
+        catalogEntries = loaded.first
+        savedLogsCount = loaded.second
     }
 
-    val rootRequiredMsg = stringResource(R.string.form_root_required_snackbar)
-    val enableLabel = stringResource(R.string.action_enable)
+    // Surface app-scoped runtime operation outcomes as localized Snackbars.
+    LaunchedEffect(container) {
+        container.operationMessages.collect { event ->
+            val message = when (event.type) {
+                RuntimeOperationEventType.BOOTSTRAP_READY ->
+                    context.getString(R.string.op_bootstrap_ready)
+                RuntimeOperationEventType.BOOTSTRAP_FAILED ->
+                    context.getString(R.string.op_bootstrap_failed, event.detail.orEmpty())
+                RuntimeOperationEventType.MODULE_INSTALLED ->
+                    context.getString(R.string.op_module_installed, event.moduleName.orEmpty())
+                RuntimeOperationEventType.MODULE_UNINSTALLED ->
+                    context.getString(R.string.op_module_uninstalled, event.moduleName.orEmpty())
+                RuntimeOperationEventType.MODULE_INSTALL_FAILED ->
+                    context.getString(
+                        R.string.op_module_install_failed,
+                        event.moduleName.orEmpty(),
+                        event.detail.orEmpty(),
+                    )
+                RuntimeOperationEventType.MODULE_UNINSTALL_FAILED ->
+                    context.getString(
+                        R.string.op_module_uninstall_failed,
+                        event.moduleName.orEmpty(),
+                        event.detail.orEmpty(),
+                    )
+                RuntimeOperationEventType.ROOT_DOWNGRADED_TO_PROOT ->
+                    context.getString(R.string.op_root_downgraded)
+            }
+            snackbarHostState.showSnackbar(message)
+        }
+    }
 
     fun showRootRequiredSnackbar() {
         scope.launch {
-            val actionLabel = if (container.deviceProfile.suBinaryPresent) enableLabel else null
+            val actionLabel = if (container.deviceProfile.suBinaryPresent) {
+                context.getString(R.string.action_enable)
+            } else {
+                null
+            }
             val result = snackbarHostState.showSnackbar(
-                message = rootRequiredMsg,
+                message = context.getString(R.string.form_root_required_snackbar),
                 actionLabel = actionLabel,
                 duration = SnackbarDuration.Short,
             )
@@ -135,58 +185,42 @@ fun PocketSecAppRoot(container: AppContainer) {
         }
     }
 
-    fun startAlpineBootstrap(forceReinstall: Boolean) {
-        val abi = container.deviceProfile.preferredAbi ?: AlpineReleaseCatalog.ARM64_V8A.androidAbi
-        scope.launch {
-            container.alpineBootstrapManager
-                .bootstrap(androidAbi = abi, forceReinstall = forceReinstall)
-                .collect { state ->
-                    bootstrapState = state
-                    if (state is BootstrapState.Ready) {
-                        isRootfsReady = true
-                        refreshWorkspaceState()
-                    }
-                    if (state is BootstrapState.Failed) {
-                        snackbarHostState.showSnackbar(state.message)
-                    }
-                }
-        }
-    }
-
     fun installModule(moduleId: String) {
         scope.launch {
-            busyModuleIds = busyModuleIds + moduleId
             try {
-                withContext(Dispatchers.IO) {
-                    val manifest = container.catalogRepository.loadManifest(moduleId)
-                    container.modulePackageManager.install(manifest, settings.executionMode)
+                val manifest = withContext(Dispatchers.IO) {
+                    container.catalogRepository.loadManifest(moduleId)
                 }
-                refreshWorkspaceState()
-            } catch (throwable: Throwable) {
+                container.installModule(manifest)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
                 snackbarHostState.showSnackbar(
-                    throwable.message ?: "Failed to install module."
+                    context.getString(
+                        R.string.store_operation_failed,
+                        e.message ?: e::class.java.simpleName,
+                    )
                 )
-            } finally {
-                busyModuleIds = busyModuleIds - moduleId
             }
         }
     }
 
     fun uninstallModule(moduleId: String) {
         scope.launch {
-            busyModuleIds = busyModuleIds + moduleId
             try {
-                withContext(Dispatchers.IO) {
-                    val manifest = container.catalogRepository.loadManifest(moduleId)
-                    container.modulePackageManager.uninstall(manifest, settings.executionMode)
+                val manifest = withContext(Dispatchers.IO) {
+                    container.catalogRepository.loadManifest(moduleId)
                 }
-                refreshWorkspaceState()
-            } catch (throwable: Throwable) {
+                container.uninstallModule(manifest)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
                 snackbarHostState.showSnackbar(
-                    throwable.message ?: "Failed to uninstall module."
+                    context.getString(
+                        R.string.store_operation_failed,
+                        e.message ?: e::class.java.simpleName,
+                    )
                 )
-            } finally {
-                busyModuleIds = busyModuleIds - moduleId
             }
         }
     }
@@ -200,7 +234,9 @@ fun PocketSecAppRoot(container: AppContainer) {
                 suDetected = container.deviceProfile.suBinaryPresent,
                 onConfirm = {
                     showRootConfirmDialog = false
-                    container.settingsRepository.setExecutionMode(ExecutionMode.ROOT)
+                    if (container.deviceProfile.suBinaryPresent) {
+                        container.settingsRepository.setExecutionMode(ExecutionMode.ROOT)
+                    }
                 },
                 onDismiss = { showRootConfirmDialog = false },
             )
@@ -215,15 +251,17 @@ fun PocketSecAppRoot(container: AppContainer) {
 
             LaunchedEffect(currentToolId) {
                 loadError = null
-                val result = runCatching {
-                    withContext(Dispatchers.IO) {
+                try {
+                    loadedDetail = withContext(Dispatchers.IO) {
                         val manifest = container.catalogRepository.loadManifest(currentToolId)
                         val guide = container.catalogRepository.loadGuide(manifest.guidePath)
                         manifest to guide
                     }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    loadError = e.message ?: currentToolId
                 }
-                result.onSuccess { loadedDetail = it }
-                result.onFailure { loadError = it.message ?: currentToolId }
             }
 
             val detail = loadedDetail
@@ -242,8 +280,14 @@ fun PocketSecAppRoot(container: AppContainer) {
                         onLockedRootRowClick = { _ -> showRootRequiredSnackbar() },
                         onLogSaved = {
                             scope.launch {
-                                savedLogsCount = withContext(Dispatchers.IO) {
-                                    container.outputArchiver.listArchivedLogs().size
+                                savedLogsCount = try {
+                                    withContext(Dispatchers.IO) {
+                                        container.outputArchiver.listArchivedLogs().size
+                                    }
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (_: Exception) {
+                                    savedLogsCount
                                 }
                             }
                         },
@@ -298,7 +342,7 @@ fun PocketSecAppRoot(container: AppContainer) {
                             val label = stringResource(tab.labelRes)
                             NavigationBarItem(
                                 selected = selectedTab == tab,
-                                onClick = { selectedTab = tab },
+                                onClick = { selectedTabName = tab.name },
                                 icon = {
                                     when (tab) {
                                         PocketSecTab.MY_TOOLS -> Icon(
@@ -335,7 +379,7 @@ fun PocketSecAppRoot(container: AppContainer) {
                             items = catalogItems,
                             rootModeEnabled = settings.executionMode == ExecutionMode.ROOT,
                             onOpenTool = { openedToolId = it },
-                            onBrowseStore = { selectedTab = PocketSecTab.STORE },
+                            onBrowseStore = { selectedTabName = PocketSecTab.STORE.name },
                         )
                         PocketSecTab.STORE -> StoreScreen(
                             items = catalogItems,
@@ -347,7 +391,7 @@ fun PocketSecAppRoot(container: AppContainer) {
                             rootModeEnabled = settings.executionMode == ExecutionMode.ROOT,
                             onSelectCategory = { selectedCategory = it },
                             onSearchQueryChange = { searchQuery = it },
-                            onInstallAlpine = { startAlpineBootstrap(forceReinstall = false) },
+                            onInstallAlpine = { container.startAlpineBootstrap(forceReinstall = false) },
                             onInstallModule = { installModule(it) },
                             onUninstallModule = { uninstallModule(it) },
                             onOpenTool = { openedToolId = it },
@@ -365,7 +409,7 @@ fun PocketSecAppRoot(container: AppContainer) {
                             onThemeModeChanged = { container.settingsRepository.setThemeMode(it) },
                             onAmoledChanged = { container.settingsRepository.setAmoledPureBlack(it) },
                             onExecutionModeChanged = { container.settingsRepository.setExecutionMode(it) },
-                            onBootstrapAlpine = { force -> startAlpineBootstrap(force) },
+                            onBootstrapAlpine = { force -> container.startAlpineBootstrap(forceReinstall = force) },
                         )
                     }
                 }

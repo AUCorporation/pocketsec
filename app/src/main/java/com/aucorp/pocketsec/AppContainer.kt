@@ -5,6 +5,7 @@ import com.aucorp.pocketsec.core.ExecutionConfig
 import com.aucorp.pocketsec.core.ExecutionMode
 import com.aucorp.pocketsec.core.bootstrap.AlpineBootstrapManager
 import com.aucorp.pocketsec.core.bootstrap.AlpineReleaseCatalog
+import com.aucorp.pocketsec.core.bootstrap.BootstrapState
 import com.aucorp.pocketsec.core.bootstrap.HttpUrlConnectionDownloader
 import com.aucorp.pocketsec.core.bootstrap.HttpsDownloader
 import com.aucorp.pocketsec.core.device.DeviceInspector
@@ -24,8 +25,45 @@ import com.aucorp.pocketsec.data.packages.ModulePackageManager
 import com.aucorp.pocketsec.data.settings.SettingsRepository
 import com.aucorp.pocketsec.data.settings.SharedPreferencesSettingsRepository
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
+import com.aucorp.pocketsec.domain.model.ToolManifest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
+
+/**
+ * Typed runtime operation outcome identifiers emitted by [AppContainer.operationMessages]
+ * so the UI layer can format localized Snackbar messages from `strings.xml`.
+ */
+enum class RuntimeOperationEventType {
+    BOOTSTRAP_READY,
+    BOOTSTRAP_FAILED,
+    MODULE_INSTALLED,
+    MODULE_UNINSTALLED,
+    MODULE_INSTALL_FAILED,
+    MODULE_UNINSTALL_FAILED,
+    ROOT_DOWNGRADED_TO_PROOT,
+}
+
+/**
+ * One-shot runtime operation notification emitted on [AppContainer.operationMessages].
+ */
+data class RuntimeOperationEvent(
+    val type: RuntimeOperationEventType,
+    val moduleName: String? = null,
+    val detail: String? = null,
+)
 
 /**
  * Lightweight manual dependency container (no Hilt/Dagger or reflection) initialized once in [PocketSecApp].
@@ -33,6 +71,11 @@ import java.io.File
 class AppContainer(appContext: Context) {
 
     private val context: Context = appContext.applicationContext
+
+    val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val runtimeOperationMutex = Mutex()
+    private val busyLock = Any()
 
     val rootfsDir: File = File(context.filesDir, AlpineBootstrapManager.ROOTFS_DIR_NAME)
 
@@ -42,6 +85,9 @@ class AppContainer(appContext: Context) {
      * Passively inspected once at startup (never invokes `su`).
      */
     val deviceProfile: DeviceProfile = DeviceInspector.inspect(context)
+
+    private val deviceAbi: String =
+        deviceProfile.preferredAbi ?: AlpineReleaseCatalog.ARM64_V8A.androidAbi
 
     val settingsRepository: SettingsRepository = SharedPreferencesSettingsRepository(context)
 
@@ -73,11 +119,14 @@ class AppContainer(appContext: Context) {
     )
 
     /**
-     * Returns [rootBackend] only when the user explicitly enabled [ExecutionMode.ROOT],
-     * otherwise returns the default non-root [prootBackend].
+     * Returns [rootBackend] only when the user explicitly enabled [ExecutionMode.ROOT] and `su`
+     * is present, otherwise returns the default non-root [prootBackend].
      */
     fun activeBackend(): ExecutionBackend {
-        return if (settingsRepository.settings.value.executionMode == ExecutionMode.ROOT) {
+        return if (
+            deviceProfile.suBinaryPresent &&
+            settingsRepository.settings.value.executionMode == ExecutionMode.ROOT
+        ) {
             rootBackend
         } else {
             prootBackend
@@ -117,8 +166,209 @@ class AppContainer(appContext: Context) {
         executionBackend = dynamicExecutionBackend,
         downloader = downloader,
         installedStore = installedModulesStore,
-        deviceAbi = deviceProfile.preferredAbi ?: AlpineReleaseCatalog.ARM64_V8A.androidAbi,
+        deviceAbi = deviceAbi,
     )
 
     val outputArchiver: OutputArchiver = OutputArchiver(logsDir)
+
+    private val _bootstrapState = MutableStateFlow<BootstrapState>(BootstrapState.Idle)
+    val bootstrapState: StateFlow<BootstrapState> = _bootstrapState.asStateFlow()
+
+    private val _isRootfsReady = MutableStateFlow(false)
+    val isRootfsReady: StateFlow<Boolean> = _isRootfsReady.asStateFlow()
+
+    private val _installedModuleIds = MutableStateFlow<Set<String>>(emptySet())
+    val installedModuleIds: StateFlow<Set<String>> = _installedModuleIds.asStateFlow()
+
+    private val _busyModuleIds = MutableStateFlow<Set<String>>(emptySet())
+    val busyModuleIds: StateFlow<Set<String>> = _busyModuleIds.asStateFlow()
+
+    private val _operationMessages = MutableSharedFlow<RuntimeOperationEvent>(extraBufferCapacity = 8)
+    val operationMessages: SharedFlow<RuntimeOperationEvent> = _operationMessages.asSharedFlow()
+
+    init {
+        if (enforceRootAvailability(settingsRepository, deviceProfile.suBinaryPresent)) {
+            _operationMessages.tryEmit(
+                RuntimeOperationEvent(RuntimeOperationEventType.ROOT_DOWNGRADED_TO_PROOT)
+            )
+        }
+        refreshRuntimeState()
+    }
+
+    /**
+     * Refreshes rootfs readiness and installed module IDs on [appScope].
+     */
+    fun refreshRuntimeState() {
+        appScope.launch {
+            try {
+                val ready = alpineBootstrapManager.isBootstrapped()
+                _isRootfsReady.value = ready
+                if (ready && _bootstrapState.value is BootstrapState.Idle) {
+                    val spec = AlpineReleaseCatalog.forAbi(deviceAbi) ?: AlpineReleaseCatalog.ARM64_V8A
+                    _bootstrapState.value = BootstrapState.Ready(rootfsDir, spec.version, spec.androidAbi)
+                }
+                _installedModuleIds.value = installedModulesStore.getAll().keys
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                // Keep last known snapshot on transient storage read error.
+            }
+        }
+    }
+
+    /**
+     * Launches Alpine minirootfs bootstrap in [appScope], serialized under [runtimeOperationMutex]
+     * so Activity rotations cannot cancel or race bootstrap/package operations.
+     */
+    fun startAlpineBootstrap(forceReinstall: Boolean = false) {
+        val current = _bootstrapState.value
+        val inProgress = current is BootstrapState.Downloading ||
+            current is BootstrapState.Verifying ||
+            current is BootstrapState.Extracting ||
+            current is BootstrapState.Configuring
+        if (!forceReinstall && inProgress) {
+            return
+        }
+
+        appScope.launch {
+            runtimeOperationMutex.withLock {
+                try {
+                    alpineBootstrapManager.bootstrap(deviceAbi, forceReinstall).collect { state ->
+                        _bootstrapState.value = state
+                        when (state) {
+                            is BootstrapState.Ready -> {
+                                _isRootfsReady.value = true
+                                _operationMessages.tryEmit(
+                                    RuntimeOperationEvent(RuntimeOperationEventType.BOOTSTRAP_READY)
+                                )
+                            }
+
+                            is BootstrapState.Failed -> {
+                                _isRootfsReady.value = alpineBootstrapManager.isBootstrapped()
+                                _operationMessages.tryEmit(
+                                    RuntimeOperationEvent(
+                                        type = RuntimeOperationEventType.BOOTSTRAP_FAILED,
+                                        detail = state.message,
+                                    )
+                                )
+                            }
+
+                            else -> Unit
+                        }
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    val detail = e.message ?: e::class.java.simpleName
+                    _bootstrapState.value = BootstrapState.Failed(detail, e)
+                    _isRootfsReady.value = alpineBootstrapManager.isBootstrapped()
+                    _operationMessages.tryEmit(
+                        RuntimeOperationEvent(
+                            type = RuntimeOperationEventType.BOOTSTRAP_FAILED,
+                            detail = detail,
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Installs [manifest] in [appScope], serialized under [runtimeOperationMutex] to prevent
+     * `/lib/apk/db/lock` contention and survive Activity recreation.
+     */
+    fun installModule(manifest: ToolManifest) {
+        if (!markModuleBusy(manifest.id)) return
+
+        appScope.launch {
+            try {
+                runtimeOperationMutex.withLock {
+                    modulePackageManager.install(manifest)
+                    _installedModuleIds.value = installedModulesStore.getAll().keys
+                    _operationMessages.tryEmit(
+                        RuntimeOperationEvent(
+                            type = RuntimeOperationEventType.MODULE_INSTALLED,
+                            moduleName = manifest.name,
+                        )
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _operationMessages.tryEmit(
+                    RuntimeOperationEvent(
+                        type = RuntimeOperationEventType.MODULE_INSTALL_FAILED,
+                        moduleName = manifest.name,
+                        detail = e.message ?: e::class.java.simpleName,
+                    )
+                )
+            } finally {
+                clearModuleBusy(manifest.id)
+            }
+        }
+    }
+
+    /**
+     * Uninstalls [manifest] in [appScope], serialized under [runtimeOperationMutex].
+     */
+    fun uninstallModule(manifest: ToolManifest) {
+        if (!markModuleBusy(manifest.id)) return
+
+        appScope.launch {
+            try {
+                runtimeOperationMutex.withLock {
+                    modulePackageManager.uninstall(manifest)
+                    _installedModuleIds.value = installedModulesStore.getAll().keys
+                    _operationMessages.tryEmit(
+                        RuntimeOperationEvent(
+                            type = RuntimeOperationEventType.MODULE_UNINSTALLED,
+                            moduleName = manifest.name,
+                        )
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _operationMessages.tryEmit(
+                    RuntimeOperationEvent(
+                        type = RuntimeOperationEventType.MODULE_UNINSTALL_FAILED,
+                        moduleName = manifest.name,
+                        detail = e.message ?: e::class.java.simpleName,
+                    )
+                )
+            } finally {
+                clearModuleBusy(manifest.id)
+            }
+        }
+    }
+
+    private fun markModuleBusy(moduleId: String): Boolean = synchronized(busyLock) {
+        val current = _busyModuleIds.value
+        if (moduleId in current) return false
+        _busyModuleIds.value = current + moduleId
+        true
+    }
+
+    private fun clearModuleBusy(moduleId: String) {
+        synchronized(busyLock) {
+            _busyModuleIds.value = _busyModuleIds.value - moduleId
+        }
+    }
+
+    companion object {
+        /**
+         * Auto-downgrades stale persisted [ExecutionMode.ROOT] back to [ExecutionMode.PROOT]
+         * when no `su` binary is present on the device. Returns true if downgraded.
+         */
+        fun enforceRootAvailability(
+            settingsRepository: SettingsRepository,
+            suBinaryPresent: Boolean,
+        ): Boolean {
+            if (!suBinaryPresent && settingsRepository.settings.value.executionMode == ExecutionMode.ROOT) {
+                settingsRepository.setExecutionMode(ExecutionMode.PROOT)
+                return true
+            }
+            return false
+        }
+    }
 }

@@ -188,6 +188,16 @@ def main() -> int:
                                 f"{rel_manifest}: preset '{preset_id}' enables conflicting parameters '{key}' and '{conflict_id}'"
                             )
 
+        output_tips = data.get("output_tips", []) or []
+        if isinstance(output_tips, list):
+            seen_tokens: set[str] = set()
+            for tip in output_tips:
+                if isinstance(tip, dict) and isinstance(tip.get("token"), str):
+                    token = tip["token"]
+                    if token in seen_tokens:
+                        errors.append(f"{rel_manifest}: duplicate output_tips token '{token}'")
+                    seen_tokens.add(token)
+
     if not INDEX_PATH.is_file():
         errors.append(f"Missing catalog index: {INDEX_PATH.relative_to(ROOT)}")
     else:

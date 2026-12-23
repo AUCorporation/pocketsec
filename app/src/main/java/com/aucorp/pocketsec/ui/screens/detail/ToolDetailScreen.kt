@@ -1,5 +1,6 @@
 package com.aucorp.pocketsec.ui.screens.detail
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -70,11 +72,18 @@ import com.aucorp.pocketsec.ui.form.FormEffect
 import com.aucorp.pocketsec.ui.form.ToolFormStateReducer
 import com.aucorp.pocketsec.ui.markdown.LightweightMarkdownParser
 import com.aucorp.pocketsec.ui.markdown.LightweightMarkdownView
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+
+private const val LOG_FLUSH_INTERVAL_MS = 75L
 
 /**
  * 3-tab Tool Detail screen hosting the dynamic form (`Run`), offline Markdown guide (`Quick Guide`),
@@ -99,6 +108,7 @@ fun ToolDetailScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
     val reducer = remember { ToolFormStateReducer(SafeCommandBuilder) }
@@ -122,25 +132,24 @@ fun ToolDetailScreen(
     val logStore = remember(manifest.id) { RingBufferLogStore(maxLines = RingBufferLogStore.DEFAULT_MAX_LINES) }
     var outputLines by remember(manifest.id) { mutableStateOf<List<LogLine>>(emptyList()) }
     var runningJob by remember(manifest.id) { mutableStateOf<Job?>(null) }
+    val outputDirty = remember(manifest.id) { AtomicBoolean(false) }
 
     val parsedGuideBlocks = remember(guideMarkdown) {
         LightweightMarkdownParser.parse(guideMarkdown)
     }
 
+    // Cancel strictly this screen's scoped job on exit (never block Main Thread or cancel Store ops).
     DisposableEffect(manifest.id) {
         onDispose {
             runningJob?.cancel()
-            executionBackend.cancelAll()
         }
     }
 
-    val runtimeRequiredMsg = stringResource(R.string.form_runtime_required)
-    val commandCopiedMsg = stringResource(R.string.form_command_copied)
-    val logSaveFailedMsg = stringResource(R.string.form_log_save_failed)
-
     fun startExecution() {
         if (!isRootfsReady) {
-            scope.launch { snackbarHostState.showSnackbar(runtimeRequiredMsg) }
+            scope.launch {
+                snackbarHostState.showSnackbar(context.getString(R.string.form_runtime_required))
+            }
             return
         }
         val validatedArgv = try {
@@ -148,53 +157,92 @@ fun ToolDetailScreen(
             SafeCommandBuilder.build(manifest, formState.values, executionMode)
         } catch (exception: CommandBuildException) {
             scope.launch {
-                snackbarHostState.showSnackbar(exception.message ?: runtimeRequiredMsg)
+                snackbarHostState.showSnackbar(
+                    exception.message ?: context.getString(R.string.form_runtime_required)
+                )
             }
             return
         }
 
-        runningJob?.cancel()
-        logStore.clear()
-        outputLines = emptyList()
+        val previousJob = runningJob
+        var currentJob: Job? = null
+        currentJob = scope.launch {
+            // Ensure previous execution exits and releases its resources before clearing the buffer.
+            previousJob?.cancelAndJoin()
+            logStore.clear()
+            outputDirty.set(false)
+            outputLines = emptyList()
 
-        runningJob = scope.launch {
             val config = ExecutionConfig(
                 mode = executionMode,
                 workingDirectory = ExecutionConfig.DEFAULT_WORKING_DIRECTORY,
                 rootfsPath = withContext(Dispatchers.IO) { rootfsDir.canonicalPath },
             )
+
+            // Coalesce rapid stdout/stderr bursts onto a ~75 ms cadence to keep Compose responsive.
+            val tickerJob = launch {
+                while (isActive) {
+                    delay(LOG_FLUSH_INTERVAL_MS)
+                    if (outputDirty.compareAndSet(true, false)) {
+                        outputLines = logStore.snapshot()
+                    }
+                }
+            }
+
+            var lastFlushMs = SystemClock.elapsedRealtime()
             try {
                 executionBackend.execute(validatedArgv, config, logStore).collect { event ->
                     when (event) {
                         is ExecutionEvent.Output -> {
-                            outputLines = logStore.snapshot()
+                            outputDirty.set(true)
+                            val now = SystemClock.elapsedRealtime()
+                            if (now - lastFlushMs >= LOG_FLUSH_INTERVAL_MS &&
+                                outputDirty.compareAndSet(true, false)
+                            ) {
+                                lastFlushMs = now
+                                outputLines = logStore.snapshot()
+                            }
                         }
+
                         is ExecutionEvent.Exited -> {
                             logStore.append(
                                 LogLine(
                                     timestampMs = System.currentTimeMillis(),
                                     stream = StreamType.SYSTEM,
-                                    text = "Process exited with code ${event.exitCode}.",
+                                    text = context.getString(R.string.form_exit_code, event.exitCode),
                                 )
                             )
+                            outputDirty.set(false)
                             outputLines = logStore.snapshot()
                         }
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (throwable: Throwable) {
-                if (throwable is kotlinx.coroutines.CancellationException) throw throwable
                 logStore.append(
                     LogLine(
                         timestampMs = System.currentTimeMillis(),
                         stream = StreamType.STDERR,
-                        text = throwable.message ?: "Execution failed.",
+                        text = context.getString(
+                            R.string.form_execution_error,
+                            throwable.message ?: throwable::class.java.simpleName,
+                        ),
                     )
                 )
+                outputDirty.set(false)
                 outputLines = logStore.snapshot()
             } finally {
-                runningJob = null
+                tickerJob.cancel()
+                if (outputDirty.compareAndSet(true, false)) {
+                    outputLines = logStore.snapshot()
+                }
+                if (runningJob === currentJob) {
+                    runningJob = null
+                }
             }
         }
+        runningJob = currentJob
     }
 
     Scaffold(
@@ -279,7 +327,9 @@ fun ToolDetailScreen(
                                 onCopyCommand = { cmd ->
                                     clipboardManager.setText(AnnotatedString(cmd))
                                     scope.launch {
-                                        snackbarHostState.showSnackbar(commandCopiedMsg)
+                                        snackbarHostState.showSnackbar(
+                                            context.getString(R.string.form_command_copied)
+                                        )
                                     }
                                 },
                             )
@@ -294,10 +344,7 @@ fun ToolDetailScreen(
                             ) {
                                 if (isRunning) {
                                     Button(
-                                        onClick = {
-                                            runningJob?.cancel()
-                                            executionBackend.cancelAll()
-                                        },
+                                        onClick = { runningJob?.cancel() },
                                     ) {
                                         Icon(
                                             painter = painterResource(R.drawable.ic_stop),
@@ -327,7 +374,7 @@ fun ToolDetailScreen(
                                             scope.launch {
                                                 val snapshot = outputLines
                                                 val fileName = "${manifest.id}_${System.currentTimeMillis()}"
-                                                val savedFile = runCatching {
+                                                val savedFile = try {
                                                     withContext(Dispatchers.IO) {
                                                         outputArchiver.archiveLines(
                                                             baseName = fileName,
@@ -335,14 +382,23 @@ fun ToolDetailScreen(
                                                             format = LogArchiveFormat.TXT,
                                                         )
                                                     }
-                                                }.getOrNull()
+                                                } catch (ce: CancellationException) {
+                                                    throw ce
+                                                } catch (_: Exception) {
+                                                    null
+                                                }
                                                 if (savedFile != null) {
                                                     onLogSaved()
                                                     snackbarHostState.showSnackbar(
-                                                        "Log saved: ${savedFile.name}"
+                                                        context.getString(
+                                                            R.string.form_log_saved,
+                                                            savedFile.name,
+                                                        )
                                                     )
                                                 } else {
-                                                    snackbarHostState.showSnackbar(logSaveFailedMsg)
+                                                    snackbarHostState.showSnackbar(
+                                                        context.getString(R.string.form_log_save_failed)
+                                                    )
                                                 }
                                             }
                                         },
@@ -383,10 +439,10 @@ fun ToolDetailScreen(
                                 }
                             }
                         } else {
-                            itemsIndexed(
+                            items(
                                 items = outputLines,
-                                key = { index, line -> "${line.timestampMs}_$index" },
-                            ) { _, line ->
+                                key = { line -> line.sequenceId },
+                            ) { line ->
                                 val lineColor = when (line.stream) {
                                     StreamType.STDERR -> MaterialTheme.colorScheme.error
                                     StreamType.SYSTEM -> MaterialTheme.colorScheme.primary
@@ -450,7 +506,10 @@ fun ToolDetailScreen(
                                                 } else {
                                                     scope.launch {
                                                         snackbarHostState.showSnackbar(
-                                                            "Loaded preset: ${preset.title}"
+                                                            context.getString(
+                                                                R.string.guide_preset_applied,
+                                                                preset.title,
+                                                            )
                                                         )
                                                     }
                                                 }
@@ -490,7 +549,10 @@ fun ToolDetailScreen(
                                 )
                             }
                         } else {
-                            items(manifest.outputTips, key = { it.token }) { tip ->
+                            itemsIndexed(
+                                items = manifest.outputTips,
+                                key = { index, tip -> "${tip.token}_$index" },
+                            ) { _, tip ->
                                 OutputTipCard(tip = tip)
                             }
                         }

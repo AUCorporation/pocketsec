@@ -16,6 +16,7 @@ class RingBufferLogStore(
     private val lock = Any()
     private val buffer = ArrayDeque<LogLine>(minOf(maxLines, INITIAL_CAPACITY))
     private var droppedCount: Long = 0L
+    private var nextSequenceId: Long = 1L
 
     fun append(line: LogLine) {
         synchronized(lock) {
@@ -55,7 +56,7 @@ class RingBufferLogStore(
             buffer.removeFirst()
             droppedCount += 1L
         }
-        buffer.addLast(line)
+        buffer.addLast(line.copy(sequenceId = nextSequenceId++))
     }
 
     companion object {

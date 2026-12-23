@@ -141,6 +141,7 @@ fun LogsAndSystemScreen(
                     )
                     FilterChip(
                         selected = settings.executionMode == ExecutionMode.ROOT,
+                        enabled = deviceProfile.suBinaryPresent,
                         onClick = {
                             if (settings.executionMode != ExecutionMode.ROOT) {
                                 showRootDialog = true
