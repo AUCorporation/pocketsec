@@ -30,6 +30,38 @@ class ToolFormStateReducerTest {
     }
 
     @Test
+    fun prootInitialStateEnablesUnprivilegedAndSkipHostDiscoveryByDefault() {
+        val initial = reducer.initialState(nmapManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        assertEquals(true, initial.values["unprivileged_mode"])
+        assertEquals(true, initial.values["skip_host_discovery"])
+        assertFalse(initial.showProotCompatDisabledNotice)
+
+        val withTarget = reducer.onTextChanged(initial, "target", "10.10.10.10").state
+        val preview = withTarget.preview as CommandPreview.Ready
+        assertTrue("--unprivileged" in preview.argv)
+        assertTrue("-Pn" in preview.argv)
+        assertEquals(
+            SafeCommandBuilder.build(nmapManifest, withTarget.values, ExecutionMode.PROOT),
+            preview.argv,
+        )
+    }
+
+    @Test
+    fun disablingUnprivilegedInProotShowsNoticeAndHidesWhenReEnabledOrInRoot() {
+        val initial = reducer.initialState(nmapManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        assertFalse(initial.showProotCompatDisabledNotice)
+
+        val disabled = reducer.onToggleChanged(initial, "unprivileged_mode", false).state
+        assertTrue(disabled.showProotCompatDisabledNotice)
+
+        val reEnabled = reducer.onToggleChanged(disabled, "unprivileged_mode", true).state
+        assertFalse(reEnabled.showProotCompatDisabledNotice)
+
+        val inRoot = reducer.onExecutionModeChanged(disabled, ExecutionMode.ROOT).state
+        assertFalse(inRoot.showProotCompatDisabledNotice)
+    }
+
+    @Test
     fun requiresRootRefusesToggleInProotAndEmitsSnackbar() {
         val initial = reducer.initialState(nmapManifest, ExecutionMode.PROOT, isLowRamDevice = false)
 
@@ -40,8 +72,8 @@ class ToolFormStateReducerTest {
             synResult.effects,
         )
 
-        val osResult = reducer.onToggleChanged(initial, "os_detect", true)
-        assertEquals(false, osResult.state.values["os_detect"])
+        val osResult = reducer.onToggleChanged(initial, "os_detection", true)
+        assertEquals(false, osResult.state.values["os_detection"])
         assertEquals(
             listOf(FormEffect.ShowRootRequiredSnackbar("OS Detection")),
             osResult.effects,
@@ -49,27 +81,48 @@ class ToolFormStateReducerTest {
     }
 
     @Test
-    fun requiresRootAllowedInRootModeAndAutoDisabledOnSwitchToProot() {
+    fun rootConflictsWithUnprivilegedAndRestoresCompatOnDowngradeToProot() {
         var state = reducer.initialState(nmapManifest, ExecutionMode.ROOT, isLowRamDevice = false)
         state = reducer.onTextChanged(state, "target", "10.10.10.10").state
+        assertEquals(true, state.values["unprivileged_mode"])
+
+        // Enabling syn_scan automatically disables unprivileged_mode
         state = reducer.onToggleChanged(state, "syn_scan", true).state
-        state = reducer.onToggleChanged(state, "os_detect", true).state
-
         assertEquals(true, state.values["syn_scan"])
-        assertEquals(true, state.values["os_detect"])
-        assertTrue(state.preview is CommandPreview.Ready)
+        assertEquals(false, state.values["unprivileged_mode"])
+        var preview = state.preview as CommandPreview.Ready
+        assertTrue("-sS" in preview.argv)
+        assertFalse("--unprivileged" in preview.argv)
 
+        // Enabling unprivileged_mode back ON disables both syn_scan and os_detection
+        state = reducer.onToggleChanged(state, "os_detection", true).state
+        assertEquals(true, state.values["os_detection"])
+        state = reducer.onToggleChanged(state, "unprivileged_mode", true).state
+        assertEquals(true, state.values["unprivileged_mode"])
+        assertEquals(false, state.values["syn_scan"])
+        assertEquals(false, state.values["os_detection"])
+
+        // Switch back to syn_scan, os_detection, and network_interface, then downgrade ROOT -> PROOT
+        state = reducer.onToggleChanged(state, "syn_scan", true).state
+        state = reducer.onToggleChanged(state, "os_detection", true).state
+        state = reducer.onTextChanged(state, "network_interface", "wlan0").state
         val downgraded = reducer.onExecutionModeChanged(state, ExecutionMode.PROOT).state
         assertEquals(ExecutionMode.PROOT, downgraded.executionMode)
         assertEquals(false, downgraded.values["syn_scan"])
-        assertEquals(false, downgraded.values["os_detect"])
-        val preview = downgraded.preview as CommandPreview.Ready
+        assertEquals(false, downgraded.values["os_detection"])
+        assertFalse(downgraded.values.containsKey("network_interface"))
+        assertEquals(true, downgraded.values["unprivileged_mode"])
+        assertFalse(downgraded.showProotCompatDisabledNotice)
+
+        preview = downgraded.preview as CommandPreview.Ready
         assertEquals(
             SafeCommandBuilder.build(nmapManifest, downgraded.values, ExecutionMode.PROOT),
             preview.argv,
         )
-        assertFalse(preview.argv.contains("-sS"))
-        assertFalse(preview.argv.contains("-O"))
+        assertTrue("--unprivileged" in preview.argv)
+        assertFalse("-sS" in preview.argv)
+        assertFalse("-O" in preview.argv)
+        assertFalse("-e" in preview.argv)
     }
 
     @Test
@@ -119,42 +172,56 @@ class ToolFormStateReducerTest {
     }
 
     @Test
-    fun applyPresetPreservesTargetAndRespectsRootMode() {
-        val quickPreset = nmapManifest.presets.first { it.id == "quick_service_scan" }
+    fun applyV011PresetsPreserveTargetAndRespectRootMode() {
+        val quickPreset = nmapManifest.presets.first { it.id == "ctf_quick_web" }
+        val webPortsPreset = nmapManifest.presets.first { it.id == "web_ports_only" }
         val fullPreset = nmapManifest.presets.first { it.id == "full_tcp_sweep" }
-        val stealthPreset = nmapManifest.presets.first { it.id == "stealth_syn_os" }
+        val deepRootPreset = nmapManifest.presets.first { it.id == "deep_root_scan" }
 
-        // Quick service scan in PROOT
+        // Quick CTF Scan in PROOT
         var prootState = reducer.initialState(nmapManifest, ExecutionMode.PROOT, isLowRamDevice = true)
         prootState = reducer.onTextChanged(prootState, "target", "10.10.10.10").state
         val quickResult = reducer.onApplyPreset(prootState, quickPreset)
         assertTrue(quickResult.effects.isEmpty())
         assertEquals("10.10.10.10", quickResult.state.values["target"])
         val quickPreview = quickResult.state.preview as CommandPreview.Ready
-        assertEquals(listOf("nmap", "-sT", "-sV", "-sC", "-Pn", "-T4", "10.10.10.10"), quickPreview.argv)
-        assertEquals("nmap -sT -sV -sC -Pn -T4 10.10.10.10", quickPreview.displayCommand)
+        assertEquals(
+            listOf("nmap", "--unprivileged", "-sT", "-sV", "-sC", "-Pn", "-n", "-T4", "10.10.10.10"),
+            quickPreview.argv,
+        )
+
+        // Web Ports Only preset
+        val webResult = reducer.onApplyPreset(quickResult.state, webPortsPreset)
+        assertTrue(webResult.effects.isEmpty())
+        val webPreview = webResult.state.preview as CommandPreview.Ready
+        assertEquals("80,443,8080,8443", webResult.state.values["ports"])
+        assertTrue("--unprivileged" in webPreview.argv)
+        assertTrue("-n" in webPreview.argv)
 
         // Full TCP sweep activates high-impact warning
-        val fullResult = reducer.onApplyPreset(quickResult.state, fullPreset)
+        val fullResult = reducer.onApplyPreset(webResult.state, fullPreset)
         assertTrue(fullResult.effects.isEmpty())
         assertEquals("10.10.10.10", fullResult.state.values["target"])
         assertTrue("all_ports" in fullResult.state.activeHighImpactWarnings)
-        assertEquals(false, fullResult.state.values["service_version"])
+        assertFalse(fullResult.state.values.containsKey("ports"))
 
-        // Stealth SYN + OS in PROOT skips locked params and emits snackbar effects
-        val stealthProot = reducer.onApplyPreset(fullResult.state, stealthPreset)
-        assertEquals(false, stealthProot.state.values["syn_scan"])
-        assertEquals(false, stealthProot.state.values["os_detect"])
-        assertEquals(2, stealthProot.effects.size)
-        assertTrue(stealthProot.effects.all { it is FormEffect.ShowRootRequiredSnackbar })
+        // Deep Root preset in PROOT skips locked params, emits snackbars, and keeps unprivileged_mode ON
+        val deepProot = reducer.onApplyPreset(fullResult.state, deepRootPreset)
+        assertEquals(false, deepProot.state.values["syn_scan"])
+        assertEquals(false, deepProot.state.values["os_detection"])
+        assertEquals(true, deepProot.state.values["unprivileged_mode"])
+        assertFalse(deepProot.state.showProotCompatDisabledNotice)
+        assertEquals(2, deepProot.effects.size)
+        assertTrue(deepProot.effects.all { it is FormEffect.ShowRootRequiredSnackbar })
 
-        // Stealth SYN + OS in ROOT applies all params cleanly
+        // Deep Root preset in ROOT omits --unprivileged and includes -sS -O
         var rootState = reducer.initialState(nmapManifest, ExecutionMode.ROOT, isLowRamDevice = false)
         rootState = reducer.onTextChanged(rootState, "target", "10.10.10.10").state
-        val stealthRoot = reducer.onApplyPreset(rootState, stealthPreset)
-        assertTrue(stealthRoot.effects.isEmpty())
-        val stealthPreview = stealthRoot.state.preview as CommandPreview.Ready
-        assertEquals(listOf("nmap", "-sS", "-O", "-sV", "-T3", "10.10.10.10"), stealthPreview.argv)
+        val deepRoot = reducer.onApplyPreset(rootState, deepRootPreset)
+        assertTrue(deepRoot.effects.isEmpty())
+        val deepPreview = deepRoot.state.preview as CommandPreview.Ready
+        assertEquals(listOf("nmap", "-sS", "-O", "-sV", "-T3", "10.10.10.10"), deepPreview.argv)
+        assertFalse("--unprivileged" in deepPreview.argv)
     }
 
     @Test

@@ -52,6 +52,7 @@ data class ToolFormState(
     val isLowRamDevice: Boolean,
     val preview: CommandPreview,
     val activeHighImpactWarnings: Map<String, HighImpactWarning>,
+    val showProotCompatDisabledNotice: Boolean = false,
 )
 
 /**
@@ -79,8 +80,18 @@ class ToolFormStateReducer(
     ): ToolFormState {
         val defaults = LinkedHashMap<String, Any>()
         for (parameter in manifest.parameters) {
-            if (parameter.type == ParameterType.TOGGLE) {
-                defaults[parameter.id] = false
+            val defaultPrimitive = parameter.defaultValue
+            val skipForRoot = parameter.requiresRoot && executionMode != ExecutionMode.ROOT
+            when (parameter.type) {
+                ParameterType.TOGGLE -> {
+                    val enabled = if (!skipForRoot) defaultPrimitive?.booleanOrNull ?: false else false
+                    defaults[parameter.id] = enabled
+                }
+                ParameterType.TEXT, ParameterType.SELECT, ParameterType.NUMBER -> {
+                    if (!skipForRoot && defaultPrimitive != null && defaultPrimitive.content.isNotBlank()) {
+                        defaults[parameter.id] = defaultPrimitive.content
+                    }
+                }
             }
         }
         return recomputeState(
@@ -196,6 +207,7 @@ class ToolFormStateReducer(
     ): ReductionResult {
         val updated = LinkedHashMap<String, Any>()
         val effects = mutableListOf<FormEffect>()
+        val blockedRootParamIds = LinkedHashSet<String>()
 
         // Start from clean defaults, keeping any existing required positional text
         // (such as target host) if the preset does not override it.
@@ -221,6 +233,7 @@ class ToolFormStateReducer(
             }
 
             if (isActivating && parameter.requiresRoot && state.executionMode != ExecutionMode.ROOT) {
+                blockedRootParamIds.add(paramId)
                 effects.add(FormEffect.ShowRootRequiredSnackbar(parameter.label))
                 continue
             }
@@ -241,6 +254,18 @@ class ToolFormStateReducer(
                         updated[paramId] = content
                         clearConflicts(state.manifest, updated, paramId)
                     }
+                }
+            }
+        }
+
+        // If a preset tried to disable proot compatibility mode by enabling root-only
+        // conflicting parameters that were blocked in PROOT, keep compatibility mode ON.
+        if (state.executionMode != ExecutionMode.ROOT && blockedRootParamIds.isNotEmpty()) {
+            val unprivParam = state.manifest.findParameter(UNPRIVILEGED_MODE_PARAM_ID)
+            if (unprivParam?.type == ParameterType.TOGGLE && unprivParam.defaultValue?.booleanOrNull == true) {
+                val unprivConflicts = findBidirectionalConflicts(state.manifest, UNPRIVILEGED_MODE_PARAM_ID)
+                if (blockedRootParamIds.any { it in unprivConflicts }) {
+                    updated[UNPRIVILEGED_MODE_PARAM_ID] = true
                 }
             }
         }
@@ -268,6 +293,10 @@ class ToolFormStateReducer(
                 if (parameter.requiresRoot) {
                     clearParameter(updated, parameter)
                 }
+            }
+            val unprivParam = state.manifest.findParameter(UNPRIVILEGED_MODE_PARAM_ID)
+            if (unprivParam?.type == ParameterType.TOGGLE && unprivParam.defaultValue?.booleanOrNull == true) {
+                updated[UNPRIVILEGED_MODE_PARAM_ID] = true
             }
         }
 
@@ -311,6 +340,12 @@ class ToolFormStateReducer(
             }
         }
 
+        val unprivParam = manifest.findParameter(UNPRIVILEGED_MODE_PARAM_ID)
+        val showProotCompatDisabledNotice = executionMode == ExecutionMode.PROOT &&
+            unprivParam?.type == ParameterType.TOGGLE &&
+            unprivParam.defaultValue?.booleanOrNull == true &&
+            values[UNPRIVILEGED_MODE_PARAM_ID] as? Boolean == false
+
         return ToolFormState(
             manifest = manifest,
             values = values.toMap(),
@@ -318,6 +353,7 @@ class ToolFormStateReducer(
             isLowRamDevice = isLowRamDevice,
             preview = preview,
             activeHighImpactWarnings = warnings,
+            showProotCompatDisabledNotice = showProotCompatDisabledNotice,
         )
     }
 
@@ -383,6 +419,7 @@ class ToolFormStateReducer(
         }
 
     companion object {
+        const val UNPRIVILEGED_MODE_PARAM_ID: String = "unprivileged_mode"
         private val SAFE_SHELL_TOKEN_REGEX = Regex("^[a-zA-Z0-9._/:@+-]+$")
         const val DEFAULT_HIGH_IMPACT_WARNING: String =
             "This option may increase battery, CPU, memory, or network usage."

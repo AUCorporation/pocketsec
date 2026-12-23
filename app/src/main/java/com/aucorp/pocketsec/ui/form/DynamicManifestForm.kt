@@ -170,6 +170,8 @@ fun DynamicManifestForm(
                                 rootEnabled = rootEnabled,
                                 isLockedByRoot = isLockedByRoot,
                                 warning = highImpactWarning,
+                                showProotCompatDisabledNotice = parameter.id == ToolFormStateReducer.UNPRIVILEGED_MODE_PARAM_ID &&
+                                    state.showProotCompatDisabledNotice,
                                 onCheckedChange = { onToggleChanged(parameter.id, it) },
                                 onLockedClick = { onLockedRootRowClick(parameter.label) },
                             )
@@ -288,6 +290,7 @@ private fun ToggleParameterRow(
     rootEnabled: Boolean,
     isLockedByRoot: Boolean,
     warning: HighImpactWarning?,
+    showProotCompatDisabledNotice: Boolean = false,
     onCheckedChange: (Boolean) -> Unit,
     onLockedClick: () -> Unit,
 ) {
@@ -312,6 +315,14 @@ private fun ToggleParameterRow(
                 )
             },
         )
+        if (showProotCompatDisabledNotice) {
+            Text(
+                text = stringResource(R.string.form_proot_compat_disabled_warning),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+            )
+        }
         if (warning != null) {
             HighImpactWarningBlock(
                 warning = warning,

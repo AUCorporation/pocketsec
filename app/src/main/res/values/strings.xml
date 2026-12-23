@@ -143,6 +143,7 @@
     <string name="form_preview_label">Live Command Preview</string>
     <string name="form_root_required_snackbar">This option requires root access.</string>
     <string name="form_low_ram_advisory">Low-RAM device (≤ 4 GB): this option may slow down your device or increase battery drain.</string>
+    <string name="form_proot_compat_disabled_warning">Disabling compatibility mode in proot may trigger \'Failed to determine route\' on Android 10+.</string>
     <string name="form_output_label">Output</string>
     <string name="form_output_empty">Tap Run to execute the command and stream output here.</string>
     <string name="form_command_copied">Command copied to clipboard.</string>
