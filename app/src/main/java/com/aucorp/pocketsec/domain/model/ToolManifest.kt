@@ -138,6 +138,28 @@ data class ToolParameter(
     val description: String? = null,
 )
 
+@Serializable
+enum class OutputTipLevel {
+    @SerialName("info")
+    INFO,
+
+    @SerialName("highlight")
+    HIGHLIGHT,
+
+    @SerialName("warning")
+    WARNING,
+}
+
+/**
+ * Beginner-friendly guidance entry explaining key output tokens produced by a tool.
+ */
+@Serializable
+data class OutputTip(
+    val token: String,
+    val meaning: String,
+    val level: OutputTipLevel = OutputTipLevel.INFO,
+)
+
 /**
  * Preconfigured parameter bundle used by the Quick Guide "Load into Form" flow.
  */
@@ -172,4 +194,6 @@ data class ToolManifest(
     val guidePath: String,
     val parameters: List<ToolParameter>,
     val presets: List<ToolPreset> = emptyList(),
+    @SerialName("output_tips")
+    val outputTips: List<OutputTip> = emptyList(),
 )

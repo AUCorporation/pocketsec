@@ -148,5 +148,37 @@
         "timing": "-T4"
       }
     }
+  ],
+  "output_tips": [
+    {
+      "token": "open",
+      "meaning": "An application is actively accepting connections on this port. Prioritize these for further enumeration.",
+      "level": "highlight"
+    },
+    {
+      "token": "closed",
+      "meaning": "The host is reachable and replied with a reset (RST), so no service is currently listening on this port.",
+      "level": "info"
+    },
+    {
+      "token": "filtered",
+      "meaning": "A firewall or filter dropped the probe, so Nmap cannot confirm whether the port is open or closed.",
+      "level": "warning"
+    },
+    {
+      "token": "open|filtered",
+      "meaning": "No response was received, so the port is either open and silently dropping probes or blocked by a firewall.",
+      "level": "warning"
+    },
+    {
+      "token": "Host seems down",
+      "meaning": "Ping discovery failed or ICMP is blocked. Re-run with Skip Host Discovery (-Pn) to scan the target anyway.",
+      "level": "warning"
+    },
+    {
+      "token": "Service Info",
+      "meaning": "Summary of OS, hostname, and software clues gathered by version detection (-sV) and default scripts (-sC).",
+      "level": "highlight"
+    }
   ]
 }
