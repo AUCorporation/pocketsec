@@ -1,0 +1,148 @@
+name: Release APK
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Validate and Build Release APK
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Validate release tag format
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if ! printf '%s' "$TAG_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "ERROR: Invalid semantic version tag: $TAG_NAME" >&2
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate catalog manifests
+        run: |
+          python3 -m pip install --no-cache-dir "jsonschema>=4.23.0,<5"
+          python3 scripts/validate_catalog.py
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Run Lint and Unit Tests
+        run: ./gradlew lintDebug testDebugUnitTest --stacktrace
+
+      - name: Decode signing keystore (if configured)
+        id: signing
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ]; then
+            if [ -z "$SIGNING_KEYSTORE_PASSWORD" ] || [ -z "$SIGNING_KEY_ALIAS" ] || [ -z "$SIGNING_KEY_PASSWORD" ]; then
+              echo "ERROR: Incomplete signing secrets configured." >&2
+              exit 1
+            fi
+            umask 077
+            printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Release APK
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/release.keystore
+          KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --stacktrace
+
+      - name: Cleanup temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
+
+      - name: Package APK and generate SHA256SUMS.txt
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          IS_SIGNED: ${{ steps.signing.outputs.signed }}
+        run: |
+          mkdir -p release-assets
+          if [ "$IS_SIGNED" = "true" ]; then
+            if [ ! -f app/build/outputs/apk/release/app-release.apk ]; then
+              echo "ERROR: Signed release APK not found." >&2
+              exit 1
+            fi
+            cp app/build/outputs/apk/release/app-release.apk "release-assets/pocketsec-${TAG_NAME}.apk"
+          else
+            if [ ! -f app/build/outputs/apk/release/app-release-unsigned.apk ]; then
+              echo "ERROR: Unsigned release APK not found." >&2
+              exit 1
+            fi
+            cp app/build/outputs/apk/release/app-release-unsigned.apk "release-assets/pocketsec-${TAG_NAME}-unsigned.apk"
+          fi
+          (cd release-assets && sha256sum *.apk > SHA256SUMS.txt)
+          cat release-assets/SHA256SUMS.txt
+
+      - name: Upload release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pocketsec-release-assets
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download release bundle artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: pocketsec-release-assets
+          path: release-assets
+
+      - name: Verify SHA256SUMS before publishing
+        run: (cd release-assets && sha256sum -c SHA256SUMS.txt)
+
+      - name: Create GitHub Release via gh CLI
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG_NAME" release-assets/*.apk release-assets/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "PocketSec $TAG_NAME" \
+            --generate-notes

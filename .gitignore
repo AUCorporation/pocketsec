@@ -1,0 +1,45 @@
+# Gradle & Build outputs
+.gradle/
+build/
+app/build/
+*/build/
+captures/
+.cxx/
+.externalNativeBuild/
+
+# Local environment & Android SDK paths
+local.properties
+
+# Android Studio / IntelliJ IDE files
+.idea/
+*.iml
+.navigation/
+.kotlin/
+
+# Signing keys, keystores & secrets
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+*.pk8
+keystore.properties
+.env
+.env.*
+
+# Build artifacts & archives
+*.apk
+*.aab
+*.ap_
+*.dex
+*.zip
+*.tar.gz
+*.tar.xz
+
+# OS & temporary files
+.DS_Store
+Thumbs.db
+*.swp
+*~
+__pycache__/
+*.pyc

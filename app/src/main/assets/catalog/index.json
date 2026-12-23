@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "modules": [
+    {
+      "id": "nmap",
+      "name": "Nmap",
+      "category": "network",
+      "description": "Network discovery and port scanner for identifying open ports, running services, and operating systems.",
+      "estimated_size_mb": 6.5,
+      "requires_root_any": true,
+      "manifest_path": "catalog/nmap.json"
+    }
+  ]
+}

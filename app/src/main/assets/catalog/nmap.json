@@ -1,0 +1,152 @@
+{
+  "id": "nmap",
+  "name": "Nmap",
+  "description": "Network discovery and port scanner for identifying open ports, running services, and operating systems.",
+  "category": "network",
+  "binary": "nmap",
+  "install_source": "alpine_apk",
+  "packages": [
+    "nmap",
+    "nmap-scripts"
+  ],
+  "estimated_size_mb": 6.5,
+  "requires_root_any": true,
+  "guide_path": "guides/nmap.md",
+  "parameters": [
+    {
+      "id": "target",
+      "label": "Target Host or CIDR",
+      "type": "text",
+      "required": true,
+      "placeholder": "10.10.10.10 or 192.168.1.0/24",
+      "description": "IP address, hostname, or subnet range to scan. Only scan targets you are authorized to test."
+    },
+    {
+      "id": "tcp_connect",
+      "label": "TCP Connect Scan",
+      "flag": "-sT",
+      "type": "toggle",
+      "requires_root": false,
+      "conflicts_with": [
+        "syn_scan"
+      ],
+      "description": "Performs a full TCP three-way handshake. Works without root privileges."
+    },
+    {
+      "id": "syn_scan",
+      "label": "SYN Stealth Scan",
+      "flag": "-sS",
+      "type": "toggle",
+      "requires_root": true,
+      "conflicts_with": [
+        "tcp_connect"
+      ],
+      "description": "Sends raw SYN packets without completing the handshake. Faster and quieter, but requires root."
+    },
+    {
+      "id": "os_detect",
+      "label": "OS Detection",
+      "flag": "-O",
+      "type": "toggle",
+      "requires_root": true,
+      "description": "Attempts to fingerprint the target operating system using raw TCP/IP probes."
+    },
+    {
+      "id": "service_version",
+      "label": "Service Version Detection",
+      "flag": "-sV",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Probes open ports to determine the running service name and software version."
+    },
+    {
+      "id": "default_scripts",
+      "label": "Default NSE Scripts",
+      "flag": "-sC",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Runs the default set of safe Nmap Scripting Engine (NSE) scripts against discovered services."
+    },
+    {
+      "id": "skip_ping",
+      "label": "Skip Host Discovery",
+      "flag": "-Pn",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Treats all hosts as online and skips the initial ping check. Useful when ICMP is blocked."
+    },
+    {
+      "id": "ports",
+      "label": "Custom Ports",
+      "flag": "-p",
+      "type": "text",
+      "required": false,
+      "placeholder": "22,80,443 or 1-1000",
+      "conflicts_with": [
+        "all_ports"
+      ],
+      "description": "Comma-separated list or range of TCP ports to scan instead of the default top 1,000."
+    },
+    {
+      "id": "all_ports",
+      "label": "Scan All TCP Ports",
+      "flag": "-p-",
+      "type": "toggle",
+      "requires_root": false,
+      "resource_impact": "high",
+      "conflicts_with": [
+        "ports"
+      ],
+      "warning_text": "Scanning all 65,535 TCP ports takes significant time, increases battery and data usage, and generates heavy network traffic.",
+      "description": "Scans every TCP port from 1 to 65535 instead of only the top 1,000 common ports."
+    },
+    {
+      "id": "timing",
+      "label": "Timing Template",
+      "type": "select",
+      "options": [
+        "-T2",
+        "-T3",
+        "-T4"
+      ],
+      "requires_root": false,
+      "description": "Controls scan speed and aggressiveness: -T2 (polite), -T3 (default), or -T4 (aggressive)."
+    }
+  ],
+  "presets": [
+    {
+      "id": "quick_service_scan",
+      "title": "Quick Service Scan",
+      "description": "Non-root TCP connect scan with version detection and default scripts on the top 1,000 ports.",
+      "values": {
+        "tcp_connect": true,
+        "service_version": true,
+        "default_scripts": true,
+        "skip_ping": true,
+        "timing": "-T4"
+      }
+    },
+    {
+      "id": "stealth_syn_os",
+      "title": "Stealth SYN + OS Detection",
+      "description": "Root-only SYN scan with operating system fingerprinting and service version detection.",
+      "values": {
+        "syn_scan": true,
+        "os_detect": true,
+        "service_version": true,
+        "timing": "-T3"
+      }
+    },
+    {
+      "id": "full_tcp_sweep",
+      "title": "Full TCP Port Sweep",
+      "description": "Non-root sweep across all 65,535 TCP ports to uncover hidden services.",
+      "values": {
+        "tcp_connect": true,
+        "all_ports": true,
+        "skip_ping": true,
+        "timing": "-T4"
+      }
+    }
+  ]
+}

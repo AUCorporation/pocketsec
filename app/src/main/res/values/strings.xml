@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PocketSec</string>
+    <string name="shell_subtitle">Lightweight modular security toolkit</string>
+    <string name="phase_status_title">Phase 1 Ready</string>
+    <string name="phase_status_body">Foundation shell is initialized. Alpine bootstrap, execution engine, and modular tool catalog will arrive in upcoming phases.</string>
+</resources>
