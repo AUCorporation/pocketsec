@@ -68,7 +68,8 @@ class ProotExecutionBackend(
             "PROOT_TMP_DIR" to tmpDir.absolutePath,
             "LD_LIBRARY_PATH" to nativeLibraryDir.absolutePath,
             "HOME" to "/root",
-            "TERM" to "xterm-256color",
+            "TERM" to "dumb",
+            "NO_COLOR" to "1",
             "PATH" to DEFAULT_CONTAINER_PATH,
             "LANG" to "C.UTF-8",
         )

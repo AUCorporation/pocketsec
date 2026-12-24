@@ -85,7 +85,8 @@ class ExecutionBackendsTest {
         assertEquals(libLoader.absolutePath, invocation.environment["PROOT_LOADER"])
         assertEquals(nativeLibDir.absolutePath, invocation.environment["LD_LIBRARY_PATH"])
         assertEquals("/root", invocation.environment["HOME"])
-        assertEquals("xterm-256color", invocation.environment["TERM"])
+        assertEquals("dumb", invocation.environment["TERM"])
+        assertEquals("1", invocation.environment["NO_COLOR"])
         assertEquals("C.UTF-8", invocation.environment["LANG"])
 
         // Reject leading '-' on command[0] (option injection into proot).
@@ -156,6 +157,9 @@ class ExecutionBackendsTest {
         assertEquals(fakeSu.absolutePath, invocationWithoutHelper.command[0])
         assertEquals("0", invocationWithoutHelper.command[1])
         assertFalse("Must never invoke sh -c", invocationWithoutHelper.command.contains("-c"))
+        assertTrue(invocationWithoutHelper.command.contains("TERM=dumb"))
+        assertTrue(invocationWithoutHelper.command.contains("NO_COLOR=1"))
+        assertFalse(invocationWithoutHelper.command.contains("TERM=xterm-256color"))
         assertTrue(invocationWithoutHelper.command.contains("chroot"))
         assertFalse(invocationWithoutHelper.command.contains(RootChrootExecutionBackend.CHDIR_HELPER_CONTAINER_PATH))
         assertEquals(

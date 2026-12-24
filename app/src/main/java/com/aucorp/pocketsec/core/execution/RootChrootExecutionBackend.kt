@@ -86,13 +86,14 @@ class RootChrootExecutionBackend(
         val rootfsCanonical = resolveRootfsDir(config)
         val useChdirHelper = config.workingDirectory != "/" && hasChdirHelper(rootfsCanonical)
 
-        val argv = buildList(13 + command.size) {
+        val argv = buildList(14 + command.size) {
             add(suPath)
             add("0")
             add("env")
             add("-i")
             add("HOME=/root")
-            add("TERM=xterm-256color")
+            add("TERM=dumb")
+            add("NO_COLOR=1")
             add("PATH=$DEFAULT_CONTAINER_PATH")
             add("LANG=C.UTF-8")
             add("PWD=${config.workingDirectory}")

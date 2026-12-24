@@ -207,8 +207,9 @@ class ProcessRunner(
         logStore: RingBufferLogStore?,
         onLine: suspend (LogLine) -> Unit,
     ) {
-        val text = builder.toString()
+        val rawText = builder.toString()
         builder.setLength(0)
+        val text = AnsiSanitizer.sanitizeLine(rawText) ?: return
         val line = LogLine(
             timestampMs = System.currentTimeMillis(),
             stream = streamType,

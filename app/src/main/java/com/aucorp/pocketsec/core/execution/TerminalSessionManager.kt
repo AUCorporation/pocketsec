@@ -490,8 +490,9 @@ class TerminalSessionManager(
     }
 
     private fun appendBufferLine(builder: StringBuilder, streamType: StreamType) {
-        val text = builder.toString()
+        val rawText = builder.toString()
         builder.setLength(0)
+        val text = AnsiSanitizer.sanitizeLine(rawText) ?: return
         logStore.append(
             LogLine(
                 timestampMs = System.currentTimeMillis(),
