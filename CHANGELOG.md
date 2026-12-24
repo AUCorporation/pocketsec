@@ -6,12 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-24
+
+### Added
+- **sqlmap Resilience Options:** Added optional, backward-compatible `--random-agent` (`random_agent` toggle) and `--timeout` (`timeout` integer socket timeout) parameters to `sqlmap.json` with mobile-network and basic WAF/User-Agent guidance in `guides/sqlmap.md`.
+- **ANSI / VT100 Terminal Output Sanitizer:** Added O(N) `AnsiSanitizer` (`strip` / `sanitizeLine`) wired into both `ProcessRunner` and `TerminalSessionManager` to strip raw CSI, OSC, DCS/SOS/PM/APC, charset shift, and single-char ESC sequences while suppressing phantom blank lines from escape-only control output.
+
 ### Fixed
-- **Netcat (`netcat-openbsd`) Positional Port & Listen Mode Mapping (P0):**
+- **Netcat (`netcat-openbsd`) Positional Port, Listen Mode & Connect Mode Validation:**
   - Added backward-compatible explicit `position` support to `schemas/module.schema.json`, `scripts/validate_catalog.py`, `ToolParameter`, and `SafeCommandBuilder` with deterministic positional ordering (`(position, declarationIndex)`) after flag arguments.
-  - Fixed `netcat.json` and `guides/netcat.md` so target/listen `port` is positional (`position: 2` after optional `target` at `position: 1`) instead of `-p`, producing valid OpenBSD `nc` commands for Zero-I/O Port Scan (`nc -z -v -w 3 scanme.nmap.org 80`) and TCP Listener (`nc -l -v 4444`).
-  - Separated `-p` into an optional `source_port` parameter (`conflicts_with: ["listen_mode"]`, `HIGH` impact + privileged `< 1024` ROOT warning), and updated `ToolFormStateReducer` + `DynamicManifestForm` to preserve positional inputs across non-overriding presets and disable conflicting inputs (such as `-p` while Listen Mode `-l` is enabled) with inline notices.
-  - Added schema-driven `required_unless` validation (`target` required unless `listen_mode` is active) across `module.schema.json`, `validate_catalog.py`, `SafeCommandBuilder`, `ToolFormStateReducer`, `DynamicManifestForm`, and `ToolDetailScreen` (gating Run on valid preview), plus regression tests for Connect Mode empty-target rejection and BusyBox symlink vs. OpenBSD `/usr/bin/nc` resolution.
+  - Fixed `netcat.json` and `guides/netcat.md` so target/listen `port` is positional (`position: 2` after `target` at `position: 1`) instead of `-p`, producing valid OpenBSD `nc` commands for Zero-I/O Port Scan (`nc -z -v -w 3 scanme.nmap.org 80`) and TCP Listener (`nc -l -v 4444`).
+  - Separated `-p` into an optional `source_port` parameter (`conflicts_with: ["listen_mode"]`, `HIGH` impact + privileged `< 1024` ROOT warning) and disabled conflicting form fields in `DynamicManifestForm`.
+  - Added schema-driven `required_unless` validation (`target` required unless `listen_mode` is active) across schema, validator, `SafeCommandBuilder`, `ToolFormStateReducer`, `DynamicManifestForm`, and `ToolDetailScreen` (gating Run on valid preview), plus regression tests for Connect Mode empty-target rejection and BusyBox symlink vs. OpenBSD `/usr/bin/nc` resolution.
+- **Non-PTY Execution Environment:** Set `TERM=dumb` and `NO_COLOR=1` in `ProotExecutionBackend` and `RootChrootExecutionBackend` so tools like `sqlmap` do not emit alternate-screen or `curses`/`terminfo` escape sequences at the source.
+
+### Changed
+- Bumped Android `versionCode` to `5` and `versionName` to `"0.1.4"`.
 
 ## [0.1.3] - 2026-12-23
 
