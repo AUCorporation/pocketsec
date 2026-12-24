@@ -145,10 +145,6 @@ class ToolFormStateReducer(
             return ReductionResult(state)
         }
 
-        if (text.isNotBlank() && paramId in state.disabledByConflict) {
-            return ReductionResult(state)
-        }
-
         if (text.isNotBlank() && parameter.requiresRoot && state.executionMode != ExecutionMode.ROOT) {
             return ReductionResult(
                 state = state,
@@ -181,10 +177,6 @@ class ToolFormStateReducer(
     ): ReductionResult {
         val parameter = state.manifest.findParameter(paramId) ?: return ReductionResult(state)
         if (parameter.type != ParameterType.SELECT) return ReductionResult(state)
-
-        if (!option.isNullOrBlank() && paramId in state.disabledByConflict) {
-            return ReductionResult(state)
-        }
 
         if (!option.isNullOrBlank() && parameter.requiresRoot && state.executionMode != ExecutionMode.ROOT) {
             return ReductionResult(

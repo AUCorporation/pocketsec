@@ -368,12 +368,19 @@ class ToolFormStateReducerTest {
         assertEquals(null, state.values["source_port"])
         assertEquals("Listen Mode", state.disabledByConflict["source_port"])
 
-        // Attempting to type into a conflict-disabled field is ignored.
-        val afterBlockedEdit = reducer.onTextChanged(state, "source_port", "5555").state
-        assertEquals(null, afterBlockedEdit.values["source_port"])
+        // Programmatically setting Source Port clears Listen Mode so -l and -p never coexist.
+        val afterProgrammaticSourcePort = reducer.onTextChanged(state, "source_port", "5555").state
+        assertEquals("5555", afterProgrammaticSourcePort.values["source_port"])
+        assertEquals(false, afterProgrammaticSourcePort.values["listen_mode"])
+        assertEquals(null, afterProgrammaticSourcePort.disabledByConflict["source_port"])
+
+        // Re-enabling Listen Mode clears Source Port and re-populates disabledByConflict.
+        val afterListenOnAgain = reducer.onToggleChanged(afterProgrammaticSourcePort, "listen_mode", true).state
+        assertEquals(null, afterListenOnAgain.values["source_port"])
+        assertEquals("Listen Mode", afterListenOnAgain.disabledByConflict["source_port"])
 
         // Turning Listen Mode off re-enables Source Port.
-        val afterListenOff = reducer.onToggleChanged(state, "listen_mode", false).state
+        val afterListenOff = reducer.onToggleChanged(afterListenOnAgain, "listen_mode", false).state
         assertEquals(null, afterListenOff.disabledByConflict["source_port"])
     }
 
