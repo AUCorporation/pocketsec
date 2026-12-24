@@ -12,6 +12,10 @@ sqlmap automates detection and enumeration of SQL injection vulnerabilities in w
 - **`--level <1-5>` (Test Depth):** Increases the number of parameters and headers tested (`1` default).
 - **`--risk <1-3>` (Payload Risk):** Adds heavier payloads (**high resource impact** at higher levels).
 - **`--dump-all` (Dump All):** Exports all accessible tables (**high resource impact**).
+- **`--random-agent` (Random User-Agent):** Replaces sqlmap's default HTTP `User-Agent` string with a randomly chosen browser header, useful against labs with basic User-Agent or WAF filtering.
+- **`--timeout <sec>` (Socket Timeout):** Sets how many seconds to wait before aborting an HTTP connection (`5–120` is recommended on higher-latency mobile networks to avoid false timeouts).
+
+> **Tip:** Both `--random-agent` and `--timeout` are optional and off/blank by default. Enable `--random-agent` if requests are immediately blocked with HTTP 403, and set `--timeout` (e.g., `30`–`60`) if connections drop over cellular or VPN links.
 
 ## Common CTF Scenarios
 

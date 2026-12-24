@@ -106,6 +106,24 @@
       ],
       "warning_text": "Dumping all databases can generate massive output, high storage usage, and long execution times.",
       "description": "Exports all rows from all accessible databases."
+    },
+    {
+      "id": "random_agent",
+      "label": "Random User-Agent",
+      "flag": "--random-agent",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Uses a randomly selected HTTP User-Agent header instead of sqlmap's default signature."
+    },
+    {
+      "id": "timeout",
+      "label": "Socket Timeout (seconds)",
+      "flag": "--timeout",
+      "type": "number",
+      "input_format": "integer",
+      "required": false,
+      "placeholder": "30",
+      "description": "Seconds to wait before timing out an HTTP connection (5-120 recommended on mobile networks)."
     }
   ],
   "presets": [
