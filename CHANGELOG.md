@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-24
+
 ### Fixed
 - **John the Ripper (`john`) `--flag=value` Separator & Mode Conflict Validation:**
   - Added backward-compatible `value_separator` (`" "` default, `"="` supported) to `schemas/module.schema.json`, `scripts/validate_catalog.py`, `ToolParameter` (`ValueSeparator.SPACE` / `ValueSeparator.EQUALS`), and `SafeCommandBuilder`, emitting single `"--flag=value"` argv tokens without `sh -c` and rejecting invalid `=` manifest definitions.
@@ -14,6 +16,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **In-Place Carriage-Return (`\r`) & `ffuf` Progress Stream Handling:**
   - Added shared `TerminalLineProcessor` wired into both `ProcessRunner` and `TerminalSessionManager` to distinguish standard `\r\n` (CRLF) newlines from standalone `\r` carriage-return overwrites across arbitrary read chunk boundaries, and to split delimiter-less `ffuf v2.3.0` non-TTY `STDERR` progress frames (`:: Progress: [...] ::`) so progress lines never concatenate (`:::: Progress:`) or hit `[truncated]`.
   - Added per-stream in-place transient line updates (`upsertTransient` / `finalizeTransient`) to `RingBufferLogStore`, keeping rapid progress ticks in a single `sequenceId` slot without bloating the ring buffer or saved logs and without ever overwriting or evicting interleaved `STDOUT` findings.
+
+### Changed
+- Bumped Android `versionCode` to `6` and `versionName` to `"0.1.5"`.
 
 ## [0.1.4] - 2026-12-24
 
