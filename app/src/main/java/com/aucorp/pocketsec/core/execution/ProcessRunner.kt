@@ -154,69 +154,45 @@ class ProcessRunner(
     ) {
         val reader = InputStreamReader(input, Charsets.UTF_8)
         val buffer = CharArray(READ_CHUNK_SIZE)
-        val lineBuilder = StringBuilder(256)
-        var skipNextLf = false
+        val processor = TerminalLineProcessor(
+            maxLineChars = maxLineChars,
+            onCommitLine = { text ->
+                val line = LogLine(
+                    timestampMs = System.currentTimeMillis(),
+                    stream = streamType,
+                    text = text,
+                )
+                logStore?.append(line)
+                onLine(line)
+            },
+            onUpsertProgress = { text ->
+                val line = LogLine(
+                    timestampMs = System.currentTimeMillis(),
+                    stream = streamType,
+                    text = text,
+                )
+                val stored = logStore?.upsertTransient(line) ?: line
+                onLine(stored)
+            },
+            onFinalizeProgress = {
+                logStore?.finalizeTransient(streamType)
+            },
+        )
 
         try {
             while (kotlin.coroutines.coroutineContext.isActive) {
                 val read = reader.read(buffer)
                 if (read == -1) break
-
-                for (i in 0 until read) {
-                    val ch = buffer[i]
-                    if (skipNextLf) {
-                        skipNextLf = false
-                        if (ch == '\n') continue
-                    }
-
-                    when (ch) {
-                        '\n' -> {
-                            emitLine(lineBuilder, streamType, logStore, onLine)
-                        }
-
-                        '\r' -> {
-                            emitLine(lineBuilder, streamType, logStore, onLine)
-                            skipNextLf = true
-                        }
-
-                        else -> {
-                            lineBuilder.append(ch)
-                            if (lineBuilder.length >= maxLineChars) {
-                                lineBuilder.append(TRUNCATED_SUFFIX)
-                                emitLine(lineBuilder, streamType, logStore, onLine)
-                            }
-                        }
-                    }
-                }
+                processor.processChunk(buffer, read)
+                processor.onChunkEnd()
             }
-
-            if (lineBuilder.isNotEmpty()) {
-                emitLine(lineBuilder, streamType, logStore, onLine)
-            }
+            processor.finish()
         } catch (_: java.io.IOException) {
             // Stream closed due to process termination or cancellation.
-            if (lineBuilder.isNotEmpty() && kotlin.coroutines.coroutineContext.isActive) {
-                runCatching { emitLine(lineBuilder, streamType, logStore, onLine) }
+            if (kotlin.coroutines.coroutineContext.isActive) {
+                runCatching { processor.finish() }
             }
         }
-    }
-
-    private suspend fun emitLine(
-        builder: StringBuilder,
-        streamType: StreamType,
-        logStore: RingBufferLogStore?,
-        onLine: suspend (LogLine) -> Unit,
-    ) {
-        val rawText = builder.toString()
-        builder.setLength(0)
-        val text = AnsiSanitizer.sanitizeLine(rawText) ?: return
-        val line = LogLine(
-            timestampMs = System.currentTimeMillis(),
-            stream = streamType,
-            text = text,
-        )
-        logStore?.append(line)
-        onLine(line)
     }
 
     private fun terminateProcessSafely(process: Process) {
@@ -242,6 +218,5 @@ class ProcessRunner(
         const val DEFAULT_GRACEFUL_TIMEOUT_MS: Long = 1_500L
         private const val FORCE_KILL_WAIT_MS: Long = 500L
         private const val READ_CHUNK_SIZE: Int = 4096
-        private const val TRUNCATED_SUFFIX: String = " [truncated]"
     }
 }

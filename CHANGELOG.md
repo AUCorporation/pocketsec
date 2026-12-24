@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- **In-Place Carriage-Return (`\r`) & `ffuf` Progress Stream Handling:**
+  - Added shared `TerminalLineProcessor` wired into both `ProcessRunner` and `TerminalSessionManager` to distinguish standard `\r\n` (CRLF) newlines from standalone `\r` carriage-return overwrites across arbitrary read chunk boundaries, and to split delimiter-less `ffuf v2.3.0` non-TTY `STDERR` progress frames (`:: Progress: [...] ::`) so progress lines never concatenate (`:::: Progress:`) or hit `[truncated]`.
+  - Added per-stream in-place transient line updates (`upsertTransient` / `finalizeTransient`) to `RingBufferLogStore`, keeping rapid progress ticks in a single `sequenceId` slot without bloating the ring buffer or saved logs and without ever overwriting or evicting interleaved `STDOUT` findings.
+
 ## [0.1.4] - 2026-12-24
 
 ### Added

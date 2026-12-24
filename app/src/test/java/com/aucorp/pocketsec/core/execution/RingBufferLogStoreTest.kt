@@ -92,4 +92,51 @@ class RingBufferLogStoreTest {
         assertEquals((threads * linesPerThread - 500).toLong(), store.totalDropped())
         assertEquals(500, store.snapshot().size)
     }
+
+    @Test
+    fun upsertTransientUpdatesInPlacePerStreamWithoutEvictingOrAffectingOtherStreams() {
+        val store = RingBufferLogStore(maxLines = 10)
+
+        val firstProgress = store.upsertTransient(
+            LogLine(timestampMs = 1L, stream = StreamType.STDERR, text = ":: Progress: [1/100] ::")
+        )
+        store.append(LogLine(timestampMs = 2L, stream = StreamType.STDOUT, text = "admin [Status: 200]"))
+
+        for (i in 2..100) {
+            val updated = store.upsertTransient(
+                LogLine(timestampMs = i.toLong(), stream = StreamType.STDERR, text = ":: Progress: [$i/100] ::")
+            )
+            assertEquals(firstProgress.sequenceId, updated.sequenceId)
+        }
+        store.append(LogLine(timestampMs = 101L, stream = StreamType.STDOUT, text = "login [Status: 302]"))
+
+        assertEquals(3, store.size())
+        assertEquals(0L, store.totalDropped())
+        val snapshot = store.snapshot()
+        assertEquals(
+            listOf(
+                ":: Progress: [100/100] ::",
+                "admin [Status: 200]",
+                "login [Status: 302]",
+            ),
+            snapshot.map { it.text },
+        )
+        assertEquals(firstProgress.sequenceId, snapshot.first().sequenceId)
+
+        // Normal append on STDERR closes its active transient slot, so next progress opens a new row.
+        store.append(LogLine(timestampMs = 102L, stream = StreamType.STDERR, text = "stderr notice"))
+        val nextProgress = store.upsertTransient(
+            LogLine(timestampMs = 103L, stream = StreamType.STDERR, text = ":: Progress: [1/10] ::")
+        )
+        assertTrue(nextProgress.sequenceId > firstProgress.sequenceId)
+        assertEquals(5, store.size())
+
+        // finalizeTransient also closes the active slot cleanly.
+        store.finalizeTransient(StreamType.STDERR)
+        val afterFinalize = store.upsertTransient(
+            LogLine(timestampMs = 104L, stream = StreamType.STDERR, text = ":: Progress: [1/5] ::")
+        )
+        assertTrue(afterFinalize.sequenceId > nextProgress.sequenceId)
+        assertEquals(6, store.size())
+    }
 }

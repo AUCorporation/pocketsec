@@ -448,59 +448,46 @@ class TerminalSessionManager(
     ) {
         val reader = InputStreamReader(input, Charsets.UTF_8)
         val buffer = CharArray(READ_CHUNK_SIZE)
-        val lineBuilder = StringBuilder(256)
-        var skipNextLf = false
+        val processor = TerminalLineProcessor(
+            maxLineChars = maxLineChars,
+            onCommitLine = { text ->
+                logStore.append(
+                    LogLine(
+                        timestampMs = System.currentTimeMillis(),
+                        stream = streamType,
+                        text = text,
+                    )
+                )
+                dirty.set(true)
+            },
+            onUpsertProgress = { text ->
+                logStore.upsertTransient(
+                    LogLine(
+                        timestampMs = System.currentTimeMillis(),
+                        stream = streamType,
+                        text = text,
+                    )
+                )
+                dirty.set(true)
+            },
+            onFinalizeProgress = {
+                logStore.finalizeTransient(streamType)
+            },
+        )
 
         try {
             while (kotlin.coroutines.coroutineContext.isActive) {
                 val read = reader.read(buffer)
                 if (read == -1) break
-
-                for (i in 0 until read) {
-                    val ch = buffer[i]
-                    if (skipNextLf) {
-                        skipNextLf = false
-                        if (ch == '\n') continue
-                    }
-
-                    when (ch) {
-                        '\n' -> appendBufferLine(lineBuilder, streamType)
-                        '\r' -> {
-                            appendBufferLine(lineBuilder, streamType)
-                            skipNextLf = true
-                        }
-                        else -> {
-                            lineBuilder.append(ch)
-                            if (lineBuilder.length >= maxLineChars) {
-                                lineBuilder.append(TRUNCATED_SUFFIX)
-                                appendBufferLine(lineBuilder, streamType)
-                            }
-                        }
-                    }
-                }
+                processor.processChunk(buffer, read)
+                processor.onChunkEnd()
             }
-            if (lineBuilder.isNotEmpty()) {
-                appendBufferLine(lineBuilder, streamType)
-            }
+            processor.finish()
         } catch (_: IOException) {
-            if (lineBuilder.isNotEmpty() && kotlin.coroutines.coroutineContext.isActive) {
-                appendBufferLine(lineBuilder, streamType)
+            if (kotlin.coroutines.coroutineContext.isActive) {
+                processor.finish()
             }
         }
-    }
-
-    private fun appendBufferLine(builder: StringBuilder, streamType: StreamType) {
-        val rawText = builder.toString()
-        builder.setLength(0)
-        val text = AnsiSanitizer.sanitizeLine(rawText) ?: return
-        logStore.append(
-            LogLine(
-                timestampMs = System.currentTimeMillis(),
-                stream = streamType,
-                text = text,
-            )
-        )
-        dirty.set(true)
     }
 
     private fun appendSystemLine(text: String) {
@@ -555,7 +542,6 @@ class TerminalSessionManager(
         private const val FORCE_KILL_WAIT_MS: Long = 500L
         private const val STREAM_DRAIN_TIMEOUT_MS: Long = 300L
         private const val STOP_JOIN_TIMEOUT_MS: Long = 1_500L
-        private const val TRUNCATED_SUFFIX: String = " [truncated]"
 
         internal fun defaultStartProcess(invocation: ProcessInvocation): Process {
             require(invocation.command.isNotEmpty()) { "Command must not be empty." }
