@@ -150,6 +150,11 @@
             "type": "string",
             "pattern": "^-{1,2}[a-zA-Z0-9][a-zA-Z0-9_-]*$"
           },
+          "position": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "1-based positional argument order when flag is omitted."
+          },
           "type": {
             "type": "string",
             "enum": [

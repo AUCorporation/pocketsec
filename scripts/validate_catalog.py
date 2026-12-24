@@ -279,7 +279,29 @@ def main() -> int:
                     f"{rel_manifest}: parameter requires root but requires_root_any is false"
                 )
 
+            seen_positions: dict[int, str] = {}
             for pid, param in param_map.items():
+                pos = param.get("position")
+                if pos is not None:
+                    if isinstance(pos, bool) or not isinstance(pos, int) or pos < 1:
+                        errors.append(
+                            f"{rel_manifest}: parameter '{pid}' position must be a positive integer >= 1"
+                        )
+                    else:
+                        if param.get("flag") is not None:
+                            errors.append(
+                                f"{rel_manifest}: parameter '{pid}' cannot set both 'flag' and 'position'"
+                            )
+                        if param.get("type") == "toggle":
+                            errors.append(
+                                f"{rel_manifest}: toggle parameter '{pid}' cannot be positional (must declare 'flag')"
+                            )
+                        if pos in seen_positions:
+                            errors.append(
+                                f"{rel_manifest}: duplicate positional index {pos} on '{pid}' and '{seen_positions[pos]}'"
+                            )
+                        else:
+                            seen_positions[pos] = pid
                 if "default_value" in param and param["default_value"] is not None:
                     dval = param["default_value"]
                     ptype = param.get("type")

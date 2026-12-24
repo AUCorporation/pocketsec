@@ -146,6 +146,7 @@ data class ToolParameter(
     val id: String,
     val label: String,
     val flag: String? = null,
+    val position: Int? = null,
     val type: ParameterType,
     @SerialName("input_format")
     val inputFormat: InputFormat? = null,

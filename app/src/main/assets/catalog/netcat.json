@@ -22,20 +22,38 @@
     {
       "id": "target",
       "label": "Target Host or IP",
+      "position": 1,
       "type": "text",
       "input_format": "ip_or_host",
-      "required": true,
-      "placeholder": "10.10.10.10",
-      "description": "Remote host IP or hostname to connect to."
+      "required": false,
+      "placeholder": "scanme.nmap.org",
+      "description": "Remote host IP or hostname to connect to or scan (optional local bind address in Listen Mode)."
     },
     {
       "id": "port",
-      "label": "Port",
+      "label": "Target / Listen Port",
+      "position": 2,
+      "type": "number",
+      "input_format": "integer",
+      "required": true,
+      "placeholder": "80",
+      "description": "Positional target port (for connect/scan) or local listening port (with -l). OpenBSD nc takes port positionally, not via -p."
+    },
+    {
+      "id": "source_port",
+      "label": "Source Port (Optional)",
       "flag": "-p",
       "type": "number",
       "input_format": "integer",
-      "placeholder": "4444",
-      "description": "Port number to listen on (with -l) or source port."
+      "required": false,
+      "placeholder": "50000",
+      "requires_root": false,
+      "resource_impact": "high",
+      "warning_text": "Local source port (-p). Binding ports below 1024 requires ROOT privileges; use 1024-65535 in non-root proot mode.",
+      "conflicts_with": [
+        "listen_mode"
+      ],
+      "description": "Optional local source port (-p). Incompatible with Listen Mode (-l); ports below 1024 require ROOT."
     },
     {
       "id": "zero_io",
@@ -55,9 +73,10 @@
       "type": "toggle",
       "requires_root": false,
       "conflicts_with": [
-        "zero_io"
+        "zero_io",
+        "source_port"
       ],
-      "description": "Listens for an incoming connection on the specified port."
+      "description": "Listens for an incoming connection on the positional port (incompatible with -z and -p)."
     },
     {
       "id": "verbose",
@@ -89,31 +108,34 @@
     {
       "id": "tcp_port_check",
       "title": "TCP Port Check",
-      "description": "Verbose zero-I/O check with a 3-second timeout.",
+      "description": "Verbose zero-I/O check on port 80 with a 3-second timeout.",
       "values": {
         "zero_io": true,
         "verbose": true,
-        "timeout": 3
+        "timeout": 3,
+        "port": 80
       }
     },
     {
       "id": "udp_probe",
       "title": "UDP Probe",
-      "description": "Check a UDP service port with verbose status and timeout.",
+      "description": "Check UDP port 161 with verbose status and a 3-second timeout.",
       "values": {
         "zero_io": true,
         "udp_mode": true,
         "verbose": true,
-        "timeout": 3
+        "timeout": 3,
+        "port": 161
       }
     },
     {
       "id": "listener_4444",
       "title": "TCP Listener (4444)",
-      "description": "Open a local verbose TCP listener on port 4444 for lab exercises.",
+      "description": "Open a local verbose TCP listener on positional port 4444 for lab exercises.",
       "values": {
         "listen_mode": true,
         "verbose": true,
+        "target": "",
         "port": 4444
       }
     }

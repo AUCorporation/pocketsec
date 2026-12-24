@@ -67,11 +67,35 @@ object SafeCommandBuilder {
         validateBinary(manifest.binary)
 
         val parametersById = LinkedHashMap<String, ToolParameter>(manifest.parameters.size)
+        val usedPositions = HashSet<Int>()
         for (parameter in manifest.parameters) {
             if (parametersById.put(parameter.id, parameter) != null) {
                 throw CommandBuildException.InvalidManifestException(
                     "Duplicate parameter id '${parameter.id}' in manifest '${manifest.id}'."
                 )
+            }
+            val position = parameter.position
+            if (position != null) {
+                if (position < 1) {
+                    throw CommandBuildException.InvalidManifestException(
+                        "Parameter '${parameter.id}' in manifest '${manifest.id}' must have position >= 1 (got $position)."
+                    )
+                }
+                if (parameter.flag != null) {
+                    throw CommandBuildException.InvalidManifestException(
+                        "Parameter '${parameter.id}' in manifest '${manifest.id}' cannot specify both flag and position."
+                    )
+                }
+                if (parameter.type == ParameterType.TOGGLE) {
+                    throw CommandBuildException.InvalidManifestException(
+                        "Toggle parameter '${parameter.id}' in manifest '${manifest.id}' cannot specify position."
+                    )
+                }
+                if (!usedPositions.add(position)) {
+                    throw CommandBuildException.InvalidManifestException(
+                        "Duplicate positional index $position in manifest '${manifest.id}'."
+                    )
+                }
             }
         }
 
@@ -150,9 +174,9 @@ object SafeCommandBuilder {
 
         // 4. Validate each active parameter and assemble flags before positional arguments.
         val flagArgs = mutableListOf<String>()
-        val positionalArgs = mutableListOf<String>()
+        val positionalArgs = mutableListOf<IndexedPositionalArg>()
 
-        for (parameter in manifest.parameters) {
+        for ((index, parameter) in manifest.parameters.withIndex()) {
             val activeValue = activeValues[parameter.id] ?: continue
             val flag = parameter.flag
             if (flag != null) {
@@ -188,8 +212,14 @@ object SafeCommandBuilder {
                             flagArgs.add(flag)
                             flagArgs.add(selected)
                         }
-                        selected.startsWith("-") -> flagArgs.add(selected)
-                        else -> positionalArgs.add(selected)
+                        parameter.position == null && selected.startsWith("-") -> flagArgs.add(selected)
+                        else -> positionalArgs.add(
+                            IndexedPositionalArg(
+                                position = parameter.position ?: Int.MAX_VALUE,
+                                declarationIndex = index,
+                                value = selected,
+                            )
+                        )
                     }
                 }
 
@@ -207,18 +237,34 @@ object SafeCommandBuilder {
                         flagArgs.add(flag)
                         flagArgs.add(validated)
                     } else {
-                        positionalArgs.add(validated)
+                        positionalArgs.add(
+                            IndexedPositionalArg(
+                                position = parameter.position ?: Int.MAX_VALUE,
+                                declarationIndex = index,
+                                value = validated,
+                            )
+                        )
                     }
                 }
             }
         }
 
-        return buildList(1 + flagArgs.size + positionalArgs.size) {
+        val orderedPositionalArgs = positionalArgs
+            .sortedWith(compareBy<IndexedPositionalArg>({ it.position }, { it.declarationIndex }))
+            .map { it.value }
+
+        return buildList(1 + flagArgs.size + orderedPositionalArgs.size) {
             add(manifest.binary)
             addAll(flagArgs)
-            addAll(positionalArgs)
+            addAll(orderedPositionalArgs)
         }
     }
+
+    private data class IndexedPositionalArg(
+        val position: Int,
+        val declarationIndex: Int,
+        val value: String,
+    )
 
     /**
      * Convenience helper for building a command from a [ToolPreset] plus user [overrides]
