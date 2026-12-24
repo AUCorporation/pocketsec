@@ -10,6 +10,7 @@ import com.aucorp.pocketsec.domain.model.ModuleLegal
 import com.aucorp.pocketsec.domain.model.ParameterType
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.model.ToolParameter
+import com.aucorp.pocketsec.domain.model.ValueSeparator
 import com.aucorp.pocketsec.domain.validator.InputValidator
 import com.aucorp.pocketsec.domain.validator.ValidationResult
 import kotlinx.serialization.json.booleanOrNull
@@ -860,6 +861,222 @@ class SafeCommandBuilderTest {
         )
         assertThrows(CommandBuildException.InvalidManifestException::class.java) {
             SafeCommandBuilder.build(bothRequiredManifest, mapOf("target" to "10.10.10.10"), ExecutionMode.PROOT)
+        }
+    }
+
+    @Test
+    fun johnWordlistAndFormatUseEqualsSeparatorWithPositionalHashFile() {
+        val johnManifest = repository.loadManifest("john")
+
+        val argv = SafeCommandBuilder.build(
+            manifest = johnManifest,
+            values = mapOf(
+                "hash_file" to "/work/.ephemeral/john/md5.txt",
+                "wordlist" to "/work/wordlists/user/10k-most-common.txt",
+                "format" to "Raw-MD5",
+            ),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(
+            listOf(
+                "john",
+                "--wordlist=/work/wordlists/user/10k-most-common.txt",
+                "--format=Raw-MD5",
+                "/work/.ephemeral/john/md5.txt",
+            ),
+            argv,
+        )
+    }
+
+    @Test
+    fun johnPresetsAndModeConflictsEnforceMutualExclusion() {
+        val johnManifest = repository.loadManifest("john")
+        val hashFile = "/work/.ephemeral/john/md5.txt"
+        val defaultWordlist = "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt"
+
+        val wordlistPreset = johnManifest.presets.first { it.id == "wordlist_crack" }
+        assertEquals(
+            listOf("john", "--wordlist=$defaultWordlist", hashFile),
+            SafeCommandBuilder.buildFromPreset(
+                manifest = johnManifest,
+                preset = wordlistPreset,
+                overrides = mapOf("hash_file" to hashFile),
+                executionMode = ExecutionMode.PROOT,
+            ),
+        )
+
+        val md5Preset = johnManifest.presets.first { it.id == "md5_wordlist_crack" }
+        val expectedMd5Format = md5Preset.values.getValue("format").content
+        assertEquals(
+            listOf("john", "--wordlist=$defaultWordlist", "--format=$expectedMd5Format", hashFile),
+            SafeCommandBuilder.buildFromPreset(
+                manifest = johnManifest,
+                preset = md5Preset,
+                overrides = mapOf("hash_file" to hashFile),
+                executionMode = ExecutionMode.PROOT,
+            ),
+        )
+
+        val showPreset = johnManifest.presets.first { it.id == "show_results" }
+        assertEquals(
+            listOf("john", "--show", hashFile),
+            SafeCommandBuilder.buildFromPreset(
+                manifest = johnManifest,
+                preset = showPreset,
+                overrides = mapOf("hash_file" to hashFile),
+                executionMode = ExecutionMode.PROOT,
+            ),
+        )
+        assertEquals(
+            listOf("john", "--show", "--format=Raw-MD5", hashFile),
+            SafeCommandBuilder.buildFromPreset(
+                manifest = johnManifest,
+                preset = showPreset,
+                overrides = mapOf("hash_file" to hashFile, "format" to "Raw-MD5"),
+                executionMode = ExecutionMode.PROOT,
+            ),
+        )
+
+        assertEquals(
+            listOf("john", "--incremental", hashFile),
+            SafeCommandBuilder.build(
+                manifest = johnManifest,
+                values = mapOf("hash_file" to hashFile, "incremental" to true),
+                executionMode = ExecutionMode.PROOT,
+            ),
+        )
+
+        // Mutually exclusive cracking/display modes must be rejected.
+        assertThrows(CommandBuildException.ConflictingParametersException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = johnManifest,
+                values = mapOf(
+                    "hash_file" to hashFile,
+                    "wordlist" to defaultWordlist,
+                    "incremental" to true,
+                ),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+        assertThrows(CommandBuildException.ConflictingParametersException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = johnManifest,
+                values = mapOf(
+                    "hash_file" to hashFile,
+                    "show_cracked" to true,
+                    "wordlist" to defaultWordlist,
+                ),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+        assertThrows(CommandBuildException.ConflictingParametersException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = johnManifest,
+                values = mapOf(
+                    "hash_file" to hashFile,
+                    "show_cracked" to true,
+                    "incremental" to true,
+                ),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+    }
+
+    @Test
+    fun valueSeparatorEqualsRejectsInvalidManifestDefinitions() {
+        val baseManifest = ToolManifest(
+            id = "sep-demo",
+            name = "Separator Demo",
+            category = ModuleCategory.PASSWORD,
+            binary = "demo",
+            installSource = InstallSource.ALPINE_APK,
+            estimatedSizeMb = 1.0,
+            guidePath = "guides/demo.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+
+        // SELECT parameter with value_separator="=" emits a single "--opt=val" argv element.
+        val selectEqualsManifest = baseManifest.copy(
+            parameters = listOf(
+                ToolParameter(
+                    id = "opt",
+                    label = "Option",
+                    flag = "--opt",
+                    valueSeparator = ValueSeparator.EQUALS,
+                    type = ParameterType.SELECT,
+                    options = listOf("val", "other"),
+                ),
+            ),
+        )
+        assertEquals(
+            listOf("demo", "--opt=val"),
+            SafeCommandBuilder.build(selectEqualsManifest, mapOf("opt" to "val"), ExecutionMode.PROOT),
+        )
+
+        // Missing flag
+        val noFlagManifest = baseManifest.copy(
+            parameters = listOf(
+                ToolParameter(
+                    id = "bad",
+                    label = "Bad",
+                    flag = null,
+                    valueSeparator = ValueSeparator.EQUALS,
+                    type = ParameterType.TEXT,
+                ),
+            ),
+        )
+        assertThrows(CommandBuildException.InvalidManifestException::class.java) {
+            SafeCommandBuilder.build(noFlagManifest, mapOf("bad" to "x"), ExecutionMode.PROOT)
+        }
+
+        // Flag already ending with '='
+        val trailingEqualsFlagManifest = baseManifest.copy(
+            parameters = listOf(
+                ToolParameter(
+                    id = "bad",
+                    label = "Bad",
+                    flag = "--format=",
+                    valueSeparator = ValueSeparator.EQUALS,
+                    type = ParameterType.TEXT,
+                ),
+            ),
+        )
+        assertThrows(CommandBuildException.InvalidManifestException::class.java) {
+            SafeCommandBuilder.build(trailingEqualsFlagManifest, mapOf("bad" to "raw-md5"), ExecutionMode.PROOT)
+        }
+
+        // TOGGLE with value_separator="="
+        val toggleEqualsManifest = baseManifest.copy(
+            parameters = listOf(
+                ToolParameter(
+                    id = "bad",
+                    label = "Bad",
+                    flag = "--show",
+                    valueSeparator = ValueSeparator.EQUALS,
+                    type = ParameterType.TOGGLE,
+                ),
+            ),
+        )
+        assertThrows(CommandBuildException.InvalidManifestException::class.java) {
+            SafeCommandBuilder.build(toggleEqualsManifest, mapOf("bad" to true), ExecutionMode.PROOT)
+        }
+
+        // Positional parameter with value_separator="="
+        val positionalEqualsManifest = baseManifest.copy(
+            parameters = listOf(
+                ToolParameter(
+                    id = "bad",
+                    label = "Bad",
+                    flag = "--file",
+                    valueSeparator = ValueSeparator.EQUALS,
+                    position = 1,
+                    type = ParameterType.TEXT,
+                ),
+            ),
+        )
+        assertThrows(CommandBuildException.InvalidManifestException::class.java) {
+            SafeCommandBuilder.build(positionalEqualsManifest, mapOf("bad" to "a"), ExecutionMode.PROOT)
         }
     }
 

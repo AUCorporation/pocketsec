@@ -150,6 +150,15 @@
             "type": "string",
             "pattern": "^-{1,2}[a-zA-Z0-9][a-zA-Z0-9_-]*$"
           },
+          "value_separator": {
+            "type": "string",
+            "enum": [
+              " ",
+              "="
+            ],
+            "default": " ",
+            "description": "Separator between flag and value: ' ' emits two argv tokens, '=' emits a single '--flag=value' token."
+          },
           "position": {
             "type": "integer",
             "minimum": 1,

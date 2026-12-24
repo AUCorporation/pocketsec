@@ -476,7 +476,7 @@ class ToolFormStateReducer(
     companion object {
         const val UNPRIVILEGED_MODE_PARAM_ID: String = "unprivileged_mode"
         const val SOURCE_PORT_PARAM_ID: String = "source_port"
-        private val SAFE_SHELL_TOKEN_REGEX = Regex("^[a-zA-Z0-9._/:@+-]+$")
+        private val SAFE_SHELL_TOKEN_REGEX = Regex("^[a-zA-Z0-9._/:@+=-]+$")
         const val DEFAULT_HIGH_IMPACT_WARNING: String =
             "This option may increase battery, CPU, memory, or network usage."
     }

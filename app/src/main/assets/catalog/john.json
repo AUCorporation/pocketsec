@@ -22,6 +22,7 @@
     {
       "id": "hash_file",
       "label": "Hash File Path",
+      "position": 1,
       "type": "text",
       "input_format": "file_path",
       "file_picker": {
@@ -40,6 +41,7 @@
       "id": "wordlist",
       "label": "Wordlist Path",
       "flag": "--wordlist",
+      "value_separator": "=",
       "type": "text",
       "input_format": "wordlist_path",
       "file_picker": {
@@ -51,7 +53,8 @@
         ]
       },
       "conflicts_with": [
-        "incremental"
+        "incremental",
+        "show_cracked"
       ],
       "placeholder": "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt",
       "description": "Dictionary file to test candidate passwords from."
@@ -64,7 +67,8 @@
       "requires_root": false,
       "resource_impact": "high",
       "conflicts_with": [
-        "wordlist"
+        "wordlist",
+        "show_cracked"
       ],
       "warning_text": "Incremental mode uses sustained high CPU, drains battery rapidly, and heats up mobile devices.",
       "description": "Performs exhaustive character-by-character cracking without a wordlist."
@@ -75,12 +79,17 @@
       "flag": "--show",
       "type": "toggle",
       "requires_root": false,
+      "conflicts_with": [
+        "wordlist",
+        "incremental"
+      ],
       "description": "Displays passwords that have already been cracked and saved in the pot file."
     },
     {
       "id": "format",
       "label": "Hash Format",
       "flag": "--format",
+      "value_separator": "=",
       "type": "text",
       "input_format": "generic",
       "placeholder": "raw-md5",

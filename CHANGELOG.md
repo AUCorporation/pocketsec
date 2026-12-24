@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
+- **John the Ripper (`john`) `--flag=value` Separator & Mode Conflict Validation:**
+  - Added backward-compatible `value_separator` (`" "` default, `"="` supported) to `schemas/module.schema.json`, `scripts/validate_catalog.py`, `ToolParameter` (`ValueSeparator.SPACE` / `ValueSeparator.EQUALS`), and `SafeCommandBuilder`, emitting single `"--flag=value"` argv tokens without `sh -c` and rejecting invalid `=` manifest definitions.
+  - Updated `john.json` and `guides/john.md` so `--wordlist` and `--format` use `value_separator: "="`, `hash_file` uses explicit positional order (`position: 1`), and `--show` (`show_cracked`) symmetrically conflicts with attack modes (`wordlist`, `incremental`) while remaining compatible with `--format` and `hash_file`.
+  - Updated `ToolFormStateReducer`'s `SAFE_SHELL_TOKEN_REGEX` so Live Command Preview renders unquoted `--flag=value` tokens 1:1 with `SafeCommandBuilder` while preserving single-quoting for tokens containing spaces or shell metacharacters.
 - **In-Place Carriage-Return (`\r`) & `ffuf` Progress Stream Handling:**
   - Added shared `TerminalLineProcessor` wired into both `ProcessRunner` and `TerminalSessionManager` to distinguish standard `\r\n` (CRLF) newlines from standalone `\r` carriage-return overwrites across arbitrary read chunk boundaries, and to split delimiter-less `ffuf v2.3.0` non-TTY `STDERR` progress frames (`:: Progress: [...] ::`) so progress lines never concatenate (`:::: Progress:`) or hit `[truncated]`.
   - Added per-stream in-place transient line updates (`upsertTransient` / `finalizeTransient`) to `RingBufferLogStore`, keeping rapid progress ticks in a single `sequenceId` slot without bloating the ring buffer or saved logs and without ever overwriting or evicting interleaved `STDOUT` findings.

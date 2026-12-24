@@ -436,6 +436,81 @@ class ToolFormStateReducerTest {
         assertEquals(null, state.missingRequiredUnlessLabels["target"])
     }
 
+    @Test
+    fun johnWordlistAndFormatPreviewMatchesSafeCommandBuilder() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val johnManifest = repository.loadManifest("john")
+
+        var state = reducer.initialState(johnManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        state = reducer.onTextChanged(state, "wordlist", "/work/wordlists/user/10k-most-common.txt").state
+        state = reducer.onTextChanged(state, "format", "Raw-MD5").state
+        state = reducer.onTextChanged(state, "hash_file", "/work/.ephemeral/john/md5.txt").state
+
+        val expectedArgv = listOf(
+            "john",
+            "--wordlist=/work/wordlists/user/10k-most-common.txt",
+            "--format=Raw-MD5",
+            "/work/.ephemeral/john/md5.txt",
+        )
+        val preview = state.preview as CommandPreview.Ready
+        assertEquals(expectedArgv, SafeCommandBuilder.build(johnManifest, state.values, ExecutionMode.PROOT))
+        assertEquals(expectedArgv, preview.argv)
+        assertEquals(
+            "john --wordlist=/work/wordlists/user/10k-most-common.txt --format=Raw-MD5 /work/.ephemeral/john/md5.txt",
+            preview.displayCommand,
+        )
+
+        // Values containing spaces stay safely single-quoted in displayCommand while argv stays raw.
+        state = reducer.onTextChanged(state, "format", "raw md5").state
+        val spacedPreview = state.preview as CommandPreview.Ready
+        assertEquals(
+            listOf(
+                "john",
+                "--wordlist=/work/wordlists/user/10k-most-common.txt",
+                "--format=raw md5",
+                "/work/.ephemeral/john/md5.txt",
+            ),
+            spacedPreview.argv,
+        )
+        assertEquals(
+            "john --wordlist=/work/wordlists/user/10k-most-common.txt '--format=raw md5' /work/.ephemeral/john/md5.txt",
+            spacedPreview.displayCommand,
+        )
+    }
+
+    @Test
+    fun johnShowCrackedConflictsWithAttackModesButAllowsFormat() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val johnManifest = repository.loadManifest("john")
+
+        var state = reducer.initialState(johnManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        state = reducer.onTextChanged(state, "hash_file", "/work/.ephemeral/john/md5.txt").state
+        state = reducer.onTextChanged(state, "format", "Raw-MD5").state
+        state = reducer.onTextChanged(state, "wordlist", "/work/wordlists/user/10k-most-common.txt").state
+        state = reducer.onToggleChanged(state, "show_cracked", true).state
+
+        assertEquals(null, state.values["wordlist"])
+        assertEquals(false, state.values["incremental"])
+        assertEquals("Show Cracked Passwords", state.disabledByConflict["wordlist"])
+        assertEquals("Raw-MD5", state.values["format"])
+
+        val preview = state.preview as CommandPreview.Ready
+        assertEquals(
+            "john --show --format=Raw-MD5 /work/.ephemeral/john/md5.txt",
+            preview.displayCommand,
+        )
+        assertEquals(
+            listOf("john", "--show", "--format=Raw-MD5", "/work/.ephemeral/john/md5.txt"),
+            preview.argv,
+        )
+
+        // Enabling incremental then show_cracked also clears incremental.
+        state = reducer.onToggleChanged(state, "incremental", true).state
+        assertEquals(false, state.values["show_cracked"])
+        state = reducer.onToggleChanged(state, "show_cracked", true).state
+        assertEquals(false, state.values["incremental"])
+    }
+
     private fun resolveAssetsDir(): File {
         val candidates = listOf(
             File("src/main/assets"),

@@ -138,6 +138,18 @@ data class FilePickerSpec(
 )
 
 /**
+ * Separator used between a CLI flag and its value when emitting argument vectors.
+ */
+@Serializable
+enum class ValueSeparator {
+    @SerialName(" ")
+    SPACE,
+
+    @SerialName("=")
+    EQUALS,
+}
+
+/**
  * Declarative definition of a single CLI parameter rendered in the dynamic form UI
  * and validated by `SafeCommandBuilder`.
  */
@@ -146,6 +158,8 @@ data class ToolParameter(
     val id: String,
     val label: String,
     val flag: String? = null,
+    @SerialName("value_separator")
+    val valueSeparator: ValueSeparator = ValueSeparator.SPACE,
     val position: Int? = null,
     val type: ParameterType,
     @SerialName("input_format")

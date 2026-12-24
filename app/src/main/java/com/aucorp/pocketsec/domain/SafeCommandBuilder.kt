@@ -6,6 +6,7 @@ import com.aucorp.pocketsec.domain.model.ParameterType
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.model.ToolParameter
 import com.aucorp.pocketsec.domain.model.ToolPreset
+import com.aucorp.pocketsec.domain.model.ValueSeparator
 import com.aucorp.pocketsec.domain.validator.InputValidator
 import com.aucorp.pocketsec.domain.validator.ValidationResult
 import kotlinx.serialization.json.JsonNull
@@ -96,6 +97,29 @@ object SafeCommandBuilder {
                 if (!usedPositions.add(position)) {
                     throw CommandBuildException.InvalidManifestException(
                         "Duplicate positional index $position in manifest '${manifest.id}'."
+                    )
+                }
+            }
+            if (parameter.valueSeparator == ValueSeparator.EQUALS) {
+                val flag = parameter.flag
+                if (flag.isNullOrBlank()) {
+                    throw CommandBuildException.InvalidManifestException(
+                        "Parameter '${parameter.id}' in manifest '${manifest.id}' with value_separator='=' must declare a non-blank flag."
+                    )
+                }
+                if (flag.endsWith("=")) {
+                    throw CommandBuildException.InvalidManifestException(
+                        "Parameter '${parameter.id}' in manifest '${manifest.id}' with value_separator='=' must not end flag '$flag' with '='."
+                    )
+                }
+                if (parameter.type == ParameterType.TOGGLE) {
+                    throw CommandBuildException.InvalidManifestException(
+                        "Toggle parameter '${parameter.id}' in manifest '${manifest.id}' cannot use value_separator='='."
+                    )
+                }
+                if (parameter.position != null) {
+                    throw CommandBuildException.InvalidManifestException(
+                        "Parameter '${parameter.id}' in manifest '${manifest.id}' cannot combine value_separator='=' with position."
                     )
                 }
             }
@@ -243,10 +267,7 @@ object SafeCommandBuilder {
                         )
                     }
                     when {
-                        flag != null -> {
-                            flagArgs.add(flag)
-                            flagArgs.add(selected)
-                        }
+                        flag != null -> appendFlagValue(flagArgs, flag, selected, parameter.valueSeparator)
                         parameter.position == null && selected.startsWith("-") -> flagArgs.add(selected)
                         else -> positionalArgs.add(
                             IndexedPositionalArg(
@@ -269,8 +290,7 @@ object SafeCommandBuilder {
                         )
                     }
                     if (flag != null) {
-                        flagArgs.add(flag)
-                        flagArgs.add(validated)
+                        appendFlagValue(flagArgs, flag, validated, parameter.valueSeparator)
                     } else {
                         positionalArgs.add(
                             IndexedPositionalArg(
@@ -292,6 +312,23 @@ object SafeCommandBuilder {
             add(manifest.binary)
             addAll(flagArgs)
             addAll(orderedPositionalArgs)
+        }
+    }
+
+    private fun appendFlagValue(
+        flagArgs: MutableList<String>,
+        flag: String,
+        value: String,
+        separator: ValueSeparator,
+    ) {
+        when (separator) {
+            ValueSeparator.SPACE -> {
+                flagArgs.add(flag)
+                flagArgs.add(value)
+            }
+            ValueSeparator.EQUALS -> {
+                flagArgs.add("$flag=$value")
+            }
         }
     }
 

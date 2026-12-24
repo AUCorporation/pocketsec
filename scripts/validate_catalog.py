@@ -302,6 +302,30 @@ def main() -> int:
                             )
                         else:
                             seen_positions[pos] = pid
+                val_sep = param.get("value_separator")
+                if val_sep is not None:
+                    if val_sep not in (" ", "="):
+                        errors.append(
+                            f"{rel_manifest}: parameter '{pid}' has unsupported value_separator '{val_sep}' (allowed: ' ', '=')"
+                        )
+                    elif val_sep == "=":
+                        flag_val = param.get("flag")
+                        if not isinstance(flag_val, str) or not flag_val.strip():
+                            errors.append(
+                                f"{rel_manifest}: parameter '{pid}' with value_separator '=' must declare a non-empty 'flag'"
+                            )
+                        elif flag_val.endswith("="):
+                            errors.append(
+                                f"{rel_manifest}: parameter '{pid}' flag '{flag_val}' must not already end with '=' when value_separator is '='"
+                            )
+                        if param.get("type") == "toggle":
+                            errors.append(
+                                f"{rel_manifest}: toggle parameter '{pid}' cannot use value_separator '='"
+                            )
+                        if param.get("position") is not None:
+                            errors.append(
+                                f"{rel_manifest}: positional parameter '{pid}' cannot use value_separator '='"
+                            )
                 if "default_value" in param and param["default_value"] is not None:
                     dval = param["default_value"]
                     ptype = param.get("type")
