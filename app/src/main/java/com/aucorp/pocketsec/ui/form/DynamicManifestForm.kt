@@ -155,6 +155,8 @@ fun DynamicManifestForm(
                 state.manifest.parameters.forEachIndexed { index, parameter ->
                     val isLockedByRoot = parameter.requiresRoot && !rootEnabled
                     val highImpactWarning = state.activeHighImpactWarnings[parameter.id]
+                    val conflictBlockerLabel = state.disabledByConflict[parameter.id]
+                    val showLowPortRootWarning = parameter.id in state.lowPortRootWarnings
 
                     when (parameter.type) {
                         ParameterType.TEXT, ParameterType.NUMBER -> {
@@ -163,6 +165,8 @@ fun DynamicManifestForm(
                                 value = state.values[parameter.id] as? String ?: "",
                                 rootEnabled = rootEnabled,
                                 isLockedByRoot = isLockedByRoot,
+                                conflictBlockerLabel = conflictBlockerLabel,
+                                showLowPortRootWarning = showLowPortRootWarning,
                                 warning = highImpactWarning,
                                 isImporting = importingParameterId == parameter.id,
                                 managedWordlists = managedWordlists,
@@ -183,6 +187,7 @@ fun DynamicManifestForm(
                                 selected = state.values[parameter.id] as? String,
                                 rootEnabled = rootEnabled,
                                 isLockedByRoot = isLockedByRoot,
+                                conflictBlockerLabel = conflictBlockerLabel,
                                 warning = highImpactWarning,
                                 onSelect = { onSelectChanged(parameter.id, it) },
                                 onLockedClick = { onLockedRootRowClick(parameter.label) },
@@ -218,6 +223,8 @@ private fun TextParameterField(
     value: String,
     rootEnabled: Boolean,
     isLockedByRoot: Boolean,
+    conflictBlockerLabel: String?,
+    showLowPortRootWarning: Boolean,
     warning: HighImpactWarning?,
     isImporting: Boolean,
     managedWordlists: List<ManagedWordlist>,
@@ -228,19 +235,20 @@ private fun TextParameterField(
     onDeleteUserWordlist: (ManagedWordlist) -> Unit,
 ) {
     val filePicker = if (parameter.type == ParameterType.TEXT) parameter.filePicker else null
+    val isDisabled = isLockedByRoot || conflictBlockerLabel != null
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (isLockedByRoot) Modifier.clickable(onClick = onLockedClick) else Modifier)
             .padding(horizontal = 16.dp, vertical = 12.dp)
-            .alpha(if (isLockedByRoot) 0.6f else 1f),
+            .alpha(if (isDisabled) 0.6f else 1f),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         ParameterBadgeRow(parameter = parameter, rootEnabled = rootEnabled)
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
-            enabled = !isLockedByRoot,
+            enabled = !isDisabled,
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
             label = { Text(text = parameter.label) },
@@ -258,6 +266,13 @@ private fun TextParameterField(
                 },
             ),
         )
+        if (conflictBlockerLabel != null) {
+            Text(
+                text = stringResource(R.string.form_disabled_by_conflict, conflictBlockerLabel),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.tertiary,
+            )
+        }
         if (filePicker != null) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -266,7 +281,7 @@ private fun TextParameterField(
             ) {
                 OutlinedButton(
                     onClick = onPickFileClick,
-                    enabled = !isLockedByRoot && !isImporting,
+                    enabled = !isDisabled && !isImporting,
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Add,
@@ -297,11 +312,18 @@ private fun TextParameterField(
                 SavedWordlistsCard(
                     wordlists = managedWordlists,
                     selectedGuestPath = value,
-                    enabled = !isLockedByRoot,
+                    enabled = !isDisabled,
                     onSelect = onSelectWordlist,
                     onDelete = onDeleteUserWordlist,
                 )
             }
+        }
+        if (showLowPortRootWarning) {
+            Text(
+                text = stringResource(R.string.form_low_port_root_warning),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
         if (warning != null) {
             HighImpactWarningBlock(warning = warning)
@@ -463,16 +485,18 @@ private fun SelectParameterField(
     selected: String?,
     rootEnabled: Boolean,
     isLockedByRoot: Boolean,
+    conflictBlockerLabel: String?,
     warning: HighImpactWarning?,
     onSelect: (String?) -> Unit,
     onLockedClick: () -> Unit,
 ) {
+    val isDisabled = isLockedByRoot || conflictBlockerLabel != null
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (isLockedByRoot) Modifier.clickable(onClick = onLockedClick) else Modifier)
             .padding(horizontal = 16.dp, vertical = 12.dp)
-            .alpha(if (isLockedByRoot) 0.6f else 1f),
+            .alpha(if (isDisabled) 0.6f else 1f),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         ParameterBadgeRow(parameter = parameter, rootEnabled = rootEnabled)
@@ -493,13 +517,20 @@ private fun SelectParameterField(
                 val isSelected = selected == option
                 FilterChip(
                     selected = isSelected,
-                    enabled = !isLockedByRoot,
+                    enabled = !isDisabled,
                     onClick = {
                         onSelect(if (isSelected) null else option)
                     },
                     label = { Text(text = option) },
                 )
             }
+        }
+        if (conflictBlockerLabel != null) {
+            Text(
+                text = stringResource(R.string.form_disabled_by_conflict, conflictBlockerLabel),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.tertiary,
+            )
         }
         if (warning != null) {
             HighImpactWarningBlock(warning = warning)

@@ -334,6 +334,61 @@ class ToolFormStateReducerTest {
         assertTrue(state.preview is CommandPreview.Invalid)
     }
 
+    @Test
+    fun netcatZeroIoPresetPreviewMatchesSafeCommandBuilder() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val netcatManifest = repository.loadManifest("netcat")
+        val preset = netcatManifest.presets.first { it.id == "tcp_port_check" }
+
+        var state = reducer.initialState(netcatManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        state = reducer.onTextChanged(state, "target", "scanme.nmap.org").state
+        state = reducer.onApplyPreset(state, preset).state
+
+        val preview = state.preview as CommandPreview.Ready
+        assertEquals("nc -z -v -w 3 scanme.nmap.org 80", preview.displayCommand)
+        assertEquals(
+            listOf("nc", "-z", "-v", "-w", "3", "scanme.nmap.org", "80"),
+            preview.argv,
+        )
+    }
+
+    @Test
+    fun netcatListenModePresetDisablesSourcePortAndClearsRemoteTarget() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val netcatManifest = repository.loadManifest("netcat")
+        val listenerPreset = netcatManifest.presets.first { it.id == "listener_4444" }
+
+        var state = reducer.initialState(netcatManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        state = reducer.onTextChanged(state, "target", "scanme.nmap.org").state
+        state = reducer.onTextChanged(state, "source_port", "50000").state
+        state = reducer.onApplyPreset(state, listenerPreset).state
+
+        val preview = state.preview as CommandPreview.Ready
+        assertEquals("nc -l -v 4444", preview.displayCommand)
+        assertEquals(null, state.values["source_port"])
+        assertEquals("Listen Mode", state.disabledByConflict["source_port"])
+
+        // Attempting to type into a conflict-disabled field is ignored.
+        val afterBlockedEdit = reducer.onTextChanged(state, "source_port", "5555").state
+        assertEquals(null, afterBlockedEdit.values["source_port"])
+
+        // Turning Listen Mode off re-enables Source Port.
+        val afterListenOff = reducer.onToggleChanged(state, "listen_mode", false).state
+        assertEquals(null, afterListenOff.disabledByConflict["source_port"])
+    }
+
+    @Test
+    fun netcatLowSourcePortTriggersRootAndHighImpactWarningsInProotMode() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val netcatManifest = repository.loadManifest("netcat")
+
+        var state = reducer.initialState(netcatManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        state = reducer.onTextChanged(state, "source_port", "80").state
+
+        assertTrue("source_port" in state.lowPortRootWarnings)
+        assertTrue("source_port" in state.activeHighImpactWarnings)
+    }
+
     private fun resolveAssetsDir(): File {
         val candidates = listOf(
             File("src/main/assets"),

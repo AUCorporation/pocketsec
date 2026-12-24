@@ -569,6 +569,186 @@ class SafeCommandBuilderTest {
         }
     }
 
+    @Test
+    fun netcatZeroIoPresetBuildsPositionalPortCommand() {
+        val netcatManifest = repository.loadManifest("netcat")
+        val preset = netcatManifest.presets.first { it.id == "tcp_port_check" }
+
+        val argvWithPortOverride = SafeCommandBuilder.buildFromPreset(
+            manifest = netcatManifest,
+            preset = preset,
+            overrides = mapOf("target" to "scanme.nmap.org", "port" to "80"),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(
+            listOf("nc", "-z", "-v", "-w", "3", "scanme.nmap.org", "80"),
+            argvWithPortOverride,
+        )
+        assertTrue("-p" !in argvWithPortOverride)
+
+        val argvWithPresetPort = SafeCommandBuilder.buildFromPreset(
+            manifest = netcatManifest,
+            preset = preset,
+            overrides = mapOf("target" to "scanme.nmap.org"),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(
+            listOf("nc", "-z", "-v", "-w", "3", "scanme.nmap.org", "80"),
+            argvWithPresetPort,
+        )
+        assertTrue("-p" !in argvWithPresetPort)
+    }
+
+    @Test
+    fun netcatListenModePresetBuildsPositionalPortWithoutSourcePortFlag() {
+        val netcatManifest = repository.loadManifest("netcat")
+        val preset = netcatManifest.presets.first { it.id == "listener_4444" }
+
+        val argv = SafeCommandBuilder.buildFromPreset(
+            manifest = netcatManifest,
+            preset = preset,
+            overrides = emptyMap(),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(
+            listOf("nc", "-l", "-v", "4444"),
+            argv,
+        )
+        assertTrue("-p" !in argv)
+    }
+
+    @Test
+    fun netcatRejectsListenModeCombinedWithSourcePortFlag() {
+        val netcatManifest = repository.loadManifest("netcat")
+
+        assertThrows(CommandBuildException.ConflictingParametersException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = netcatManifest,
+                values = mapOf(
+                    "listen_mode" to true,
+                    "source_port" to "50000",
+                    "port" to "4444",
+                ),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+    }
+
+    @Test
+    fun netcatSourcePortFlagWorksInClientMode() {
+        val netcatManifest = repository.loadManifest("netcat")
+
+        val argv = SafeCommandBuilder.build(
+            manifest = netcatManifest,
+            values = mapOf(
+                "target" to "scanme.nmap.org",
+                "port" to "80",
+                "source_port" to "50000",
+                "zero_io" to true,
+            ),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(
+            listOf("nc", "-p", "50000", "-z", "scanme.nmap.org", "80"),
+            argv,
+        )
+    }
+
+    @Test
+    fun ordersPositionalArgumentsByExplicitPositionAndRejectsInvalidPositionManifests() {
+        val outOfOrderManifest = ToolManifest(
+            id = "pos-demo",
+            name = "Positional Demo",
+            category = ModuleCategory.NETWORK,
+            binary = "demo",
+            installSource = InstallSource.ALPINE_APK,
+            estimatedSizeMb = 1.0,
+            guidePath = "guides/demo.md",
+            legal = TEST_LEGAL,
+            parameters = listOf(
+                ToolParameter(
+                    id = "port",
+                    label = "Port",
+                    position = 2,
+                    type = ParameterType.NUMBER,
+                    inputFormat = InputFormat.INTEGER,
+                ),
+                ToolParameter(
+                    id = "verbose",
+                    label = "Verbose",
+                    flag = "-v",
+                    type = ParameterType.TOGGLE,
+                ),
+                ToolParameter(
+                    id = "host",
+                    label = "Host",
+                    position = 1,
+                    type = ParameterType.TEXT,
+                    inputFormat = InputFormat.IP_OR_HOST,
+                ),
+            ),
+        )
+        assertEquals(
+            listOf("demo", "-v", "10.10.10.10", "8080"),
+            SafeCommandBuilder.build(
+                manifest = outOfOrderManifest,
+                values = mapOf("port" to "8080", "verbose" to true, "host" to "10.10.10.10"),
+                executionMode = ExecutionMode.PROOT,
+            ),
+        )
+
+        val flagAndPositionManifest = outOfOrderManifest.copy(
+            parameters = listOf(
+                ToolParameter(
+                    id = "bad",
+                    label = "Bad",
+                    flag = "-p",
+                    position = 1,
+                    type = ParameterType.NUMBER,
+                ),
+            ),
+        )
+        assertThrows(CommandBuildException.InvalidManifestException::class.java) {
+            SafeCommandBuilder.build(flagAndPositionManifest, mapOf("bad" to "80"), ExecutionMode.PROOT)
+        }
+
+        val duplicatePositionManifest = outOfOrderManifest.copy(
+            parameters = listOf(
+                ToolParameter(id = "first", label = "First", position = 1, type = ParameterType.TEXT),
+                ToolParameter(id = "second", label = "Second", position = 1, type = ParameterType.TEXT),
+            ),
+        )
+        assertThrows(CommandBuildException.InvalidManifestException::class.java) {
+            SafeCommandBuilder.build(
+                duplicatePositionManifest,
+                mapOf("first" to "a", "second" to "b"),
+                ExecutionMode.PROOT,
+            )
+        }
+
+        val zeroPositionManifest = outOfOrderManifest.copy(
+            parameters = listOf(
+                ToolParameter(id = "zero", label = "Zero", position = 0, type = ParameterType.TEXT),
+            ),
+        )
+        assertThrows(CommandBuildException.InvalidManifestException::class.java) {
+            SafeCommandBuilder.build(zeroPositionManifest, mapOf("zero" to "a"), ExecutionMode.PROOT)
+        }
+
+        val toggleWithPositionManifest = outOfOrderManifest.copy(
+            parameters = listOf(
+                ToolParameter(id = "flagless_toggle", label = "Toggle", position = 1, type = ParameterType.TOGGLE),
+            ),
+        )
+        assertThrows(CommandBuildException.InvalidManifestException::class.java) {
+            SafeCommandBuilder.build(
+                toggleWithPositionManifest,
+                mapOf("flagless_toggle" to true),
+                ExecutionMode.PROOT,
+            )
+        }
+    }
+
     private class FileAssetReader(private val rootDir: File) : AssetReader {
         override fun readText(assetPath: String): String {
             return File(rootDir, assetPath).readText(Charsets.UTF_8)

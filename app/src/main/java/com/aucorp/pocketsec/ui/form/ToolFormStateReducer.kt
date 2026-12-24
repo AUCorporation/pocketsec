@@ -53,6 +53,8 @@ data class ToolFormState(
     val preview: CommandPreview,
     val activeHighImpactWarnings: Map<String, HighImpactWarning>,
     val showProotCompatDisabledNotice: Boolean = false,
+    val disabledByConflict: Map<String, String> = emptyMap(),
+    val lowPortRootWarnings: Set<String> = emptySet(),
 )
 
 /**
@@ -143,6 +145,10 @@ class ToolFormStateReducer(
             return ReductionResult(state)
         }
 
+        if (text.isNotBlank() && paramId in state.disabledByConflict) {
+            return ReductionResult(state)
+        }
+
         if (text.isNotBlank() && parameter.requiresRoot && state.executionMode != ExecutionMode.ROOT) {
             return ReductionResult(
                 state = state,
@@ -175,6 +181,10 @@ class ToolFormStateReducer(
     ): ReductionResult {
         val parameter = state.manifest.findParameter(paramId) ?: return ReductionResult(state)
         if (parameter.type != ParameterType.SELECT) return ReductionResult(state)
+
+        if (!option.isNullOrBlank() && paramId in state.disabledByConflict) {
+            return ReductionResult(state)
+        }
 
         if (!option.isNullOrBlank() && parameter.requiresRoot && state.executionMode != ExecutionMode.ROOT) {
             return ReductionResult(
@@ -209,11 +219,12 @@ class ToolFormStateReducer(
         val effects = mutableListOf<FormEffect>()
         val blockedRootParamIds = LinkedHashSet<String>()
 
-        // Start from clean defaults, keeping any existing required positional text
+        // Start from clean defaults, keeping any existing positional text/number
         // (such as target host) if the preset does not override it.
         for (parameter in state.manifest.parameters) {
             when {
-                parameter.required && parameter.flag == null && parameter.type == ParameterType.TEXT -> {
+                parameter.flag == null &&
+                    (parameter.type == ParameterType.TEXT || parameter.type == ParameterType.NUMBER) -> {
                     val existing = state.values[parameter.id] as? String
                     if (!existing.isNullOrBlank() && parameter.id !in preset.values) {
                         updated[parameter.id] = existing
@@ -340,6 +351,30 @@ class ToolFormStateReducer(
             }
         }
 
+        val disabledByConflict = LinkedHashMap<String, String>()
+        val lowPortRootWarnings = LinkedHashSet<String>()
+        for (parameter in manifest.parameters) {
+            if (parameter.type != ParameterType.TOGGLE) {
+                val conflictingIds = findBidirectionalConflicts(manifest, parameter.id)
+                val activeBlocker = conflictingIds
+                    .mapNotNull { conflictId -> manifest.findParameter(conflictId) }
+                    .firstOrNull { candidate -> isParameterActive(candidate, values[candidate.id]) }
+                if (activeBlocker != null) {
+                    disabledByConflict[parameter.id] = activeBlocker.label
+                }
+            }
+            if (executionMode != ExecutionMode.ROOT &&
+                parameter.type == ParameterType.NUMBER &&
+                parameter.id == SOURCE_PORT_PARAM_ID
+            ) {
+                val raw = (values[parameter.id] as? String)?.trim()
+                val port = raw?.toIntOrNull()
+                if (port != null && port < 1024) {
+                    lowPortRootWarnings.add(parameter.id)
+                }
+            }
+        }
+
         val unprivParam = manifest.findParameter(UNPRIVILEGED_MODE_PARAM_ID)
         val showProotCompatDisabledNotice = executionMode == ExecutionMode.PROOT &&
             unprivParam?.type == ParameterType.TOGGLE &&
@@ -354,6 +389,8 @@ class ToolFormStateReducer(
             preview = preview,
             activeHighImpactWarnings = warnings,
             showProotCompatDisabledNotice = showProotCompatDisabledNotice,
+            disabledByConflict = disabledByConflict,
+            lowPortRootWarnings = lowPortRootWarnings,
         )
     }
 
@@ -420,6 +457,7 @@ class ToolFormStateReducer(
 
     companion object {
         const val UNPRIVILEGED_MODE_PARAM_ID: String = "unprivileged_mode"
+        const val SOURCE_PORT_PARAM_ID: String = "source_port"
         private val SAFE_SHELL_TOKEN_REGEX = Regex("^[a-zA-Z0-9._/:@+-]+$")
         const val DEFAULT_HIGH_IMPACT_WARNING: String =
             "This option may increase battery, CPU, memory, or network usage."
