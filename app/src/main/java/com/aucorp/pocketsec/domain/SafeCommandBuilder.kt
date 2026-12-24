@@ -21,8 +21,10 @@ sealed class CommandBuildException(message: String) : IllegalArgumentException(m
     class UnknownParameterException(val parameterId: String) :
         CommandBuildException("Unknown parameter '$parameterId'.")
 
-    class MissingRequiredParameterException(val parameterId: String) :
-        CommandBuildException("Required parameter '$parameterId' is missing.")
+    class MissingRequiredParameterException(
+        val parameterId: String,
+        customMessage: String? = null,
+    ) : CommandBuildException(customMessage ?: "Required parameter '$parameterId' is missing.")
 
     class RootRequiredException(
         val parameterId: String,
@@ -99,6 +101,28 @@ object SafeCommandBuilder {
             }
         }
 
+        for (parameter in manifest.parameters) {
+            if (parameter.requiredUnless.isNotEmpty()) {
+                if (parameter.required) {
+                    throw CommandBuildException.InvalidManifestException(
+                        "Parameter '${parameter.id}' in manifest '${manifest.id}' cannot specify both required=true and required_unless."
+                    )
+                }
+                for (refId in parameter.requiredUnless) {
+                    if (refId == parameter.id) {
+                        throw CommandBuildException.InvalidManifestException(
+                            "Parameter '${parameter.id}' in manifest '${manifest.id}' cannot reference itself in required_unless."
+                        )
+                    }
+                    if (refId !in parametersById) {
+                        throw CommandBuildException.InvalidManifestException(
+                            "Parameter '${parameter.id}' in manifest '${manifest.id}' references unknown parameter '$refId' in required_unless."
+                        )
+                    }
+                }
+            }
+        }
+
         for (providedKey in values.keys) {
             if (providedKey !in parametersById) {
                 throw CommandBuildException.UnknownParameterException(providedKey)
@@ -148,9 +172,20 @@ object SafeCommandBuilder {
             }
         }
 
-        // 1. Enforce required parameters.
+        // 1. Enforce required and conditionally required parameters.
         for (parameter in manifest.parameters) {
-            if (parameter.required && parameter.id !in activeValues) {
+            val conditionallyRequired = parameter.requiredUnless.isNotEmpty() &&
+                parameter.requiredUnless.none { it in activeValues }
+            if ((parameter.required || conditionallyRequired) && parameter.id !in activeValues) {
+                if (conditionallyRequired) {
+                    val exemptLabels = parameter.requiredUnless
+                        .mapNotNull { parametersById[it]?.label }
+                        .joinToString(" or ")
+                    throw CommandBuildException.MissingRequiredParameterException(
+                        parameterId = parameter.id,
+                        customMessage = "${parameter.label} is required unless $exemptLabels is enabled.",
+                    )
+                }
                 throw CommandBuildException.MissingRequiredParameterException(parameter.id)
             }
         }

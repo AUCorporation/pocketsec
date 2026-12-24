@@ -135,7 +135,7 @@ class FullCatalogInjectionMatrixTest {
     private fun buildValidBaseline(manifest: ToolManifest): Map<String, Any> {
         val baseline = LinkedHashMap<String, Any>()
         for (param in manifest.parameters) {
-            if (!param.required) continue
+            if (!param.required && param.requiredUnless.isEmpty()) continue
             baseline[param.id] = validSampleValue(manifest, param)
         }
         return baseline

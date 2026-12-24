@@ -169,7 +169,9 @@ class CatalogRepositoryTest {
     ): Map<String, Any> {
         val overrides = LinkedHashMap<String, Any>()
         for (param in manifest.parameters) {
-            if (!param.required || param.id in presetKeys) continue
+            val isRequired = param.required ||
+                (param.requiredUnless.isNotEmpty() && param.requiredUnless.none { it in presetKeys })
+            if (!isRequired || param.id in presetKeys) continue
             val sampleValue: Any = when (param.id) {
                 "target", "host", "list_host" -> "10.10.10.10"
                 "url" -> if (manifest.id == "sqlmap") {

@@ -157,6 +157,8 @@ fun DynamicManifestForm(
                     val highImpactWarning = state.activeHighImpactWarnings[parameter.id]
                     val conflictBlockerLabel = state.disabledByConflict[parameter.id]
                     val showLowPortRootWarning = parameter.id in state.lowPortRootWarnings
+                    val isMissingRequired = parameter.id in state.missingRequiredParameters
+                    val requiredUnlessLabel = state.missingRequiredUnlessLabels[parameter.id]
 
                     when (parameter.type) {
                         ParameterType.TEXT, ParameterType.NUMBER -> {
@@ -167,6 +169,8 @@ fun DynamicManifestForm(
                                 isLockedByRoot = isLockedByRoot,
                                 conflictBlockerLabel = conflictBlockerLabel,
                                 showLowPortRootWarning = showLowPortRootWarning,
+                                isMissingRequired = isMissingRequired,
+                                requiredUnlessLabel = requiredUnlessLabel,
                                 warning = highImpactWarning,
                                 isImporting = importingParameterId == parameter.id,
                                 managedWordlists = managedWordlists,
@@ -225,6 +229,8 @@ private fun TextParameterField(
     isLockedByRoot: Boolean,
     conflictBlockerLabel: String?,
     showLowPortRootWarning: Boolean,
+    isMissingRequired: Boolean,
+    requiredUnlessLabel: String?,
     warning: HighImpactWarning?,
     isImporting: Boolean,
     managedWordlists: List<ManagedWordlist>,
@@ -249,6 +255,7 @@ private fun TextParameterField(
             value = value,
             onValueChange = onValueChange,
             enabled = !isDisabled,
+            isError = isMissingRequired && !isDisabled,
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
             label = { Text(text = parameter.label) },
@@ -266,6 +273,13 @@ private fun TextParameterField(
                 },
             ),
         )
+        if (requiredUnlessLabel != null && !isDisabled) {
+            Text(
+                text = stringResource(R.string.form_required_unless_notice, requiredUnlessLabel),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
         if (conflictBlockerLabel != null) {
             Text(
                 text = stringResource(R.string.form_disabled_by_conflict, conflictBlockerLabel),

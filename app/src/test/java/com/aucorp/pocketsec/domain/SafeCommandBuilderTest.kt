@@ -749,6 +749,120 @@ class SafeCommandBuilderTest {
         }
     }
 
+    @Test
+    fun netcatConnectModeRejectsBlankTargetWhenListenModeOff() {
+        val netcatManifest = repository.loadManifest("netcat")
+
+        val plainEx = assertThrows(CommandBuildException.MissingRequiredParameterException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = netcatManifest,
+                values = mapOf("port" to "80"),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+        assertEquals("target", plainEx.parameterId)
+        assertTrue(
+            "Expected error message to mention 'Listen Mode', got: ${plainEx.message}",
+            plainEx.message?.contains("Listen Mode") == true,
+        )
+
+        val tcpCheckPreset = netcatManifest.presets.first { it.id == "tcp_port_check" }
+        val presetEx = assertThrows(CommandBuildException.MissingRequiredParameterException::class.java) {
+            SafeCommandBuilder.buildFromPreset(
+                manifest = netcatManifest,
+                preset = tcpCheckPreset,
+                overrides = emptyMap(),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+        assertEquals("target", presetEx.parameterId)
+        assertTrue(
+            "Expected error message to mention 'Listen Mode', got: ${presetEx.message}",
+            presetEx.message?.contains("Listen Mode") == true,
+        )
+    }
+
+    @Test
+    fun netcatListenModeAllowsBlankTarget() {
+        val netcatManifest = repository.loadManifest("netcat")
+        val listenerPreset = netcatManifest.presets.first { it.id == "listener_4444" }
+
+        val argv = SafeCommandBuilder.buildFromPreset(
+            manifest = netcatManifest,
+            preset = listenerPreset,
+            overrides = mapOf("target" to ""),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(listOf("nc", "-l", "-v", "4444"), argv)
+    }
+
+    @Test
+    fun requiredUnlessRejectsInvalidManifestDefinitions() {
+        val baseManifest = ToolManifest(
+            id = "req-unless-demo",
+            name = "RequiredUnless Demo",
+            category = ModuleCategory.NETWORK,
+            binary = "demo",
+            installSource = InstallSource.ALPINE_APK,
+            estimatedSizeMb = 1.0,
+            guidePath = "guides/demo.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+
+        // Self-reference in required_unless
+        val selfRefManifest = baseManifest.copy(
+            parameters = listOf(
+                ToolParameter(
+                    id = "target",
+                    label = "Target",
+                    type = ParameterType.TEXT,
+                    requiredUnless = listOf("target"),
+                ),
+            ),
+        )
+        assertThrows(CommandBuildException.InvalidManifestException::class.java) {
+            SafeCommandBuilder.build(selfRefManifest, mapOf("target" to "10.10.10.10"), ExecutionMode.PROOT)
+        }
+
+        // Unknown parameter ID in required_unless
+        val unknownRefManifest = baseManifest.copy(
+            parameters = listOf(
+                ToolParameter(
+                    id = "target",
+                    label = "Target",
+                    type = ParameterType.TEXT,
+                    requiredUnless = listOf("does_not_exist"),
+                ),
+            ),
+        )
+        assertThrows(CommandBuildException.InvalidManifestException::class.java) {
+            SafeCommandBuilder.build(unknownRefManifest, mapOf("target" to "10.10.10.10"), ExecutionMode.PROOT)
+        }
+
+        // Combining required=true and required_unless
+        val bothRequiredManifest = baseManifest.copy(
+            parameters = listOf(
+                ToolParameter(
+                    id = "listen_mode",
+                    label = "Listen Mode",
+                    flag = "-l",
+                    type = ParameterType.TOGGLE,
+                ),
+                ToolParameter(
+                    id = "target",
+                    label = "Target",
+                    type = ParameterType.TEXT,
+                    required = true,
+                    requiredUnless = listOf("listen_mode"),
+                ),
+            ),
+        )
+        assertThrows(CommandBuildException.InvalidManifestException::class.java) {
+            SafeCommandBuilder.build(bothRequiredManifest, mapOf("target" to "10.10.10.10"), ExecutionMode.PROOT)
+        }
+    }
+
     private class FileAssetReader(private val rootDir: File) : AssetReader {
         override fun readText(assetPath: String): String {
             return File(rootDir, assetPath).readText(Charsets.UTF_8)

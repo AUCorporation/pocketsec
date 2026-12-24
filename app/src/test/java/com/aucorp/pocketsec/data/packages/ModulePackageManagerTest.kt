@@ -8,7 +8,9 @@ import com.aucorp.pocketsec.core.bootstrap.Sha256Verifier
 import com.aucorp.pocketsec.core.execution.ExecutionBackend
 import com.aucorp.pocketsec.core.execution.ExecutionEvent
 import com.aucorp.pocketsec.core.execution.ProcessInvocation
+import com.aucorp.pocketsec.core.execution.ProotExecutionBackend
 import com.aucorp.pocketsec.core.execution.RingBufferLogStore
+import com.aucorp.pocketsec.core.execution.RootChrootExecutionBackend
 import com.aucorp.pocketsec.domain.ModuleCategory
 import com.aucorp.pocketsec.domain.model.ArchiveFormat
 import com.aucorp.pocketsec.domain.model.ArtifactSpec
@@ -34,6 +36,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.Paths
 import java.util.zip.GZIPOutputStream
 
 class ModulePackageManagerTest {
@@ -293,6 +296,63 @@ class ModulePackageManagerTest {
 
         assertEquals(128L, StorageUsageCalculator.calculateSizeBytes(rootDir))
         assertEquals(0L, StorageUsageCalculator.calculateSizeBytes(File(rootDir, "link-outside")))
+    }
+
+    @Test
+    fun openBsdNetcatReplacesBusyBoxSymlinkAndContainerPathPrefersUsrBin() = runTest {
+        val rootfsDir = tempFolder.newFolder("rootfs-nc")
+        val cacheDir = tempFolder.newFolder("cache-nc")
+        val storeFile = File(tempFolder.root, "installed_nc.json")
+        val backend = RecordingBackend()
+
+        val usrBinDir = File(rootfsDir, "usr/bin").apply { mkdirs() }
+        val binDir = File(rootfsDir, "bin").apply { mkdirs() }
+        File(binDir, "busybox").writeBytes(byteArrayOf(0x7F, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte()))
+        val usrBinNc = File(usrBinDir, "nc")
+        Files.createSymbolicLink(usrBinNc.toPath(), Paths.get("/bin/busybox"))
+
+        val manager = ModulePackageManager(
+            rootfsDir = rootfsDir,
+            cacheDir = cacheDir,
+            executionBackend = backend,
+            downloader = FakeDownloader(emptyMap()),
+            installedStore = InstalledModulesStore(storeFile),
+            deviceAbi = "arm64-v8a",
+        )
+
+        val netcatManifest = ToolManifest(
+            id = "netcat",
+            name = "Netcat",
+            category = ModuleCategory.NETWORK,
+            binary = "nc",
+            installSource = InstallSource.ALPINE_APK,
+            packages = listOf("netcat-openbsd"),
+            estimatedSizeMb = 0.4,
+            guidePath = "guides/netcat.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+
+        // BusyBox symlink at usr/bin/nc -> /bin/busybox must not be recorded as a regular installed binary.
+        val beforeReplace = manager.install(netcatManifest)
+        assertTrue(
+            "BusyBox symlink at usr/bin/nc must be ignored by discoverInstalledBinaryPaths",
+            beforeReplace.installedPaths.isEmpty(),
+        )
+
+        // Simulate `apk add netcat-openbsd` replacing usr/bin/nc with the regular OpenBSD ELF binary.
+        Files.delete(usrBinNc.toPath())
+        usrBinNc.writeBytes(byteArrayOf(0x7F, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte()))
+        usrBinNc.setExecutable(true, false)
+
+        val afterReplace = manager.install(netcatManifest)
+        assertEquals(listOf(usrBinNc.absolutePath), afterReplace.installedPaths)
+
+        // Both execution backends must resolve /usr/bin before /bin in DEFAULT_CONTAINER_PATH.
+        val prootPathEntries = ProotExecutionBackend.DEFAULT_CONTAINER_PATH.split(":")
+        val rootPathEntries = RootChrootExecutionBackend.DEFAULT_CONTAINER_PATH.split(":")
+        assertTrue(prootPathEntries.indexOf("/usr/bin") in 0 until prootPathEntries.indexOf("/bin"))
+        assertTrue(rootPathEntries.indexOf("/usr/bin") in 0 until rootPathEntries.indexOf("/bin"))
     }
 
     private class RecordingBackend : ExecutionBackend {

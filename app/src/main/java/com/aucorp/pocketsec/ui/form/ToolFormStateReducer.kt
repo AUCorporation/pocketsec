@@ -55,6 +55,8 @@ data class ToolFormState(
     val showProotCompatDisabledNotice: Boolean = false,
     val disabledByConflict: Map<String, String> = emptyMap(),
     val lowPortRootWarnings: Set<String> = emptySet(),
+    val missingRequiredParameters: Set<String> = emptySet(),
+    val missingRequiredUnlessLabels: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -345,6 +347,8 @@ class ToolFormStateReducer(
 
         val disabledByConflict = LinkedHashMap<String, String>()
         val lowPortRootWarnings = LinkedHashSet<String>()
+        val missingRequiredParameters = LinkedHashSet<String>()
+        val missingRequiredUnlessLabels = LinkedHashMap<String, String>()
         for (parameter in manifest.parameters) {
             if (parameter.type != ParameterType.TOGGLE) {
                 val conflictingIds = findBidirectionalConflicts(manifest, parameter.id)
@@ -365,6 +369,26 @@ class ToolFormStateReducer(
                     lowPortRootWarnings.add(parameter.id)
                 }
             }
+            val isActive = isParameterActive(parameter, values[parameter.id])
+            if (!isActive) {
+                if (parameter.required) {
+                    missingRequiredParameters.add(parameter.id)
+                } else if (parameter.requiredUnless.isNotEmpty()) {
+                    val exemptParams = parameter.requiredUnless.mapNotNull { exemptId ->
+                        manifest.findParameter(exemptId)
+                    }
+                    val isExempt = exemptParams.any { exempt ->
+                        isParameterActive(exempt, values[exempt.id])
+                    }
+                    if (!isExempt) {
+                        missingRequiredParameters.add(parameter.id)
+                        val exemptLabels = exemptParams.joinToString(separator = " or ") { it.label }
+                        if (exemptLabels.isNotBlank()) {
+                            missingRequiredUnlessLabels[parameter.id] = exemptLabels
+                        }
+                    }
+                }
+            }
         }
 
         val unprivParam = manifest.findParameter(UNPRIVILEGED_MODE_PARAM_ID)
@@ -383,6 +407,8 @@ class ToolFormStateReducer(
             showProotCompatDisabledNotice = showProotCompatDisabledNotice,
             disabledByConflict = disabledByConflict,
             lowPortRootWarnings = lowPortRootWarnings,
+            missingRequiredParameters = missingRequiredParameters,
+            missingRequiredUnlessLabels = missingRequiredUnlessLabels,
         )
     }
 

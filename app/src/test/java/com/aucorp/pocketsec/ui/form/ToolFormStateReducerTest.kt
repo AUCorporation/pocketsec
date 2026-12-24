@@ -396,6 +396,46 @@ class ToolFormStateReducerTest {
         assertTrue("source_port" in state.activeHighImpactWarnings)
     }
 
+    @Test
+    fun netcatConnectModeBlankTargetProducesInvalidPreviewAndMarksMissingRequired() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val netcatManifest = repository.loadManifest("netcat")
+        val preset = netcatManifest.presets.first { it.id == "tcp_port_check" }
+
+        var state = reducer.initialState(netcatManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        state = reducer.onApplyPreset(state, preset).state
+
+        val presetPreview = state.preview as CommandPreview.Invalid
+        assertTrue(presetPreview.message.contains("Target Host or IP"))
+        assertTrue(presetPreview.message.contains("Listen Mode"))
+        assertTrue("target" in state.missingRequiredParameters)
+        assertEquals("Listen Mode", state.missingRequiredUnlessLabels["target"])
+
+        var plainState = reducer.initialState(netcatManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        plainState = reducer.onTextChanged(plainState, "port", "80").state
+
+        val plainPreview = plainState.preview as CommandPreview.Invalid
+        assertTrue(plainPreview.message.contains("Target Host or IP"))
+        assertTrue(plainPreview.message.contains("Listen Mode"))
+        assertTrue("target" in plainState.missingRequiredParameters)
+        assertEquals("Listen Mode", plainState.missingRequiredUnlessLabels["target"])
+    }
+
+    @Test
+    fun netcatListenModeBlankTargetProducesReadyPreviewAndClearsMissingTarget() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val netcatManifest = repository.loadManifest("netcat")
+        val listenerPreset = netcatManifest.presets.first { it.id == "listener_4444" }
+
+        var state = reducer.initialState(netcatManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        state = reducer.onApplyPreset(state, listenerPreset).state
+
+        val preview = state.preview as CommandPreview.Ready
+        assertEquals("nc -l -v 4444", preview.displayCommand)
+        assertTrue("target" !in state.missingRequiredParameters)
+        assertEquals(null, state.missingRequiredUnlessLabels["target"])
+    }
+
     private fun resolveAssetsDir(): File {
         val candidates = listOf(
             File("src/main/assets"),

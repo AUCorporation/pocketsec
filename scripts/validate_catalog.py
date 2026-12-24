@@ -338,6 +338,21 @@ def main() -> int:
                         errors.append(
                             f"{rel_manifest}: parameter '{pid}' persistent_wordlist file_picker requires input_format 'wordlist_path'"
                         )
+                req_unless = param.get("required_unless") or []
+                if req_unless:
+                    if param.get("required", False):
+                        errors.append(
+                            f"{rel_manifest}: parameter '{pid}' cannot set both 'required: true' and 'required_unless'"
+                        )
+                    for ref_id in req_unless:
+                        if ref_id == pid:
+                            errors.append(
+                                f"{rel_manifest}: parameter '{pid}' required_unless cannot reference itself"
+                            )
+                        elif ref_id not in param_map:
+                            errors.append(
+                                f"{rel_manifest}: parameter '{pid}' references unknown required_unless id '{ref_id}'"
+                            )
                 for conflict_id in param.get("conflicts_with", []) or []:
                     if conflict_id == pid:
                         errors.append(f"{rel_manifest}: parameter '{pid}' conflicts with itself")

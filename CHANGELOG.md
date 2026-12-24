@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Added backward-compatible explicit `position` support to `schemas/module.schema.json`, `scripts/validate_catalog.py`, `ToolParameter`, and `SafeCommandBuilder` with deterministic positional ordering (`(position, declarationIndex)`) after flag arguments.
   - Fixed `netcat.json` and `guides/netcat.md` so target/listen `port` is positional (`position: 2` after optional `target` at `position: 1`) instead of `-p`, producing valid OpenBSD `nc` commands for Zero-I/O Port Scan (`nc -z -v -w 3 scanme.nmap.org 80`) and TCP Listener (`nc -l -v 4444`).
   - Separated `-p` into an optional `source_port` parameter (`conflicts_with: ["listen_mode"]`, `HIGH` impact + privileged `< 1024` ROOT warning), and updated `ToolFormStateReducer` + `DynamicManifestForm` to preserve positional inputs across non-overriding presets and disable conflicting inputs (such as `-p` while Listen Mode `-l` is enabled) with inline notices.
+  - Added schema-driven `required_unless` validation (`target` required unless `listen_mode` is active) across `module.schema.json`, `validate_catalog.py`, `SafeCommandBuilder`, `ToolFormStateReducer`, `DynamicManifestForm`, and `ToolDetailScreen` (gating Run on valid preview), plus regression tests for Connect Mode empty-target rejection and BusyBox symlink vs. OpenBSD `/usr/bin/nc` resolution.
 
 ## [0.1.3] - 2026-12-23
 

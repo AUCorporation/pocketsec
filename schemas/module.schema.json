@@ -213,6 +213,14 @@
             "type": "boolean",
             "default": false
           },
+          "required_unless": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]+$"
+            },
+            "description": "Parameter is required unless at least one referenced parameter ID is active."
+          },
           "placeholder": {
             "type": "string"
           },

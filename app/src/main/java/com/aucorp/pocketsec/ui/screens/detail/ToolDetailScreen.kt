@@ -504,6 +504,7 @@ fun ToolDetailScreen(
                                 } else {
                                     Button(
                                         onClick = { startExecution() },
+                                        enabled = formState.preview is CommandPreview.Ready,
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.PlayArrow,

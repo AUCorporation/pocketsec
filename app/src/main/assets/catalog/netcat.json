@@ -26,6 +26,9 @@
       "type": "text",
       "input_format": "ip_or_host",
       "required": false,
+      "required_unless": [
+        "listen_mode"
+      ],
       "placeholder": "scanme.nmap.org",
       "description": "Remote host IP or hostname to connect to or scan (optional local bind address in Listen Mode)."
     },

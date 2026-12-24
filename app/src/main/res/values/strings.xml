@@ -172,6 +172,7 @@
     <string name="form_runtime_required">Install the Alpine runtime first before running this tool.</string>
     <string name="form_execution_error">Execution failed: %1$s</string>
     <string name="form_disabled_by_conflict">Disabled while %1$s is enabled.</string>
+    <string name="form_required_unless_notice">Required unless %1$s is enabled.</string>
     <string name="form_low_port_root_warning">Privileged port (&lt; 1024) requires ROOT mode; in proot use ports 1024–65535.</string>
     <string name="op_bootstrap_ready">Alpine Linux runtime is ready.</string>
     <string name="op_bootstrap_failed">Alpine setup failed: %1$s</string>

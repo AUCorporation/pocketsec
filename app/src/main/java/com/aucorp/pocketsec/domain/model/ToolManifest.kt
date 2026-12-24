@@ -155,6 +155,8 @@ data class ToolParameter(
     @SerialName("default_value")
     val defaultValue: JsonPrimitive? = null,
     val required: Boolean = false,
+    @SerialName("required_unless")
+    val requiredUnless: List<String> = emptyList(),
     val placeholder: String? = null,
     val options: List<String> = emptyList(),
     @SerialName("requires_root")
