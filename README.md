@@ -35,19 +35,26 @@ Instead of shipping a monolithic multi-gigabyte image, PocketSec distributes a c
 | `exiftool` | ExifTool | Forensics | `alpine_apk` | `exiftool` | Non-root |
 | `strings` | GNU Strings | Forensics | `alpine_apk` | `binutils` | Non-root |
 | `radare2` | Radare2 (`r2`) | Forensics | `alpine_apk` | `radare2` | `HIGH` (`-A`) |
-| `ctf-mini-wordlists` | CTF Mini Wordlists | Wordlist | `wordlist_pack` | Official Debian `dirb 2.22` wordlists (`tar.gz`, SHA-256 verified) | `HIGH` (`-R`) |
+| `ctf-mini-wordlists` | CTF Mini Wordlists | Wordlist | `wordlist_pack` | Official Debian `dirb 2.22` wordlists (`tar.gz`, SHA-256 verified) | Non-executable `Resource Pack` (Saved Wordlists drawer) |
 
 ## Installation
 
-### Prebuilt APKs (GitHub Releases & Obtainium)
-Signed release builds are published via GitHub Releases with Obtainium-compatible assets:
-- `pocketsec-vX.Y.Z-arm64.apk` (versioned APK)
-- `pocketsec.apk` (stable filename for automated trackers)
-- `SHA256SUMS.txt` (cryptographic digests for verifying downloads before installation)
+### Install & Auto-Update via Obtainium (Recommended)
+To preserve PocketSec's strict single-permission security model (`android.permission.INTERNET` only), the app intentionally does **not** request `REQUEST_INSTALL_PACKAGES` and does not include an in-app self-updater. For safe, automatic updates directly from GitHub Releases on Android, we recommend [**Obtainium**](https://github.com/ImranR98/Obtainium).
 
-To verify a downloaded APK locally:
+[![Get it on Obtainium](https://img.shields.io/badge/Get_it_on-Obtainium-8A2BE2?style=for-the-badge)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.aucorp.pocketsec%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FAUCorporation%2Fpocketsec%22%2C%22author%22%3A%22AUCorporation%22%2C%22name%22%3A%22PocketSec%22%2C%22additionalSettings%22%3A%22%7B%5C%22apkFilterRegEx%5C%22%3A%5C%22pocketsec-v.%2A-arm64%5C%5C%5C%5C.apk%5C%22%7D%22%7D)
+
+Tap the badge above on an Android device with Obtainium installed to import PocketSec in one tap. The preconfigured `apkFilterRegEx` (`pocketsec-v.*-arm64\.apk`) ensures Obtainium tracks only the versioned signed arm64 release APK and never collides with `SHA256SUMS.txt` or the unversioned `pocketsec.apk` alias.
+
+### Manual Download (GitHub Releases) & SHA-256 Verification
+Signed release builds are published on [GitHub Releases](https://github.com/AUCorporation/pocketsec/releases) with:
+- `pocketsec-vX.Y.Z-arm64.apk` — versioned signed release APK
+- `pocketsec.apk` — stable filename alias
+- `SHA256SUMS.txt` — SHA-256 cryptographic digests
+
+Download both the APK and `SHA256SUMS.txt` from the release page, then verify integrity before installing:
 ```bash
-sha256sum -c SHA256SUMS.txt
+sha256sum -c --ignore-missing SHA256SUMS.txt
 ```
 
 ### Building from Source
