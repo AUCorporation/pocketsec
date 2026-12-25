@@ -120,6 +120,15 @@
       "type": "boolean",
       "default": false
     },
+    "resource_impact": {
+      "type": "string",
+      "enum": [
+        "normal",
+        "high"
+      ],
+      "default": "normal",
+      "description": "Module-level resource intensity ('high' shows HIGH badge in Store and My Tools)."
+    },
     "guide_path": {
       "type": "string",
       "pattern": "^guides/[a-z0-9-]+\\.md$"
@@ -216,9 +225,12 @@
             "type": "string",
             "enum": [
               "ip_or_host",
+              "host_or_host_port",
               "port_range",
               "url",
               "http_header",
+              "mac_address",
+              "hydra_form",
               "file_path",
               "wordlist_path",
               "network_interface",

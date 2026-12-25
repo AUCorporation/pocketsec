@@ -136,6 +136,51 @@
       "estimated_size_mb": 3.5,
       "requires_root_any": false,
       "manifest_path": "catalog/ctf-mini-wordlists.json"
+    },
+    {
+      "id": "hydra",
+      "name": "Hydra",
+      "category": "password",
+      "description": "Fast online login cracker for auditing weak credentials on authorized lab services.",
+      "estimated_size_mb": 24.0,
+      "requires_root_any": false,
+      "manifest_path": "catalog/hydra.json"
+    },
+    {
+      "id": "nikto",
+      "name": "Nikto",
+      "category": "web",
+      "description": "Web server scanner that checks for outdated software, dangerous files, and common misconfigurations.",
+      "estimated_size_mb": 20.0,
+      "requires_root_any": false,
+      "manifest_path": "catalog/nikto.json"
+    },
+    {
+      "id": "aircrack-ng",
+      "name": "Aircrack-ng",
+      "category": "password",
+      "description": "Offline WPA/WEP handshake auditing tool for analyzing captured .cap and .pcap files.",
+      "estimated_size_mb": 6.0,
+      "requires_root_any": false,
+      "manifest_path": "catalog/aircrack-ng.json"
+    },
+    {
+      "id": "sslscan",
+      "name": "sslscan",
+      "category": "web",
+      "description": "TLS/SSL scanner that inspects supported protocols, cipher suites, and certificate details.",
+      "estimated_size_mb": 1.5,
+      "requires_root_any": false,
+      "manifest_path": "catalog/sslscan.json"
+    },
+    {
+      "id": "tcpdump",
+      "name": "tcpdump",
+      "category": "network",
+      "description": "Packet analyzer for rootless .pcap inspection and rooted live network capture.",
+      "estimated_size_mb": 2.0,
+      "requires_root_any": true,
+      "manifest_path": "catalog/tcpdump.json"
     }
   ]
 }

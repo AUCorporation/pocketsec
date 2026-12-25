@@ -1,0 +1,155 @@
+{
+  "id": "aircrack-ng",
+  "name": "Aircrack-ng",
+  "description": "Offline WPA/WEP handshake auditing tool for analyzing captured .cap and .pcap files.",
+  "category": "password",
+  "binary": "aircrack-ng",
+  "install_source": "alpine_apk",
+  "packages": [
+    "aircrack-ng"
+  ],
+  "estimated_size_mb": 6.0,
+  "requires_root_any": false,
+  "resource_impact": "high",
+  "guide_path": "guides/aircrack-ng.md",
+  "legal": {
+    "license_spdx": "GPL-2.0-or-later",
+    "upstream_url": "https://github.com/aircrack-ng/aircrack-ng",
+    "license_url": "https://github.com/aircrack-ng/aircrack-ng/blob/master/LICENSE",
+    "distribution": "runtime_download",
+    "attribution": "Aircrack-ng is licensed under GPL-2.0-or-later; downloaded from Alpine Linux at runtime.",
+    "license_notes": "Includes an OpenSSL linking exception per the upstream Aircrack-ng LICENSE."
+  },
+  "parameters": [
+    {
+      "id": "capture_file",
+      "label": "Capture File Path",
+      "position": 1,
+      "type": "text",
+      "input_format": "file_path",
+      "file_picker": {
+        "mode": "ephemeral",
+        "mime_types": [
+          "application/vnd.tcpdump.pcap",
+          "application/octet-stream",
+          "*/*"
+        ]
+      },
+      "required": true,
+      "placeholder": "/work/handshake.cap",
+      "description": "Path to a captured .cap or .pcap file under /work/ (or use Pick File to import a temporary copy)."
+    },
+    {
+      "id": "wordlist",
+      "label": "Wordlist Path",
+      "flag": "-w",
+      "type": "text",
+      "input_format": "wordlist_path",
+      "file_picker": {
+        "mode": "persistent_wordlist",
+        "mime_types": [
+          "text/plain",
+          "application/octet-stream",
+          "*/*"
+        ]
+      },
+      "placeholder": "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt",
+      "description": "Dictionary file of candidate passphrases for WPA/WPA2-PSK auditing."
+    },
+    {
+      "id": "bssid",
+      "label": "Target BSSID (MAC)",
+      "flag": "-b",
+      "type": "text",
+      "input_format": "mac_address",
+      "placeholder": "AA:BB:CC:DD:EE:FF",
+      "description": "Optional access point MAC address to isolate when a capture contains multiple networks."
+    },
+    {
+      "id": "essid",
+      "label": "Target ESSID (Network Name)",
+      "flag": "-e",
+      "type": "text",
+      "input_format": "generic",
+      "placeholder": "LabWiFi",
+      "description": "Optional Wi-Fi network name (SSID) to target inside the capture file."
+    },
+    {
+      "id": "attack_mode",
+      "label": "Attack Mode",
+      "flag": "-a",
+      "type": "select",
+      "options": [
+        "2",
+        "1"
+      ],
+      "default_value": "2",
+      "requires_root": false,
+      "description": "2 = WPA/WPA2-PSK dictionary audit, 1 = WEP statistical audit."
+    },
+    {
+      "id": "cpu_threads",
+      "label": "CPU Threads",
+      "flag": "-p",
+      "type": "number",
+      "input_format": "integer",
+      "default_value": 2,
+      "resource_impact": "high",
+      "warning_text": "Sustained PBKDF2 hashing on ARM CPUs drains battery and heats up mobile devices.",
+      "description": "Number of CPU threads to use during offline cracking (keep at 1-4 on phones)."
+    },
+    {
+      "id": "quiet_mode",
+      "label": "Quiet Output",
+      "flag": "-q",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "description": "Suppresses the live status table to keep mobile output concise."
+    }
+  ],
+  "presets": [
+    {
+      "id": "wpa_wordlist_audit",
+      "title": "WPA Wordlist Audit",
+      "description": "Audit a WPA/WPA2-PSK handshake capture using common.txt with 2 CPU threads.",
+      "values": {
+        "attack_mode": "2",
+        "wordlist": "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt",
+        "cpu_threads": 2,
+        "quiet_mode": false
+      }
+    },
+    {
+      "id": "wep_offline_audit",
+      "title": "WEP Offline Audit",
+      "description": "Run statistical WEP key recovery against a captured lab .cap file.",
+      "values": {
+        "attack_mode": "1",
+        "cpu_threads": 2
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "KEY FOUND!",
+      "meaning": "The passphrase or WEP key was recovered from the capture.",
+      "level": "highlight"
+    },
+    {
+      "token": "1 handshake",
+      "meaning": "A usable WPA/WPA2 4-way handshake was detected in the capture file.",
+      "level": "info"
+    },
+    {
+      "token": "KEY NOT FOUND",
+      "meaning": "The passphrase was not in the selected wordlist.",
+      "level": "warning"
+    },
+    {
+      "token": "No valid WPA handshakes found",
+      "meaning": "Capture lacks a complete handshake; verify the file or BSSID filter.",
+      "level": "warning"
+    }
+  ]
+}

@@ -1,0 +1,163 @@
+{
+  "id": "nikto",
+  "name": "Nikto",
+  "description": "Web server scanner that checks for outdated software, dangerous files, and common misconfigurations.",
+  "category": "web",
+  "binary": "nikto.pl",
+  "install_source": "alpine_apk",
+  "packages": [
+    "nikto"
+  ],
+  "estimated_size_mb": 20.0,
+  "requires_root_any": false,
+  "resource_impact": "high",
+  "guide_path": "guides/nikto.md",
+  "legal": {
+    "license_spdx": "GPL-2.0-only",
+    "upstream_url": "https://github.com/sullo/nikto",
+    "license_url": "https://github.com/sullo/nikto/blob/master/COPYING",
+    "distribution": "runtime_download",
+    "attribution": "Nikto by Chris Sullo is licensed under GPL-2.0-only; downloaded from Alpine Linux at runtime.",
+    "license_notes": "LibWhisker is licensed under BSD-2-Clause. Nikto's databases/ files are not under GPL and are licensed exclusively for use with official Nikto."
+  },
+  "parameters": [
+    {
+      "id": "target",
+      "label": "Target Host or URL",
+      "flag": "-h",
+      "type": "text",
+      "input_format": "generic",
+      "required": true,
+      "placeholder": "http://10.10.10.10",
+      "description": "Hostname, IP address, or full URL of the authorized web server to scan."
+    },
+    {
+      "id": "port",
+      "label": "Port(s)",
+      "flag": "-p",
+      "type": "text",
+      "input_format": "port_range",
+      "placeholder": "80",
+      "description": "Target TCP port or port list (e.g., 80, 443, 8080)."
+    },
+    {
+      "id": "force_ssl",
+      "label": "Force SSL / TLS",
+      "flag": "-ssl",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "description": "Force HTTPS/TLS connections on the specified port."
+    },
+    {
+      "id": "max_time",
+      "label": "Max Scan Time",
+      "flag": "-maxtime",
+      "type": "text",
+      "input_format": "generic",
+      "default_value": "120s",
+      "placeholder": "120s",
+      "description": "Maximum duration before stopping the scan (e.g., 60s, 120s, 5m)."
+    },
+    {
+      "id": "no_lookup",
+      "label": "Skip DNS Lookup",
+      "flag": "-nolookup",
+      "type": "toggle",
+      "default_value": true,
+      "requires_root": false,
+      "description": "Avoid reverse DNS lookups to speed up scans on mobile networks."
+    },
+    {
+      "id": "tuning",
+      "label": "Scan Tuning",
+      "flag": "-Tuning",
+      "type": "select",
+      "options": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "b",
+        "123b",
+        "x6"
+      ],
+      "requires_root": false,
+      "resource_impact": "high",
+      "warning_text": "Broad tuning profiles send thousands of HTTP requests and increase mobile battery and data usage.",
+      "description": "Restrict checks to specific categories (e.g., 2=Misconfig, b=Software ID, 123b=Quick CTF mix)."
+    },
+    {
+      "id": "no_interactive",
+      "label": "Non-Interactive Mode",
+      "flag": "-nointeractive",
+      "type": "toggle",
+      "default_value": true,
+      "requires_root": false,
+      "description": "Disables interactive keystroke prompts so non-TTY runs never block."
+    },
+    {
+      "id": "ask_updates",
+      "label": "Update Submission Prompt",
+      "flag": "-ask",
+      "type": "select",
+      "options": [
+        "no",
+        "auto"
+      ],
+      "default_value": "no",
+      "requires_root": false,
+      "description": "Suppresses update-submission prompts so scans stay non-interactive."
+    }
+  ],
+  "presets": [
+    {
+      "id": "quick_web_audit",
+      "title": "Quick Web Audit",
+      "description": "Time-bounded HTTP scan focused on interesting files, misconfigurations, and software versions.",
+      "values": {
+        "max_time": "120s",
+        "no_lookup": true,
+        "tuning": "123b",
+        "no_interactive": true,
+        "ask_updates": "no"
+      }
+    },
+    {
+      "id": "https_header_misconfig",
+      "title": "HTTPS Misconfig Check",
+      "description": "Forced TLS scan checking server headers, misconfigurations, and software banners.",
+      "values": {
+        "port": "443",
+        "force_ssl": true,
+        "max_time": "120s",
+        "no_lookup": true,
+        "tuning": "2",
+        "no_interactive": true,
+        "ask_updates": "no"
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "+ Server:",
+      "meaning": "Detected web server software and version banner.",
+      "level": "info"
+    },
+    {
+      "token": "OSVDB-",
+      "meaning": "Legacy vulnerability reference—verify whether it still applies manually.",
+      "level": "highlight"
+    },
+    {
+      "token": "Missing",
+      "meaning": "A recommended HTTP security header (such as X-Frame-Options) is absent.",
+      "level": "warning"
+    },
+    {
+      "token": "ERROR:",
+      "meaning": "Network or TLS error contacting the host; check URL scheme, port, and -ssl.",
+      "level": "warning"
+    }
+  ]
+}

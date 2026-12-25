@@ -1,0 +1,214 @@
+{
+  "id": "tcpdump",
+  "name": "tcpdump",
+  "description": "Packet analyzer for rootless .pcap inspection and rooted live network capture.",
+  "category": "network",
+  "binary": "tcpdump",
+  "install_source": "alpine_apk",
+  "packages": [
+    "tcpdump"
+  ],
+  "estimated_size_mb": 2.0,
+  "requires_root_any": true,
+  "resource_impact": "normal",
+  "guide_path": "guides/tcpdump.md",
+  "legal": {
+    "license_spdx": "BSD-3-Clause",
+    "upstream_url": "https://www.tcpdump.org/",
+    "license_url": "https://github.com/the-tcpdump-group/tcpdump/blob/master/LICENSE",
+    "distribution": "runtime_download",
+    "attribution": "tcpdump is licensed under BSD-3-Clause; downloaded from Alpine Linux at runtime."
+  },
+  "parameters": [
+    {
+      "id": "read_file",
+      "label": "PCAP File Path",
+      "flag": "-r",
+      "type": "text",
+      "input_format": "file_path",
+      "file_picker": {
+        "mode": "ephemeral",
+        "mime_types": [
+          "application/vnd.tcpdump.pcap",
+          "application/octet-stream",
+          "*/*"
+        ]
+      },
+      "required": false,
+      "required_unless": [
+        "interface_name"
+      ],
+      "requires_root": false,
+      "conflicts_with": [
+        "interface_name",
+        "no_promiscuous",
+        "snaplen"
+      ],
+      "placeholder": "/work/capture.pcap",
+      "description": "Read and filter packets from an offline .pcap/.pcapng file (works without root)."
+    },
+    {
+      "id": "interface_name",
+      "label": "Capture Interface",
+      "flag": "-i",
+      "type": "text",
+      "input_format": "network_interface",
+      "required": false,
+      "required_unless": [
+        "read_file"
+      ],
+      "requires_root": true,
+      "resource_impact": "high",
+      "warning_text": "Live packet capture requires ROOT privileges and can generate high CPU and log volume.",
+      "conflicts_with": [
+        "read_file"
+      ],
+      "placeholder": "any",
+      "description": "Network interface for live capture (e.g., any, wlan0). Requires root."
+    },
+    {
+      "id": "no_promiscuous",
+      "label": "No Promiscuous Mode",
+      "flag": "-p",
+      "type": "toggle",
+      "requires_root": true,
+      "conflicts_with": [
+        "read_file"
+      ],
+      "description": "Disable promiscuous mode during live capture (requires root)."
+    },
+    {
+      "id": "snaplen",
+      "label": "Snapshot Length",
+      "flag": "-s",
+      "type": "number",
+      "input_format": "integer",
+      "requires_root": true,
+      "resource_impact": "high",
+      "warning_text": "Large snapshot lengths capture full payloads and increase memory and log output.",
+      "conflicts_with": [
+        "read_file"
+      ],
+      "placeholder": "65535",
+      "description": "Bytes to capture per packet during live capture (0 or 65535 for full packets)."
+    },
+    {
+      "id": "numeric_output",
+      "label": "Numeric Output Only",
+      "flag": "-n",
+      "type": "toggle",
+      "default_value": true,
+      "requires_root": false,
+      "description": "Skip reverse DNS lookups to keep output fast and readable."
+    },
+    {
+      "id": "packet_count",
+      "label": "Packet Count Limit",
+      "flag": "-c",
+      "type": "number",
+      "input_format": "integer",
+      "default_value": 50,
+      "requires_root": false,
+      "description": "Stop after displaying or capturing this many packets."
+    },
+    {
+      "id": "verbose",
+      "label": "Verbose Output",
+      "flag": "-v",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "description": "Include extra protocol header details (TTL, ID, checksums)."
+    },
+    {
+      "id": "ascii_dump",
+      "label": "ASCII Payload Dump",
+      "flag": "-A",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "conflicts_with": [
+        "hex_ascii_dump"
+      ],
+      "description": "Print each packet payload in ASCII text (useful for plaintext HTTP/FTP)."
+    },
+    {
+      "id": "hex_ascii_dump",
+      "label": "Hex + ASCII Dump",
+      "flag": "-X",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "conflicts_with": [
+        "ascii_dump"
+      ],
+      "description": "Print each packet payload in both hexadecimal and ASCII."
+    },
+    {
+      "id": "bpf_filter",
+      "label": "BPF Filter Expression",
+      "position": 1,
+      "type": "text",
+      "input_format": "generic",
+      "required": false,
+      "requires_root": false,
+      "placeholder": "tcp and port 443",
+      "description": "Optional Berkeley Packet Filter expression (e.g., 'tcp and port 80' or 'icmp')."
+    }
+  ],
+  "presets": [
+    {
+      "id": "pcap_summary",
+      "title": "PCAP Summary (50 pkts)",
+      "description": "Inspect the first 50 packets of an offline .pcap file without DNS lookups.",
+      "values": {
+        "numeric_output": true,
+        "packet_count": 50,
+        "verbose": false
+      }
+    },
+    {
+      "id": "pcap_http_ascii",
+      "title": "PCAP HTTP ASCII Dump",
+      "description": "Extract plaintext HTTP payloads from an offline capture on port 80.",
+      "values": {
+        "numeric_output": true,
+        "packet_count": 50,
+        "ascii_dump": true,
+        "bpf_filter": "tcp port 80"
+      }
+    },
+    {
+      "id": "live_capture_root",
+      "title": "Live Capture (Root)",
+      "description": "Capture 50 live packets on all interfaces (requires ROOT privileges).",
+      "values": {
+        "interface_name": "any",
+        "numeric_output": true,
+        "packet_count": 50
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "Flags [S]",
+      "meaning": "TCP SYN packet initiating a new connection.",
+      "level": "info"
+    },
+    {
+      "token": "HTTP/",
+      "meaning": "Plaintext HTTP request or response visible in packet payload.",
+      "level": "highlight"
+    },
+    {
+      "token": "packets captured",
+      "meaning": "Summary count printed when tcpdump exits cleanly.",
+      "level": "info"
+    },
+    {
+      "token": "permission denied",
+      "meaning": "Live capture requires ROOT privileges; use -r to inspect a .pcap file without root.",
+      "level": "warning"
+    }
+  ]
+}

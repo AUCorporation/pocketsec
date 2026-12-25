@@ -1,0 +1,242 @@
+{
+  "id": "hydra",
+  "name": "Hydra",
+  "description": "Fast online login cracker for auditing weak credentials on authorized lab services.",
+  "category": "password",
+  "binary": "hydra",
+  "install_source": "alpine_apk",
+  "packages": [
+    "hydra"
+  ],
+  "estimated_size_mb": 24.0,
+  "requires_root_any": false,
+  "resource_impact": "high",
+  "guide_path": "guides/hydra.md",
+  "legal": {
+    "license_spdx": "AGPL-3.0-only",
+    "upstream_url": "https://github.com/vanhauser-thc/thc-hydra",
+    "license_url": "https://github.com/vanhauser-thc/thc-hydra/blob/master/LICENSE",
+    "distribution": "runtime_download",
+    "attribution": "THC-Hydra is licensed under AGPL-3.0-only; downloaded from Alpine Linux at runtime."
+  },
+  "parameters": [
+    {
+      "id": "username",
+      "label": "Username",
+      "flag": "-l",
+      "type": "text",
+      "input_format": "generic",
+      "required": false,
+      "required_unless": [
+        "username_list"
+      ],
+      "conflicts_with": [
+        "username_list"
+      ],
+      "placeholder": "admin",
+      "description": "Single login username to test."
+    },
+    {
+      "id": "username_list",
+      "label": "Username List Path",
+      "flag": "-L",
+      "type": "text",
+      "input_format": "wordlist_path",
+      "file_picker": {
+        "mode": "persistent_wordlist",
+        "mime_types": [
+          "text/plain",
+          "application/octet-stream",
+          "*/*"
+        ]
+      },
+      "required": false,
+      "required_unless": [
+        "username"
+      ],
+      "conflicts_with": [
+        "username"
+      ],
+      "placeholder": "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt",
+      "description": "File containing candidate usernames (one per line)."
+    },
+    {
+      "id": "password",
+      "label": "Password",
+      "flag": "-p",
+      "type": "text",
+      "input_format": "generic",
+      "required": false,
+      "required_unless": [
+        "password_list"
+      ],
+      "conflicts_with": [
+        "password_list"
+      ],
+      "placeholder": "password123",
+      "description": "Single password to test against the target service."
+    },
+    {
+      "id": "password_list",
+      "label": "Password List Path",
+      "flag": "-P",
+      "type": "text",
+      "input_format": "wordlist_path",
+      "file_picker": {
+        "mode": "persistent_wordlist",
+        "mime_types": [
+          "text/plain",
+          "application/octet-stream",
+          "*/*"
+        ]
+      },
+      "required": false,
+      "required_unless": [
+        "password"
+      ],
+      "conflicts_with": [
+        "password"
+      ],
+      "placeholder": "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt",
+      "description": "Dictionary file containing candidate passwords (one per line)."
+    },
+    {
+      "id": "port",
+      "label": "Port Override",
+      "flag": "-s",
+      "type": "number",
+      "input_format": "integer",
+      "placeholder": "22",
+      "description": "Optional non-default TCP port for the target service."
+    },
+    {
+      "id": "tasks",
+      "label": "Parallel Tasks",
+      "flag": "-t",
+      "type": "number",
+      "input_format": "integer",
+      "default_value": 4,
+      "resource_impact": "high",
+      "warning_text": "High concurrency drains battery rapidly, heats mobile devices, and may trigger account lockouts or rate limits.",
+      "description": "Number of parallel connections to open against the target (keep low on mobile)."
+    },
+    {
+      "id": "stop_on_first",
+      "label": "Stop on First Valid Login",
+      "flag": "-f",
+      "type": "toggle",
+      "default_value": true,
+      "requires_root": false,
+      "description": "Exit immediately once a valid username/password pair is found."
+    },
+    {
+      "id": "verbose_attempts",
+      "label": "Show Each Attempt",
+      "flag": "-V",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "description": "Print every login/password combination as it is attempted."
+    },
+    {
+      "id": "wait_timeout",
+      "label": "Response Timeout (seconds)",
+      "flag": "-w",
+      "type": "number",
+      "input_format": "integer",
+      "default_value": 10,
+      "description": "Maximum seconds to wait for a response from the service."
+    },
+    {
+      "id": "target",
+      "label": "Target Host or IP",
+      "position": 1,
+      "type": "text",
+      "input_format": "ip_or_host",
+      "required": true,
+      "placeholder": "10.10.10.10",
+      "description": "Authorized lab host or IP address to test."
+    },
+    {
+      "id": "service",
+      "label": "Protocol / Service",
+      "position": 2,
+      "type": "select",
+      "required": true,
+      "default_value": "ssh",
+      "options": [
+        "ssh",
+        "ftp",
+        "telnet",
+        "http-get",
+        "http-post-form",
+        "http-get-form",
+        "smb",
+        "mysql",
+        "rdp"
+      ],
+      "description": "Network protocol or login module Hydra should target."
+    },
+    {
+      "id": "service_args",
+      "label": "Service / Form Arguments",
+      "position": 3,
+      "type": "text",
+      "input_format": "hydra_form",
+      "required": false,
+      "placeholder": "/login:user=^USER^&pass=^PASS^:F=Invalid",
+      "description": "Optional module arguments (required for http-post-form / http-get-form, e.g., '/login:user=^USER^&pass=^PASS^:F=Invalid')."
+    }
+  ],
+  "presets": [
+    {
+      "id": "ssh_wordlist_audit",
+      "title": "SSH Wordlist Audit",
+      "description": "Test a single lab SSH user against common.txt with gentle concurrency (4 tasks).",
+      "values": {
+        "username": "labuser",
+        "password_list": "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt",
+        "service": "ssh",
+        "tasks": 4,
+        "stop_on_first": true,
+        "wait_timeout": 10
+      }
+    },
+    {
+      "id": "http_post_form_audit",
+      "title": "HTTP POST Form Audit",
+      "description": "Template for auditing an authorized HTTP POST login form with failure string matching.",
+      "values": {
+        "username": "admin",
+        "password_list": "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt",
+        "service": "http-post-form",
+        "service_args": "/login:user=^USER^&pass=^PASS^:F=Invalid",
+        "tasks": 4,
+        "stop_on_first": true,
+        "wait_timeout": 10
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "login:",
+      "meaning": "Hydra found a valid credential pair for the target service.",
+      "level": "highlight"
+    },
+    {
+      "token": "1 valid password found",
+      "meaning": "Scan succeeded and stopped after recovering valid credentials.",
+      "level": "highlight"
+    },
+    {
+      "token": "ERROR:",
+      "meaning": "Connection, protocol, or form-string error. Verify host, port, and failure marker.",
+      "level": "warning"
+    },
+    {
+      "token": "timeout",
+      "meaning": "Target stopped responding or rate-limited attempts. Lower -t or raise -w.",
+      "level": "warning"
+    }
+  ]
+}

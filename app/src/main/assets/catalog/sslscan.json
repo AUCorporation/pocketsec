@@ -1,0 +1,149 @@
+{
+  "id": "sslscan",
+  "name": "sslscan",
+  "description": "TLS/SSL scanner that inspects supported protocols, cipher suites, and certificate details.",
+  "category": "web",
+  "binary": "sslscan",
+  "install_source": "alpine_apk",
+  "packages": [
+    "sslscan"
+  ],
+  "estimated_size_mb": 1.5,
+  "requires_root_any": false,
+  "resource_impact": "normal",
+  "guide_path": "guides/sslscan.md",
+  "legal": {
+    "license_spdx": "GPL-3.0-or-later",
+    "upstream_url": "https://github.com/rbsec/sslscan",
+    "license_url": "https://github.com/rbsec/sslscan/blob/master/LICENSE",
+    "distribution": "runtime_download",
+    "attribution": "sslscan (rbsec) is licensed under GPL-3.0-or-later; downloaded from Alpine Linux at runtime.",
+    "license_notes": "Includes an OpenSSL linking exception per the upstream sslscan LICENSE."
+  },
+  "parameters": [
+    {
+      "id": "target",
+      "label": "Target Host (:Port)",
+      "position": 1,
+      "type": "text",
+      "input_format": "host_or_host_port",
+      "required": true,
+      "placeholder": "example.com:443",
+      "description": "Hostname or IP address with optional :port (defaults to 443)."
+    },
+    {
+      "id": "force_ipv4",
+      "label": "Force IPv4",
+      "flag": "--ipv4",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "description": "Use IPv4 only to avoid IPv6 fallback issues on IPv4-only mobile networks."
+    },
+    {
+      "id": "show_certificate",
+      "label": "Show Certificate Details",
+      "flag": "--show-certificate",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "description": "Display full X.509 certificate metadata, SANs, and validity dates."
+    },
+    {
+      "id": "no_colour",
+      "label": "Disable ANSI Colours",
+      "flag": "--no-colour",
+      "type": "toggle",
+      "default_value": true,
+      "requires_root": false,
+      "description": "Suppress ANSI escape codes for clean plain-text output on mobile."
+    },
+    {
+      "id": "no_fallback",
+      "label": "Disable TLS_FALLBACK_SCSV",
+      "flag": "--no-fallback",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "description": "Skip the TLS_FALLBACK_SCSV downgrade-protection probe."
+    },
+    {
+      "id": "show_sigs",
+      "label": "Show Signature Algorithms",
+      "flag": "--show-sigs",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "description": "List signature algorithms supported by the server."
+    },
+    {
+      "id": "connect_timeout",
+      "label": "Connect Timeout (seconds)",
+      "flag": "--connect-timeout",
+      "value_separator": "=",
+      "type": "number",
+      "input_format": "integer",
+      "placeholder": "5",
+      "description": "TCP connection timeout in seconds (sslscan requires '=' syntax)."
+    },
+    {
+      "id": "starttls",
+      "label": "STARTTLS Protocol",
+      "type": "select",
+      "options": [
+        "--starttls-smtp",
+        "--starttls-imap",
+        "--starttls-pop3",
+        "--starttls-ftp",
+        "--starttls-ldap",
+        "--starttls-mysql"
+      ],
+      "requires_root": false,
+      "description": "Optional STARTTLS negotiation flag for non-HTTPS services."
+    }
+  ],
+  "presets": [
+    {
+      "id": "quick_tls_audit",
+      "title": "Quick TLS Audit",
+      "description": "Plain-text TLS protocol and cipher check with a 5-second connect timeout.",
+      "values": {
+        "no_colour": true,
+        "connect_timeout": 5
+      }
+    },
+    {
+      "id": "certificate_and_sigs",
+      "title": "Certificate & Signatures",
+      "description": "Inspect supported ciphers, full X.509 certificate details, and signature algorithms.",
+      "values": {
+        "no_colour": true,
+        "show_certificate": true,
+        "show_sigs": true,
+        "connect_timeout": 5
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "TLSv1.0",
+      "meaning": "Deprecated protocol version—flag as a weak TLS configuration.",
+      "level": "warning"
+    },
+    {
+      "token": "TLSv1.1",
+      "meaning": "Deprecated protocol version—should generally be disabled.",
+      "level": "warning"
+    },
+    {
+      "token": "TLSv1.3",
+      "meaning": "Modern TLS protocol supported by the server.",
+      "level": "highlight"
+    },
+    {
+      "token": "Preferred",
+      "meaning": "Cipher suite selected by the server during negotiation.",
+      "level": "info"
+    }
+  ]
+}
