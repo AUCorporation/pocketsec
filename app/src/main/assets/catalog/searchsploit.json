@@ -1,0 +1,204 @@
+{
+  "id": "searchsploit",
+  "name": "SearchSploit (Lite)",
+  "description": "Lightweight offline Exploit-DB CSV index search powered by Python stdlib.",
+  "category": "web",
+  "binary": "pocketsec-searchsploit",
+  "install_source": "python_dataset",
+  "packages": [
+    "python3"
+  ],
+  "artifacts": {
+    "noarch": {
+      "url": "https://gitlab.com/exploit-database/exploitdb/-/raw/a4f10f5f00bd0bea9c0c150e7b99d90b3b378d4c/files_exploits.csv",
+      "sha256": "bab7b0f77261beaf0748de0029cd302b1c927703605ea6005e925164e82c758c",
+      "archive_format": "raw",
+      "entry_path": "files_exploits.csv"
+    },
+    "license": {
+      "url": "https://gitlab.com/exploit-database/exploitdb/-/raw/a4f10f5f00bd0bea9c0c150e7b99d90b3b378d4c/LICENSE.md",
+      "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+      "archive_format": "raw",
+      "entry_path": "LICENSE.md"
+    }
+  },
+  "estimated_size_mb": 11.0,
+  "requires_root_any": false,
+  "resource_impact": "normal",
+  "guide_path": "guides/searchsploit.md",
+  "legal": {
+    "license_spdx": "GPL-2.0-or-later",
+    "upstream_url": "https://gitlab.com/exploit-database/exploitdb",
+    "license_url": "https://gitlab.com/exploit-database/exploitdb/-/blob/a4f10f5f00bd0bea9c0c150e7b99d90b3b378d4c/LICENSE.md",
+    "distribution": "runtime_download",
+    "attribution": "Exploit Database (Exploit-DB) index by OffSec is licensed under GPL-2.0-or-later; downloaded at runtime.",
+    "license_notes": "Instead of cloning the multi-hundred-MB Exploit-DB repository, PocketSec downloads only the pinned official files_exploits.csv index and LICENSE.md at runtime and queries them locally with a lightweight Python standard-library reader."
+  },
+  "parameters": [
+    {
+      "id": "query",
+      "label": "Search Query",
+      "flag": "--query",
+      "type": "text",
+      "input_format": "generic",
+      "required": false,
+      "required_unless": [
+        "cve",
+        "edb_id"
+      ],
+      "conflicts_with": [
+        "edb_id"
+      ],
+      "placeholder": "apache 2.4",
+      "description": "Keywords to match against Exploit-DB entries (e.g., 'openssh 7' or 'apache 2.4')."
+    },
+    {
+      "id": "cve",
+      "label": "CVE ID",
+      "flag": "--cve",
+      "type": "text",
+      "input_format": "cve_id",
+      "required": false,
+      "required_unless": [
+        "query",
+        "edb_id"
+      ],
+      "conflicts_with": [
+        "edb_id"
+      ],
+      "placeholder": "CVE-2021-44228",
+      "description": "Filter Exploit-DB entries linked to a specific CVE identifier."
+    },
+    {
+      "id": "edb_id",
+      "label": "Exploit-DB ID",
+      "flag": "--edb-id",
+      "type": "number",
+      "input_format": "integer",
+      "required": false,
+      "required_unless": [
+        "query",
+        "cve"
+      ],
+      "conflicts_with": [
+        "query",
+        "cve"
+      ],
+      "placeholder": "50383",
+      "description": "Look up a single Exploit-DB entry by its numeric ID."
+    },
+    {
+      "id": "title_only",
+      "label": "Match Title Only",
+      "flag": "--title-only",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "description": "Restrict keyword matching to the exploit title instead of full metadata."
+    },
+    {
+      "id": "platform",
+      "label": "Platform Filter",
+      "flag": "--platform",
+      "type": "select",
+      "options": [
+        "linux",
+        "windows",
+        "php",
+        "multiple",
+        "android",
+        "macos",
+        "hardware",
+        "python",
+        "jsp",
+        "asp",
+        "unix"
+      ],
+      "requires_root": false,
+      "description": "Filter matches by target platform."
+    },
+    {
+      "id": "exploit_type",
+      "label": "Exploit Type Filter",
+      "flag": "--type",
+      "type": "select",
+      "options": [
+        "remote",
+        "local",
+        "webapps",
+        "dos",
+        "shellcode",
+        "papers"
+      ],
+      "requires_root": false,
+      "description": "Filter matches by category (remote, local, webapps, dos, shellcode, papers)."
+    },
+    {
+      "id": "exclude",
+      "label": "Exclude Term",
+      "flag": "--exclude",
+      "type": "text",
+      "input_format": "generic",
+      "placeholder": "dos",
+      "description": "Hide results containing this term (e.g., 'dos' to skip denial-of-service entries)."
+    },
+    {
+      "id": "limit",
+      "label": "Max Results",
+      "flag": "--limit",
+      "type": "number",
+      "input_format": "integer",
+      "default_value": 30,
+      "placeholder": "30",
+      "description": "Maximum number of matching entries to display."
+    },
+    {
+      "id": "show_urls",
+      "label": "Show Exploit-DB URLs",
+      "flag": "--www",
+      "type": "toggle",
+      "default_value": true,
+      "requires_root": false,
+      "description": "Print full exploit-db.com reference URLs for each result."
+    }
+  ],
+  "presets": [
+    {
+      "id": "search_service_version",
+      "title": "Search Service Version",
+      "description": "Look up known public exploits matching an OpenSSH 7.x service banner.",
+      "values": {
+        "query": "openssh 7",
+        "limit": 30,
+        "show_urls": true
+      }
+    },
+    {
+      "id": "lookup_by_cve",
+      "title": "Lookup by CVE",
+      "description": "Find Exploit-DB entries referencing CVE-2021-44228.",
+      "values": {
+        "cve": "CVE-2021-44228",
+        "limit": 30,
+        "show_urls": true
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "exploit-db.com/exploits/",
+      "meaning": "Direct reference URL to inspect the exploit entry online.",
+      "level": "highlight"
+    },
+    {
+      "token": "Verified: True",
+      "meaning": "Entry was verified by Exploit-DB maintainers.",
+      "level": "info"
+    },
+    {
+      "token": "No matching exploits",
+      "meaning": "Broaden your keywords, remove --platform/--type filters, or check the CVE ID.",
+      "level": "warning"
+    }
+  ]
+}

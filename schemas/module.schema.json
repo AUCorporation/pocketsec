@@ -80,7 +80,8 @@
         "alpine_apk",
         "static_binary",
         "python_pip",
-        "wordlist_pack"
+        "wordlist_pack",
+        "python_dataset"
       ]
     },
     "packages": {
@@ -108,6 +109,9 @@
           "$ref": "#/$defs/artifactSpec"
         },
         "noarch": {
+          "$ref": "#/$defs/artifactSpec"
+        },
+        "license": {
           "$ref": "#/$defs/artifactSpec"
         }
       }
@@ -230,6 +234,7 @@
               "url",
               "http_header",
               "mac_address",
+              "cve_id",
               "hydra_form",
               "file_path",
               "wordlist_path",
@@ -431,6 +436,10 @@
           "default": "raw"
         },
         "entry_path": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9._/-]+$"
+        },
+        "license_entry_path": {
           "type": "string",
           "pattern": "^[a-zA-Z0-9._/-]+$"
         }

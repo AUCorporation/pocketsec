@@ -1,0 +1,186 @@
+{
+  "id": "subfinder",
+  "name": "Subfinder",
+  "description": "Fast passive subdomain discovery tool using public OSINT sources.",
+  "category": "network",
+  "binary": "subfinder",
+  "install_source": "static_binary",
+  "artifacts": {
+    "arm64-v8a": {
+      "url": "https://github.com/projectdiscovery/subfinder/releases/download/v2.17.0/subfinder_2.17.0_linux_arm64.zip",
+      "sha256": "24913d49dddc1d3a5e99a4a7580da5be980959b9415b96f52c4f7f4124392190",
+      "archive_format": "zip",
+      "entry_path": "subfinder",
+      "license_entry_path": "LICENSE.md"
+    },
+    "armeabi-v7a": {
+      "url": "https://github.com/projectdiscovery/subfinder/releases/download/v2.17.0/subfinder_2.17.0_linux_arm.zip",
+      "sha256": "440b9485b31dfa9c25b4c9595fb4897d3f7abec601e52df01665215106927e7c",
+      "archive_format": "zip",
+      "entry_path": "subfinder",
+      "license_entry_path": "LICENSE.md"
+    }
+  },
+  "estimated_size_mb": 29.0,
+  "requires_root_any": false,
+  "resource_impact": "normal",
+  "guide_path": "guides/subfinder.md",
+  "legal": {
+    "license_spdx": "MIT",
+    "upstream_url": "https://github.com/projectdiscovery/subfinder",
+    "license_url": "https://github.com/projectdiscovery/subfinder/blob/v2.17.0/LICENSE.md",
+    "distribution": "runtime_download",
+    "attribution": "Subfinder by ProjectDiscovery is licensed under the MIT License; downloaded directly from official GitHub Releases at runtime."
+  },
+  "parameters": [
+    {
+      "id": "domain",
+      "label": "Target Domain",
+      "flag": "-d",
+      "type": "text",
+      "input_format": "ip_or_host",
+      "required": false,
+      "required_unless": [
+        "domain_list"
+      ],
+      "conflicts_with": [
+        "domain_list"
+      ],
+      "placeholder": "example.com",
+      "description": "Single root domain to enumerate passively."
+    },
+    {
+      "id": "domain_list",
+      "label": "Domain List File",
+      "flag": "-dL",
+      "type": "text",
+      "input_format": "file_path",
+      "file_picker": {
+        "mode": "ephemeral",
+        "mime_types": [
+          "text/plain",
+          "*/*"
+        ]
+      },
+      "required": false,
+      "required_unless": [
+        "domain"
+      ],
+      "conflicts_with": [
+        "domain"
+      ],
+      "placeholder": "/work/domains.txt",
+      "description": "Text file containing one domain per line (use Pick File to import a temporary copy)."
+    },
+    {
+      "id": "silent",
+      "label": "Silent Output",
+      "flag": "-silent",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "description": "Print only discovered subdomains without banners or progress logs."
+    },
+    {
+      "id": "no_color",
+      "label": "Disable Colors",
+      "flag": "-nc",
+      "type": "toggle",
+      "default_value": true,
+      "requires_root": false,
+      "description": "Strip ANSI color codes for clean mobile output."
+    },
+    {
+      "id": "use_all_sources",
+      "label": "Use All Passive Sources",
+      "flag": "-all",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "resource_impact": "high",
+      "warning_text": "Enabling all passive sources queries slower providers, increasing memory, network usage, and scan duration.",
+      "description": "Query all built-in passive OSINT sources (slower and heavier on mobile)."
+    },
+    {
+      "id": "recursive_only",
+      "label": "Recursive Subdomains Only",
+      "flag": "-recursive",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "description": "Use only sources capable of discovering nested subdomains recursively."
+    },
+    {
+      "id": "timeout",
+      "label": "Source Timeout (seconds)",
+      "flag": "-timeout",
+      "type": "number",
+      "input_format": "integer",
+      "default_value": 30,
+      "placeholder": "30",
+      "description": "Seconds to wait before timing out an individual passive source."
+    },
+    {
+      "id": "max_time",
+      "label": "Max Enumeration Time (minutes)",
+      "flag": "-max-time",
+      "type": "number",
+      "input_format": "integer",
+      "default_value": 5,
+      "placeholder": "5",
+      "description": "Maximum total runtime in minutes before stopping enumeration."
+    },
+    {
+      "id": "threads",
+      "label": "Concurrent Goroutines",
+      "flag": "-t",
+      "type": "number",
+      "input_format": "integer",
+      "default_value": 10,
+      "placeholder": "10",
+      "description": "Number of concurrent resolution/processing workers (default 10 for mobile)."
+    }
+  ],
+  "presets": [
+    {
+      "id": "passive_subdomain_discovery",
+      "title": "Passive Subdomain Discovery",
+      "description": "Balanced passive OSINT scan with plain-text output and mobile-safe limits.",
+      "values": {
+        "no_color": true,
+        "timeout": 30,
+        "max_time": 5,
+        "threads": 10
+      }
+    },
+    {
+      "id": "clean_silent_output",
+      "title": "Clean Silent Output",
+      "description": "Return only discovered hostnames with no banner or color codes.",
+      "values": {
+        "silent": true,
+        "no_color": true,
+        "timeout": 30,
+        "max_time": 5,
+        "threads": 10
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "Found",
+      "meaning": "Summary count of unique subdomains discovered across passive sources.",
+      "level": "highlight"
+    },
+    {
+      "token": "timeout",
+      "meaning": "A passive provider timed out or was rate-limited; other sources still complete.",
+      "level": "warning"
+    },
+    {
+      "token": "No results",
+      "meaning": "No public records were returned for this domain; verify scope or try -all.",
+      "level": "info"
+    }
+  ]
+}

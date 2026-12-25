@@ -253,12 +253,12 @@ def main() -> int:
         install_source = data.get("install_source")
         packages = data.get("packages") or []
         artifacts = data.get("artifacts") or {}
-        if install_source in ("alpine_apk", "python_pip"):
+        if install_source in ("alpine_apk", "python_pip", "python_dataset"):
             if not isinstance(packages, list) or len(packages) == 0:
                 errors.append(
                     f"{rel_manifest}: install_source '{install_source}' requires non-empty 'packages'"
                 )
-        elif install_source in ("static_binary", "wordlist_pack"):
+        if install_source in ("static_binary", "wordlist_pack", "python_dataset"):
             if not isinstance(artifacts, dict) or len(artifacts) == 0:
                 errors.append(
                     f"{rel_manifest}: install_source '{install_source}' requires 'artifacts' with verified HTTPS URL and SHA-256"

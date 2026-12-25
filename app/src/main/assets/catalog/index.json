@@ -181,6 +181,24 @@
       "estimated_size_mb": 2.0,
       "requires_root_any": true,
       "manifest_path": "catalog/tcpdump.json"
+    },
+    {
+      "id": "subfinder",
+      "name": "Subfinder",
+      "category": "network",
+      "description": "Fast passive subdomain discovery tool using public OSINT sources.",
+      "estimated_size_mb": 29.0,
+      "requires_root_any": false,
+      "manifest_path": "catalog/subfinder.json"
+    },
+    {
+      "id": "searchsploit",
+      "name": "SearchSploit (Lite)",
+      "category": "web",
+      "description": "Lightweight offline Exploit-DB CSV index search powered by Python stdlib.",
+      "estimated_size_mb": 11.0,
+      "requires_root_any": false,
+      "manifest_path": "catalog/searchsploit.json"
     }
   ]
 }
