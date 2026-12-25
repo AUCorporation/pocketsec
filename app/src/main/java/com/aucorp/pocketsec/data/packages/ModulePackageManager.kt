@@ -103,13 +103,139 @@ class ModulePackageManager(
 
     fun calculateTotalRootfsBytes(): Long = StorageUsageCalculator.calculateSizeBytes(rootfsDir)
 
+    /**
+     * Reconciles persisted [InstalledModuleRecord]s against the actual filesystem state inside
+     * [rootfsDir], removing any stale/ghost entries and returning the removed module IDs.
+     */
+    fun reconcileInstalledModules(manifestsById: Map<String, ToolManifest>): Set<String> {
+        val markerPath = File(rootfsDir, AlpineBootstrapManager.VERSION_MARKER_FILE).toPath()
+        val isBootstrapped = rootfsDir.isDirectory &&
+            !Files.isSymbolicLink(markerPath) &&
+            Files.isRegularFile(markerPath, LinkOption.NOFOLLOW_LINKS)
+
+        val currentRecords = installedStore.getAll()
+        if (!isBootstrapped) {
+            if (currentRecords.isNotEmpty()) {
+                installedStore.clear()
+            }
+            return currentRecords.keys
+        }
+
+        val apkDb = StorageUsageCalculator.parseApkInstalledDb(rootfsDir)
+        val removedIds = LinkedHashSet<String>()
+
+        for ((moduleId, record) in currentRecords) {
+            val manifest = manifestsById[moduleId]
+            if (!isModulePresentInRootfs(record, manifest, apkDb)) {
+                installedStore.remove(moduleId)
+                removedIds.add(moduleId)
+            }
+        }
+
+        return removedIds
+    }
+
+    /**
+     * Removes cached files and subdirectories inside pip/apk/tmp cache directories within [rootfsDir],
+     * preserving the directories themselves, never following symlinks, and never touching APK metadata.
+     */
+    internal fun cleanupRuntimeCaches() {
+        val canonicalRootfs = runCatching { rootfsDir.toPath().toRealPath() }.getOrNull() ?: return
+        for (segments in RUNTIME_CACHE_DIR_SEGMENTS) {
+            var current = canonicalRootfs
+            var valid = true
+            for (segment in segments) {
+                current = current.resolve(segment)
+                if (!Files.exists(current, LinkOption.NOFOLLOW_LINKS) ||
+                    Files.isSymbolicLink(current) ||
+                    !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)
+                ) {
+                    valid = false
+                    break
+                }
+            }
+            if (!valid) continue
+            val realDir = runCatching { current.toRealPath() }.getOrNull() ?: continue
+            if (!realDir.startsWith(canonicalRootfs)) continue
+
+            runCatching {
+                Files.newDirectoryStream(realDir).use { stream ->
+                    for (child in stream) {
+                        AlpineBootstrapManager.deletePathSafely(child.toFile())
+                    }
+                }
+            }
+        }
+    }
+
+    private fun isModulePresentInRootfs(
+        record: InstalledModuleRecord,
+        manifest: ToolManifest?,
+        apkDb: Map<String, ApkPackageEntry>,
+    ): Boolean {
+        return when (record.installSource) {
+            InstallSource.ALPINE_APK -> {
+                if (manifest != null && manifest.packages.isNotEmpty() && apkDb.isNotEmpty()) {
+                    manifest.packages.any { it in apkDb }
+                } else {
+                    (manifest != null && discoverInstalledBinaryPaths(manifest.binary).isNotEmpty()) ||
+                        hasAnyRecordedConfinedFile(record.installedPaths, excludeBusybox = true)
+                }
+            }
+
+            InstallSource.PYTHON_PIP -> {
+                val pythonPresent = StorageUsageCalculator.resolveConfinedRegularFile(
+                    rootfsDir = rootfsDir,
+                    candidate = File(rootfsDir, "usr/bin/python3"),
+                    excludeBusybox = true,
+                ) != null
+                if (!pythonPresent) {
+                    false
+                } else {
+                    (manifest != null && StorageUsageCalculator.discoverPythonPipFiles(rootfsDir, manifest).isNotEmpty()) ||
+                        (manifest != null && discoverInstalledBinaryPaths(manifest.binary).isNotEmpty()) ||
+                        hasAnyRecordedConfinedFile(record.installedPaths, excludeBusybox = true)
+                }
+            }
+
+            InstallSource.STATIC_BINARY -> {
+                (manifest != null && discoverInstalledBinaryPaths(manifest.binary).isNotEmpty()) ||
+                    hasAnyRecordedConfinedFile(record.installedPaths, excludeBusybox = true)
+            }
+
+            InstallSource.WORDLIST_PACK -> {
+                val defaultDir = File(rootfsDir, "$WORDLISTS_REL_DIR/${record.moduleId}")
+                StorageUsageCalculator.hasAnyRegularFile(defaultDir) ||
+                    record.installedPaths.any { StorageUsageCalculator.hasAnyRegularFile(File(it)) }
+            }
+        }
+    }
+
+    private fun hasAnyRecordedConfinedFile(
+        installedPaths: List<String>,
+        excludeBusybox: Boolean,
+    ): Boolean {
+        return installedPaths.any { rawPath ->
+            StorageUsageCalculator.resolveConfinedRegularFile(
+                rootfsDir = rootfsDir,
+                candidate = File(rawPath),
+                excludeBusybox = excludeBusybox,
+            ) != null
+        }
+    }
+
     private suspend fun installAlpineApk(
         manifest: ToolManifest,
         executionMode: ExecutionMode,
     ): List<String> {
         val command = buildApkInstallCommand(manifest.packages)
-        runInRootfsChecked(command, executionMode, "apk install for '${manifest.id}'")
-        return discoverInstalledBinaryPaths(manifest.binary)
+        try {
+            runInRootfsChecked(command, executionMode, "apk install for '${manifest.id}'")
+            return StorageUsageCalculator.discoverModuleFilePaths(rootfsDir, manifest)
+                .ifEmpty { discoverInstalledBinaryPaths(manifest.binary) }
+        } finally {
+            cleanupRuntimeCaches()
+        }
     }
 
     private suspend fun uninstallAlpineApk(
@@ -117,17 +243,26 @@ class ModulePackageManager(
         executionMode: ExecutionMode,
     ) {
         val command = buildApkUninstallCommand(manifest.packages)
-        runInRootfsChecked(command, executionMode, "apk uninstall for '${manifest.id}'")
+        try {
+            runInRootfsChecked(command, executionMode, "apk uninstall for '${manifest.id}'")
+        } finally {
+            cleanupRuntimeCaches()
+        }
     }
 
     private suspend fun installPythonPip(
         manifest: ToolManifest,
         executionMode: ExecutionMode,
     ): List<String> {
-        ensureSharedPythonLayer(executionMode)
-        val command = buildPipInstallCommand(manifest.packages)
-        runInRootfsChecked(command, executionMode, "pip install for '${manifest.id}'")
-        return discoverInstalledBinaryPaths(manifest.binary)
+        try {
+            ensureSharedPythonLayer(executionMode)
+            val command = buildPipInstallCommand(manifest.packages)
+            runInRootfsChecked(command, executionMode, "pip install for '${manifest.id}'")
+            return StorageUsageCalculator.discoverModuleFilePaths(rootfsDir, manifest)
+                .ifEmpty { discoverInstalledBinaryPaths(manifest.binary) }
+        } finally {
+            cleanupRuntimeCaches()
+        }
     }
 
     private suspend fun uninstallPythonPip(
@@ -135,7 +270,11 @@ class ModulePackageManager(
         executionMode: ExecutionMode,
     ) {
         val command = buildPipUninstallCommand(manifest.packages)
-        runInRootfsChecked(command, executionMode, "pip uninstall for '${manifest.id}'")
+        try {
+            runInRootfsChecked(command, executionMode, "pip uninstall for '${manifest.id}'")
+        } finally {
+            cleanupRuntimeCaches()
+        }
     }
 
     private suspend fun ensureSharedPythonLayer(executionMode: ExecutionMode) {
@@ -331,12 +470,26 @@ class ModulePackageManager(
             File(rootfsDir, "usr/bin/$binary"),
             File(rootfsDir, "bin/$binary"),
         )
-        return candidates
-            .filter { file ->
-                val path = file.toPath()
-                !Files.isSymbolicLink(path) && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
+        val resolvedByCanonical = LinkedHashMap<Path, String>()
+        for (candidate in candidates) {
+            val candPath = candidate.toPath()
+            if (!Files.exists(candPath, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(candPath)) {
+                continue
             }
-            .map { it.absolutePath }
+            val resolved = StorageUsageCalculator.resolveConfinedRegularFile(
+                rootfsDir = rootfsDir,
+                candidate = candidate,
+                excludeBusybox = true,
+            ) ?: continue
+            val canonical = runCatching { resolved.toPath().toRealPath() }.getOrNull() ?: continue
+            val preferred = if (!Files.isSymbolicLink(candPath)) {
+                candidate.absolutePath
+            } else {
+                resolved.absolutePath
+            }
+            resolvedByCanonical.putIfAbsent(canonical, preferred)
+        }
+        return resolvedByCanonical.values.toList()
     }
 
     private fun resolveConfinedRootfsDir(relativeDir: String): File {
@@ -484,6 +637,13 @@ class ModulePackageManager(
         private const val PYTHON_LAYER_MARKER = ".pocketsec-python3-ready"
         private const val DEFAULT_STATIC_BINARY_MAX_BYTES = 100L * 1024L * 1024L
         private const val DEFAULT_WORDLIST_MAX_BYTES = 150L * 1024L * 1024L
+
+        private val RUNTIME_CACHE_DIR_SEGMENTS: List<List<String>> = listOf(
+            listOf("root", ".cache", "pip"),
+            listOf("var", "cache", "apk"),
+            listOf("tmp"),
+            listOf("var", "tmp"),
+        )
 
         val SHARED_PYTHON_PACKAGES: List<String> = listOf("python3", "py3-pip")
 

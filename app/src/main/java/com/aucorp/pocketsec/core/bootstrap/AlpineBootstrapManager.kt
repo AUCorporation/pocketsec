@@ -157,6 +157,9 @@ class AlpineBootstrapManager(
 
                 send(BootstrapState.Configuring)
                 configureRootfs(stagingDir, spec)
+                if (forceReinstall && rootfsDir.exists()) {
+                    preserveUserWordlists(sourceRootfsDir = rootfsDir, stagingRootfsDir = stagingDir)
+                }
 
                 promoteStagingToRootfs(stagingDir = stagingDir, backupDir = backupDir)
                 send(BootstrapState.Ready(rootfsDir, spec.version, spec.androidAbi))
@@ -251,6 +254,76 @@ class AlpineBootstrapManager(
         marker.writeText("${markerValue(spec)}\n", Charsets.UTF_8)
     }
 
+    /**
+     * Safely copies regular, non-symlink user wordlists from `rootfs/work/wordlists/user/`
+     * into `staging/work/wordlists/user/` during a reinstall, refusing symlinks at every path segment.
+     */
+    private fun preserveUserWordlists(sourceRootfsDir: File, stagingRootfsDir: File) {
+        val canonicalSourceRoot = runCatching { sourceRootfsDir.toPath().toRealPath() }.getOrNull() ?: return
+        var sourceUserDir = canonicalSourceRoot
+        for (segment in USER_WORDLISTS_SEGMENTS) {
+            sourceUserDir = sourceUserDir.resolve(segment)
+            if (!Files.exists(sourceUserDir, LinkOption.NOFOLLOW_LINKS)) {
+                return
+            }
+            if (Files.isSymbolicLink(sourceUserDir) || !Files.isDirectory(sourceUserDir, LinkOption.NOFOLLOW_LINKS)) {
+                return
+            }
+            val realSegment = runCatching { sourceUserDir.toRealPath() }.getOrNull() ?: return
+            if (!realSegment.startsWith(canonicalSourceRoot)) {
+                return
+            }
+        }
+
+        val regularFiles = mutableListOf<Path>()
+        Files.newDirectoryStream(sourceUserDir).use { stream ->
+            for (entry in stream) {
+                if (Files.isSymbolicLink(entry) || !Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) {
+                    continue
+                }
+                val realEntry = runCatching { entry.toRealPath() }.getOrNull() ?: continue
+                if (!realEntry.startsWith(canonicalSourceRoot)) {
+                    continue
+                }
+                regularFiles.add(entry)
+            }
+        }
+        if (regularFiles.isEmpty()) return
+
+        var destDir = stagingRootfsDir
+        for (segment in USER_WORDLISTS_SEGMENTS) {
+            destDir = ensureNonSymlinkDir(destDir, segment)
+        }
+        val canonicalDestDir = destDir.toPath().toRealPath()
+
+        for (srcFile in regularFiles) {
+            val fileName = srcFile.fileName?.toString() ?: continue
+            if (fileName.isBlank() ||
+                fileName == "." ||
+                fileName == ".." ||
+                fileName.contains('/') ||
+                fileName.contains('\\') ||
+                fileName.contains('\u0000')
+            ) {
+                continue
+            }
+            val destPath = canonicalDestDir.resolve(fileName).normalize()
+            if (!destPath.startsWith(canonicalDestDir) || destPath == canonicalDestDir) {
+                continue
+            }
+            if (Files.isSymbolicLink(destPath)) {
+                continue
+            }
+            Files.copy(
+                srcFile,
+                destPath,
+                StandardCopyOption.REPLACE_EXISTING,
+                LinkOption.NOFOLLOW_LINKS,
+            )
+            destPath.toFile().setReadable(true, false)
+        }
+    }
+
     private fun ensureNonSymlinkDir(parent: File, name: String): File {
         val dir = File(parent, name)
         val path = dir.toPath()
@@ -309,6 +382,7 @@ class AlpineBootstrapManager(
         const val CHDIR_HELPER_FILE_NAME: String = "pocketsec-chdir"
         const val CHDIR_HELPER_SCRIPT: String =
             "#!/bin/sh\nset -eu\ncd -- \"\$1\"\nshift\nexec \"\$@\"\n"
+        private val USER_WORDLISTS_SEGMENTS: List<String> = listOf("work", "wordlists", "user")
         private const val MIN_DOWNLOAD_CAP_BYTES: Long = 32L * 1024L * 1024L
 
         internal fun hasActiveMountsUnderRootfs(rootfsDir: File, procMountsFile: File): Boolean {

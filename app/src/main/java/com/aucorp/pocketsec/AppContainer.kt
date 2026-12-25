@@ -23,8 +23,10 @@ import com.aucorp.pocketsec.core.execution.TerminalSessionManager
 import com.aucorp.pocketsec.data.AndroidAssetReader
 import com.aucorp.pocketsec.data.CatalogRepository
 import com.aucorp.pocketsec.data.files.WorkspaceFileRepository
+import com.aucorp.pocketsec.data.packages.AlpineRuntimeCoordinator
 import com.aucorp.pocketsec.data.packages.InstalledModulesStore
 import com.aucorp.pocketsec.data.packages.ModulePackageManager
+import com.aucorp.pocketsec.data.packages.RuntimeMaintenanceProgress
 import com.aucorp.pocketsec.data.packages.StorageBreakdown
 import com.aucorp.pocketsec.data.packages.StorageUsageCalculator
 import com.aucorp.pocketsec.data.settings.SettingsRepository
@@ -65,6 +67,8 @@ enum class RuntimeOperationEventType {
     ROOT_DOWNGRADED_TO_PROOT,
     ALPINE_RESET_DONE,
     ALPINE_RESET_FAILED,
+    REINSTALL_MODULES_COMPLETED,
+    REINSTALL_MODULES_PARTIAL_FAILURE,
     LOG_DELETED,
     LOGS_CLEARED,
 }
@@ -206,6 +210,11 @@ class AppContainer(appContext: Context) {
     private val _bootstrapState = MutableStateFlow<BootstrapState>(BootstrapState.Idle)
     val bootstrapState: StateFlow<BootstrapState> = _bootstrapState.asStateFlow()
 
+    private val _runtimeMaintenanceProgress =
+        MutableStateFlow<RuntimeMaintenanceProgress>(RuntimeMaintenanceProgress.Idle)
+    val runtimeMaintenanceProgress: StateFlow<RuntimeMaintenanceProgress> =
+        _runtimeMaintenanceProgress.asStateFlow()
+
     private val _isRootfsReady = MutableStateFlow(false)
     val isRootfsReady: StateFlow<Boolean> = _isRootfsReady.asStateFlow()
 
@@ -223,6 +232,25 @@ class AppContainer(appContext: Context) {
 
     private val _operationMessages = MutableSharedFlow<RuntimeOperationEvent>(extraBufferCapacity = 8)
     val operationMessages: SharedFlow<RuntimeOperationEvent> = _operationMessages.asSharedFlow()
+
+    @Volatile
+    private var cachedManifestsById: Map<String, ToolManifest>? = null
+
+    val alpineRuntimeCoordinator: AlpineRuntimeCoordinator = AlpineRuntimeCoordinator(
+        alpineBootstrapManager = alpineBootstrapManager,
+        modulePackageManager = modulePackageManager,
+        installedModulesStore = installedModulesStore,
+        manifestLoader = { moduleId ->
+            loadManifestsById()[moduleId] ?: runCatching { catalogRepository.loadManifest(moduleId) }.getOrNull()
+        },
+        onStopTerminal = { terminalSessionManager.stop() },
+        onStateChanged = {
+            _isRootfsReady.value = alpineBootstrapManager.isBootstrapped()
+            _installedModuleIds.value = runCatching { installedModulesStore.getAll().keys }.getOrDefault(emptySet())
+            runCatching { workspaceFileRepository.refreshWordlists() }
+            refreshLogsAndStorageSnapshotLocked()
+        },
+    )
 
     init {
         if (enforceRootAvailability(settingsRepository, deviceProfile.suBinaryPresent)) {
@@ -250,25 +278,31 @@ class AppContainer(appContext: Context) {
     }
 
     /**
-     * Refreshes rootfs readiness, installed module IDs, saved logs, and storage breakdown on [appScope].
+     * Refreshes rootfs readiness, reconciles ghost modules, updates installed module IDs,
+     * saved logs, and manifest-aware storage breakdown on [appScope].
      */
     fun refreshRuntimeState() {
         appScope.launch {
             try {
-                val ready = alpineBootstrapManager.isBootstrapped()
-                _isRootfsReady.value = ready
-                if (ready && _bootstrapState.value is BootstrapState.Idle) {
-                    val spec = AlpineReleaseCatalog.forAbi(deviceAbi) ?: AlpineReleaseCatalog.ARM64_V8A
-                    _bootstrapState.value = BootstrapState.Ready(rootfsDir, spec.version, spec.androidAbi)
+                runtimeOperationMutex.withLock {
+                    val ready = alpineBootstrapManager.isBootstrapped()
+                    _isRootfsReady.value = ready
+                    if (ready && _bootstrapState.value is BootstrapState.Idle) {
+                        val spec = AlpineReleaseCatalog.forAbi(deviceAbi) ?: AlpineReleaseCatalog.ARM64_V8A
+                        _bootstrapState.value = BootstrapState.Ready(rootfsDir, spec.version, spec.androidAbi)
+                    }
+                    val manifestsById = loadManifestsById()
+                    modulePackageManager.reconcileInstalledModules(manifestsById)
+                    val installed = installedModulesStore.getAll()
+                    _installedModuleIds.value = installed.keys
+                    _savedLogs.value = outputArchiver.listArchiveDetails()
+                    _storageBreakdown.value = StorageUsageCalculator.calculateBreakdown(
+                        rootfsDir = rootfsDir,
+                        logsDir = logsDir,
+                        installedModules = installed.values.toList(),
+                        manifestsById = manifestsById,
+                    )
                 }
-                val installed = installedModulesStore.getAll()
-                _installedModuleIds.value = installed.keys
-                _savedLogs.value = outputArchiver.listArchiveDetails()
-                _storageBreakdown.value = StorageUsageCalculator.calculateBreakdown(
-                    rootfsDir = rootfsDir,
-                    logsDir = logsDir,
-                    installedModules = installed.values.toList(),
-                )
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Exception) {
@@ -284,11 +318,13 @@ class AppContainer(appContext: Context) {
         appScope.launch {
             try {
                 val installed = installedModulesStore.getAll().values.toList()
+                val manifestsById = loadManifestsById()
                 _savedLogs.value = outputArchiver.listArchiveDetails()
                 _storageBreakdown.value = StorageUsageCalculator.calculateBreakdown(
                     rootfsDir = rootfsDir,
                     logsDir = logsDir,
                     installedModules = installed,
+                    manifestsById = manifestsById,
                 )
             } catch (ce: CancellationException) {
                 throw ce
@@ -351,26 +387,31 @@ class AppContainer(appContext: Context) {
         appScope.launch {
             try {
                 runtimeOperationMutex.withLock {
-                    terminalSessionManager.stop()
-                    val result = alpineBootstrapManager.resetEnvironment()
-                    if (result.isSuccess) {
-                        installedModulesStore.clear()
-                        _isRootfsReady.value = false
-                        _installedModuleIds.value = emptySet()
-                        _bootstrapState.value = BootstrapState.Idle
-                        workspaceFileRepository.refreshWordlists()
-                        refreshLogsAndStorageSnapshotLocked()
-                        _operationMessages.tryEmit(
-                            RuntimeOperationEvent(RuntimeOperationEventType.ALPINE_RESET_DONE)
-                        )
-                    } else {
-                        val detail = result.exceptionOrNull()?.message ?: "Reset failed"
-                        _operationMessages.tryEmit(
-                            RuntimeOperationEvent(
-                                type = RuntimeOperationEventType.ALPINE_RESET_FAILED,
-                                detail = detail,
+                    _runtimeMaintenanceProgress.value = RuntimeMaintenanceProgress.ResettingRuntime
+                    try {
+                        terminalSessionManager.stop()
+                        val result = alpineBootstrapManager.resetEnvironment()
+                        if (result.isSuccess) {
+                            installedModulesStore.clear()
+                            _isRootfsReady.value = false
+                            _installedModuleIds.value = emptySet()
+                            _bootstrapState.value = BootstrapState.Idle
+                            workspaceFileRepository.refreshWordlists()
+                            refreshLogsAndStorageSnapshotLocked()
+                            _operationMessages.tryEmit(
+                                RuntimeOperationEvent(RuntimeOperationEventType.ALPINE_RESET_DONE)
                             )
-                        )
+                        } else {
+                            val detail = result.exceptionOrNull()?.message ?: "Reset failed"
+                            _operationMessages.tryEmit(
+                                RuntimeOperationEvent(
+                                    type = RuntimeOperationEventType.ALPINE_RESET_FAILED,
+                                    detail = detail,
+                                )
+                            )
+                        }
+                    } finally {
+                        _runtimeMaintenanceProgress.value = RuntimeMaintenanceProgress.Idle
                     }
                 }
             } catch (ce: CancellationException) {
@@ -387,15 +428,19 @@ class AppContainer(appContext: Context) {
     }
 
     /**
-     * Launches Alpine minirootfs bootstrap in [appScope], serialized under [runtimeOperationMutex]
-     * so Activity rotations cannot cancel or race bootstrap/package operations.
+     * Launches Alpine minirootfs bootstrap or reinstall in [appScope], serialized under
+     * [runtimeOperationMutex] so Activity rotations cannot cancel or race bootstrap/package operations.
      */
-    fun startAlpineBootstrap(forceReinstall: Boolean = false) {
+    fun startAlpineBootstrap(
+        forceReinstall: Boolean = false,
+        reinstallInstalledModules: Boolean = false,
+    ) {
         val current = _bootstrapState.value
         val inProgress = current is BootstrapState.Downloading ||
             current is BootstrapState.Verifying ||
             current is BootstrapState.Extracting ||
-            current is BootstrapState.Configuring
+            current is BootstrapState.Configuring ||
+            _runtimeMaintenanceProgress.value !is RuntimeMaintenanceProgress.Idle
         if (!forceReinstall && inProgress) {
             return
         }
@@ -403,32 +448,57 @@ class AppContainer(appContext: Context) {
         appScope.launch {
             runtimeOperationMutex.withLock {
                 try {
-                    if (forceReinstall) {
-                        terminalSessionManager.stop()
-                    }
-                    alpineBootstrapManager.bootstrap(deviceAbi, forceReinstall).collect { state ->
-                        _bootstrapState.value = state
-                        when (state) {
-                            is BootstrapState.Ready -> {
-                                _isRootfsReady.value = true
-                                workspaceFileRepository.refreshWordlists()
-                                refreshLogsAndStorageSnapshotLocked()
-                                _operationMessages.tryEmit(
-                                    RuntimeOperationEvent(RuntimeOperationEventType.BOOTSTRAP_READY)
-                                )
+                    val outcome = alpineRuntimeCoordinator.runBootstrapOrReinstall(
+                        androidAbi = deviceAbi,
+                        forceReinstall = forceReinstall,
+                        reinstallInstalledModules = reinstallInstalledModules,
+                        onBootstrapState = { state ->
+                            _bootstrapState.value = state
+                            when (state) {
+                                is BootstrapState.Ready -> _isRootfsReady.value = true
+                                is BootstrapState.Failed -> _isRootfsReady.value = alpineBootstrapManager.isBootstrapped()
+                                else -> Unit
                             }
+                        },
+                        onMaintenanceProgress = { progress ->
+                            _runtimeMaintenanceProgress.value = progress
+                        },
+                    )
 
-                            is BootstrapState.Failed -> {
-                                _isRootfsReady.value = alpineBootstrapManager.isBootstrapped()
-                                _operationMessages.tryEmit(
-                                    RuntimeOperationEvent(
-                                        type = RuntimeOperationEventType.BOOTSTRAP_FAILED,
-                                        detail = state.message,
-                                    )
+                    when {
+                        !outcome.bootstrapSucceeded -> {
+                            _isRootfsReady.value = alpineBootstrapManager.isBootstrapped()
+                            _operationMessages.tryEmit(
+                                RuntimeOperationEvent(
+                                    type = RuntimeOperationEventType.BOOTSTRAP_FAILED,
+                                    detail = outcome.bootstrapError,
                                 )
-                            }
+                            )
+                        }
 
-                            else -> Unit
+                        outcome.failedModules.isNotEmpty() -> {
+                            _operationMessages.tryEmit(
+                                RuntimeOperationEvent(
+                                    type = RuntimeOperationEventType.REINSTALL_MODULES_PARTIAL_FAILURE,
+                                    moduleName = outcome.failedModules.joinToString(", ") { it.first },
+                                    detail = "${outcome.succeededModuleIds.size}/${outcome.attemptedModuleCount}",
+                                )
+                            )
+                        }
+
+                        reinstallInstalledModules && outcome.attemptedModuleCount > 0 -> {
+                            _operationMessages.tryEmit(
+                                RuntimeOperationEvent(
+                                    type = RuntimeOperationEventType.REINSTALL_MODULES_COMPLETED,
+                                    detail = "${outcome.succeededModuleIds.size}/${outcome.attemptedModuleCount}",
+                                )
+                            )
+                        }
+
+                        else -> {
+                            _operationMessages.tryEmit(
+                                RuntimeOperationEvent(RuntimeOperationEventType.BOOTSTRAP_READY)
+                            )
                         }
                     }
                 } catch (ce: CancellationException) {
@@ -437,6 +507,7 @@ class AppContainer(appContext: Context) {
                     val detail = e.message ?: e::class.java.simpleName
                     _bootstrapState.value = BootstrapState.Failed(detail, e)
                     _isRootfsReady.value = alpineBootstrapManager.isBootstrapped()
+                    _runtimeMaintenanceProgress.value = RuntimeMaintenanceProgress.Idle
                     _operationMessages.tryEmit(
                         RuntimeOperationEvent(
                             type = RuntimeOperationEventType.BOOTSTRAP_FAILED,
@@ -521,14 +592,27 @@ class AppContainer(appContext: Context) {
         }
     }
 
+    private fun loadManifestsById(): Map<String, ToolManifest> {
+        cachedManifestsById?.let { return it }
+        val loaded = runCatching {
+            catalogRepository.loadAllManifests().associateBy(ToolManifest::id)
+        }.getOrDefault(emptyMap())
+        if (loaded.isNotEmpty()) {
+            cachedManifestsById = loaded
+        }
+        return loaded
+    }
+
     private fun refreshLogsAndStorageSnapshotLocked() {
         val installed = runCatching { installedModulesStore.getAll().values.toList() }.getOrDefault(emptyList())
+        val manifestsById = loadManifestsById()
         _savedLogs.value = runCatching { outputArchiver.listArchiveDetails() }.getOrDefault(emptyList())
         _storageBreakdown.value = runCatching {
             StorageUsageCalculator.calculateBreakdown(
                 rootfsDir = rootfsDir,
                 logsDir = logsDir,
                 installedModules = installed,
+                manifestsById = manifestsById,
             )
         }.getOrDefault(StorageBreakdown())
     }

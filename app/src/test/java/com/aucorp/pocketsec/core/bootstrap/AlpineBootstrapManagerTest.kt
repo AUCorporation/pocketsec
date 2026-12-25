@@ -15,6 +15,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.file.Files
 import java.util.zip.GZIPOutputStream
 
 class AlpineBootstrapManagerTest {
@@ -203,6 +204,79 @@ class AlpineBootstrapManagerTest {
         assertFalse(File(filesDir, "alpine-minirootfs-3.21.10-aarch64.tar.gz").exists())
         assertFalse(File(filesDir, "rootfs").exists())
         assertFalse(File(filesDir, "rootfs.tmp").exists())
+    }
+
+    @Test
+    fun forceReinstallPreservesRegularUserWordlistsRefusesSymlinksAndResetRemovesThem() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val filesDir = tempFolder.newFolder("files-reinstall-wl")
+        val logsDir = File(filesDir, "logs").apply { mkdirs() }
+        val savedLog = File(logsDir, "nmap_20260101.txt").apply { writeText("saved log\n") }
+
+        val tarGzBytes = createMinimalAlpineTarGz()
+        val sha256 = Sha256Verifier.computeSha256(ByteArrayInputStream(tarGzBytes))
+        val spec = AlpineReleaseSpec(
+            version = "3.21.10",
+            androidAbi = "arm64-v8a",
+            alpineArch = "aarch64",
+            url = "https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/aarch64/alpine-minirootfs-3.21.10-aarch64.tar.gz",
+            sizeBytes = tarGzBytes.size.toLong(),
+            sha256 = sha256,
+        )
+
+        val fakeDownloader = object : HttpsDownloader {
+            override suspend fun downloadVerified(
+                url: String,
+                destinationFile: File,
+                expectedSha256: String,
+                maxBytes: Long,
+                onProgress: (DownloadProgress) -> Unit,
+            ): File {
+                destinationFile.writeBytes(tarGzBytes)
+                Sha256Verifier.verifyOrThrow(destinationFile, expectedSha256, deleteOnFailure = true)
+                return destinationFile
+            }
+        }
+
+        val manager = AlpineBootstrapManager(
+            filesDir = filesDir,
+            downloader = fakeDownloader,
+            dispatcher = dispatcher,
+        )
+
+        // Initial bootstrap
+        assertTrue(manager.bootstrap(spec).toList().last() is BootstrapState.Ready)
+
+        // Populate user wordlists with a regular file + a malicious symlink pointing outside rootfs.
+        val userWordlistsDir = File(manager.rootfsDir, "work/wordlists/user").apply { mkdirs() }
+        val regularWordlist = File(userWordlistsDir, "rockyou-mini.txt").apply {
+            writeText("admin\npassword123\nletmein\n")
+        }
+        val outsideSecret = tempFolder.newFile("outside-secret.txt").apply {
+            writeText("TOP_SECRET\n")
+        }
+        val symlinkWordlist = File(userWordlistsDir, "evil-link.txt")
+        Files.createSymbolicLink(symlinkWordlist.toPath(), outsideSecret.toPath())
+
+        // Force reinstall must preserve regular user wordlist and skip the symlink.
+        val reinstallStates = manager.bootstrap(spec, forceReinstall = true).toList()
+        assertTrue(reinstallStates.last() is BootstrapState.Ready)
+
+        val preserved = File(manager.rootfsDir, "work/wordlists/user/rockyou-mini.txt")
+        assertTrue("Regular user wordlist must survive reinstall", preserved.isFile)
+        assertEquals(regularWordlist.readText(Charsets.UTF_8), preserved.readText(Charsets.UTF_8))
+        assertFalse(
+            "Symlink inside user wordlists must not be copied across reinstall",
+            File(manager.rootfsDir, "work/wordlists/user/evil-link.txt").exists(),
+        )
+        assertTrue("Outside secret file must remain untouched", outsideSecret.isFile)
+        assertTrue("Saved logs outside rootfs must remain untouched", savedLog.isFile)
+
+        // Full reset must remove rootfs including user wordlists, while keeping saved logs intact.
+        assertTrue(manager.resetEnvironment().isSuccess)
+        assertFalse(manager.rootfsDir.exists())
+        assertFalse(preserved.exists())
+        assertTrue("Saved logs outside rootfs must survive resetEnvironment", savedLog.isFile)
     }
 
     private fun createMinimalAlpineTarGz(): ByteArray {

@@ -355,6 +355,335 @@ class ModulePackageManagerTest {
         assertTrue(rootPathEntries.indexOf("/usr/bin") in 0 until rootPathEntries.indexOf("/bin"))
     }
 
+    @Test
+    fun radare2SymlinkAndApkDbAttributedAccuratelyWhileExternalSymlinkIsIgnored() = runTest {
+        val rootfsDir = tempFolder.newFolder("rootfs-r2")
+        val cacheDir = tempFolder.newFolder("cache-r2")
+        val logsDir = tempFolder.newFolder("logs-r2")
+        val storeFile = File(tempFolder.root, "installed_r2.json")
+
+        val usrBin = File(rootfsDir, "usr/bin").apply { mkdirs() }
+        val usrLib = File(rootfsDir, "usr/lib").apply { mkdirs() }
+        val apkDbDir = File(rootfsDir, "lib/apk/db").apply { mkdirs() }
+
+        val radare2Bin = File(usrBin, "radare2").apply { writeBytes(ByteArray(4_096) { 0x11 }) }
+        Files.createSymbolicLink(File(usrBin, "r2").toPath(), Paths.get("radare2"))
+        val r2Lib = File(usrLib, "libr_core.so").apply { writeBytes(ByteArray(24_576) { 0x22 }) }
+
+        // External symlink attempting to escape rootfs must be ignored.
+        val outsideFile = tempFolder.newFile("outside-escape.bin").apply { writeBytes(ByteArray(50_000) { 0x33 }) }
+        Files.createSymbolicLink(File(usrBin, "evil-bin").toPath(), outsideFile.toPath())
+
+        File(apkDbDir, "installed").writeText(
+            """
+            P:radare2
+            D:radare2-libs=5.9.8-r0 musl
+            F:usr/bin
+            R:radare2
+            R:r2
+
+            P:radare2-libs
+            p:so:libr_core.so=5.9.8
+            F:usr/lib
+            R:libr_core.so
+
+            """.trimIndent(),
+            Charsets.UTF_8,
+        )
+
+        val r2Manifest = ToolManifest(
+            id = "radare2",
+            name = "radare2",
+            category = ModuleCategory.FORENSICS,
+            binary = "r2",
+            installSource = InstallSource.ALPINE_APK,
+            packages = listOf("radare2"),
+            estimatedSizeMb = 12.0,
+            guidePath = "guides/radare2.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+
+        val store = InstalledModulesStore(storeFile)
+        val manager = ModulePackageManager(
+            rootfsDir = rootfsDir,
+            cacheDir = cacheDir,
+            executionBackend = RecordingBackend(),
+            downloader = FakeDownloader(emptyMap()),
+            installedStore = store,
+            deviceAbi = "arm64-v8a",
+        )
+
+        val record = manager.install(r2Manifest)
+        assertTrue(record.installedPaths.isNotEmpty())
+        val expectedBytes = radare2Bin.length() + r2Lib.length()
+        assertEquals(expectedBytes, manager.calculateModuleDiskUsageBytes("radare2"))
+
+        val breakdown = StorageUsageCalculator.calculateBreakdown(
+            rootfsDir = rootfsDir,
+            logsDir = logsDir,
+            installedModules = listOf(record),
+            manifestsById = mapOf("radare2" to r2Manifest),
+        )
+        assertEquals(expectedBytes, breakdown.perModuleBytes["radare2"])
+        assertEquals(expectedBytes, breakdown.installedModulesBytes)
+
+        // External symlink target must resolve to null and contribute 0 bytes.
+        assertEquals(
+            null,
+            StorageUsageCalculator.resolveConfinedRegularFile(rootfsDir, File(usrBin, "evil-bin")),
+        )
+        assertEquals(0L, StorageUsageCalculator.calculateSizeBytes(File(usrBin, "evil-bin")))
+    }
+
+    @Test
+    fun sqlmapPythonPipSitePackagesAndRecordAttributedAccurately() = runTest {
+        val rootfsDir = tempFolder.newFolder("rootfs-sqlmap")
+        val cacheDir = tempFolder.newFolder("cache-sqlmap")
+        val logsDir = tempFolder.newFolder("logs-sqlmap")
+        val storeFile = File(tempFolder.root, "installed_sqlmap.json")
+
+        val usrBin = File(rootfsDir, "usr/bin").apply { mkdirs() }
+        File(usrBin, "python3").writeBytes(ByteArray(1_024) { 0x01 })
+        val launcher = File(usrBin, "sqlmap").apply { writeBytes(ByteArray(220) { 0x02 }) }
+
+        val sitePackages = File(rootfsDir, "usr/lib/python3.12/site-packages").apply { mkdirs() }
+        val sqlmapPkgDir = File(sitePackages, "sqlmap").apply { mkdirs() }
+        val mainPy = File(sqlmapPkgDir, "sqlmap.py").apply { writeBytes(ByteArray(16_384) { 0x03 }) }
+        val dataPayload = File(sqlmapPkgDir, "payloads.xml").apply { writeBytes(ByteArray(32_768) { 0x04 }) }
+
+        val distInfo = File(sitePackages, "sqlmap-1.9.dist-info").apply { mkdirs() }
+        val recordFile = File(distInfo, "RECORD").apply {
+            writeText(
+                """
+                sqlmap/sqlmap.py,sha256=abc,16384
+                sqlmap/payloads.xml,sha256=def,32768
+                ../../../bin/sqlmap,sha256=ghi,220
+                ../../../../../../etc/passwd,sha256=bad,100
+                """.trimIndent() + "\n",
+                Charsets.UTF_8,
+            )
+        }
+
+        val sqlmapManifest = ToolManifest(
+            id = "sqlmap",
+            name = "sqlmap",
+            category = ModuleCategory.DATABASE,
+            binary = "sqlmap",
+            installSource = InstallSource.PYTHON_PIP,
+            packages = listOf("sqlmap"),
+            estimatedSizeMb = 12.0,
+            guidePath = "guides/sqlmap.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+
+        val manager = ModulePackageManager(
+            rootfsDir = rootfsDir,
+            cacheDir = cacheDir,
+            executionBackend = RecordingBackend(),
+            downloader = FakeDownloader(emptyMap()),
+            installedStore = InstalledModulesStore(storeFile),
+            deviceAbi = "arm64-v8a",
+        )
+
+        val record = manager.install(sqlmapManifest)
+        val expectedBytes = launcher.length() + mainPy.length() + dataPayload.length() + recordFile.length()
+
+        assertEquals(expectedBytes, manager.calculateModuleDiskUsageBytes("sqlmap"))
+        val breakdown = StorageUsageCalculator.calculateBreakdown(
+            rootfsDir = rootfsDir,
+            logsDir = logsDir,
+            installedModules = listOf(record),
+            manifestsById = mapOf("sqlmap" to sqlmapManifest),
+        )
+        assertEquals(expectedBytes, breakdown.perModuleBytes["sqlmap"])
+        assertEquals(expectedBytes, breakdown.installedModulesBytes)
+    }
+
+    @Test
+    fun storageBreakdownPartitionsRootfsWithoutDoubleCountingWordlistsOrModules() {
+        val rootfsDir = tempFolder.newFolder("rootfs-partition")
+        val logsDir = tempFolder.newFolder("logs-partition")
+
+        // Base Alpine file (10_000 B)
+        File(rootfsDir, "bin").apply { mkdirs() }
+        File(rootfsDir, "bin/busybox").writeBytes(ByteArray(10_000) { 0x10 })
+
+        // Static binary module (4_000 B)
+        val ffufBin = File(rootfsDir, "usr/local/bin/ffuf").apply {
+            parentFile?.mkdirs()
+            writeBytes(ByteArray(4_000) { 0x20 })
+        }
+
+        // Bundled wordlist pack module (6_000 B) + User wordlist (2_500 B)
+        val wlPackDir = File(rootfsDir, "usr/share/wordlists/ctf-mini-wordlists").apply { mkdirs() }
+        File(wlPackDir, "common.txt").writeBytes(ByteArray(6_000) { 0x30 })
+        val userWlDir = File(rootfsDir, "work/wordlists/user").apply { mkdirs() }
+        File(userWlDir, "custom.txt").writeBytes(ByteArray(2_500) { 0x40 })
+
+        // Saved log outside rootfs (1_200 B)
+        File(logsDir, "scan.txt").writeBytes(ByteArray(1_200) { 0x50 })
+
+        val ffufRecord = InstalledModuleRecord(
+            moduleId = "ffuf",
+            installSource = InstallSource.STATIC_BINARY,
+            installedPaths = listOf(ffufBin.absolutePath),
+            installedAtEpochMs = 1L,
+        )
+        val wlRecord = InstalledModuleRecord(
+            moduleId = "ctf-mini-wordlists",
+            installSource = InstallSource.WORDLIST_PACK,
+            installedPaths = listOf(wlPackDir.absolutePath),
+            installedAtEpochMs = 2L,
+        )
+
+        val breakdown = StorageUsageCalculator.calculateBreakdown(
+            rootfsDir = rootfsDir,
+            logsDir = logsDir,
+            installedModules = listOf(ffufRecord, wlRecord),
+        )
+
+        val totalRootfsBytes = StorageUsageCalculator.calculateSizeBytes(rootfsDir)
+        val savedLogsBytes = StorageUsageCalculator.calculateSizeBytes(logsDir)
+
+        assertEquals(22_500L, totalRootfsBytes)
+        assertEquals(1_200L, savedLogsBytes)
+        assertEquals(4_000L, breakdown.perModuleBytes["ffuf"])
+        assertEquals(6_000L, breakdown.perModuleBytes["ctf-mini-wordlists"])
+        assertEquals(4_000L, breakdown.installedModulesBytes)
+        assertEquals(8_500L, breakdown.wordlistsBytes)
+        assertEquals(10_000L, breakdown.alpineRootfsBytes)
+        assertEquals(
+            totalRootfsBytes + savedLogsBytes,
+            breakdown.alpineRootfsBytes +
+                breakdown.installedModulesBytes +
+                breakdown.wordlistsBytes +
+                breakdown.savedLogsBytes,
+        )
+        assertEquals(totalRootfsBytes + savedLogsBytes, breakdown.totalAppManagedBytes)
+    }
+
+    @Test
+    fun cleanupRuntimeCachesEmptiesCacheDirsWithoutDeletingDirsOrApkDbOrFollowingSymlinks() {
+        val rootfsDir = tempFolder.newFolder("rootfs-cache")
+        val cacheDir = tempFolder.newFolder("cache-cleanup")
+        val storeFile = File(tempFolder.root, "installed_cache.json")
+
+        val pipCache = File(rootfsDir, "root/.cache/pip").apply { mkdirs() }
+        val apkCache = File(rootfsDir, "var/cache/apk").apply { mkdirs() }
+        val tmpDir = File(rootfsDir, "tmp").apply { mkdirs() }
+        val varTmpDir = File(rootfsDir, "var/tmp").apply { mkdirs() }
+        val apkDb = File(rootfsDir, "lib/apk/db/installed").apply {
+            parentFile?.mkdirs()
+            writeText("P:nmap\n", Charsets.UTF_8)
+        }
+
+        File(pipCache, "wheels/pkg.whl").apply { parentFile?.mkdirs(); writeBytes(ByteArray(512)) }
+        File(apkCache, "APKINDEX.tar.gz").writeBytes(ByteArray(512))
+        File(tmpDir, "temp.out").writeBytes(ByteArray(256))
+        File(varTmpDir, "var-temp.out").writeBytes(ByteArray(256))
+
+        val outsideTargetDir = tempFolder.newFolder("outside-keep")
+        val outsideKeepFile = File(outsideTargetDir, "keep.txt").apply { writeText("do not delete") }
+        Files.createSymbolicLink(File(tmpDir, "escape-link").toPath(), outsideTargetDir.toPath())
+
+        val manager = ModulePackageManager(
+            rootfsDir = rootfsDir,
+            cacheDir = cacheDir,
+            executionBackend = RecordingBackend(),
+            downloader = FakeDownloader(emptyMap()),
+            installedStore = InstalledModulesStore(storeFile),
+            deviceAbi = "arm64-v8a",
+        )
+
+        manager.cleanupRuntimeCaches()
+
+        assertTrue(pipCache.isDirectory && pipCache.listFiles().isNullOrEmpty())
+        assertTrue(apkCache.isDirectory && apkCache.listFiles().isNullOrEmpty())
+        assertTrue(tmpDir.isDirectory && tmpDir.listFiles().isNullOrEmpty())
+        assertTrue(varTmpDir.isDirectory && varTmpDir.listFiles().isNullOrEmpty())
+        assertTrue("APK DB must never be deleted by cache cleanup", apkDb.isFile)
+        assertTrue("Symlink target outside rootfs must never be deleted", outsideKeepFile.isFile)
+    }
+
+    @Test
+    fun reconcileInstalledModulesPurgesGhostRecordsWhenMissingFromRootfs() {
+        val rootfsDir = tempFolder.newFolder("rootfs-reconcile")
+        val cacheDir = tempFolder.newFolder("cache-reconcile")
+        val storeFile = File(tempFolder.root, "installed_reconcile.json")
+        val store = InstalledModulesStore(storeFile)
+
+        // Mark rootfs as bootstrapped with only ffuf actually present on disk.
+        File(rootfsDir, ".pocketsec-alpine-version").writeText("3.21.10:arm64-v8a\n")
+        val ffufBin = File(rootfsDir, "usr/local/bin/ffuf").apply {
+            parentFile?.mkdirs()
+            writeBytes(ByteArray(256) { 0x01 })
+        }
+
+        val ffufManifest = ToolManifest(
+            id = "ffuf",
+            name = "ffuf",
+            category = ModuleCategory.WEB,
+            binary = "ffuf",
+            installSource = InstallSource.STATIC_BINARY,
+            estimatedSizeMb = 4.0,
+            guidePath = "guides/ffuf.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+        val ghostNmapManifest = ToolManifest(
+            id = "nmap",
+            name = "Nmap",
+            category = ModuleCategory.NETWORK,
+            binary = "nmap",
+            installSource = InstallSource.ALPINE_APK,
+            packages = listOf("nmap"),
+            estimatedSizeMb = 8.0,
+            guidePath = "guides/nmap.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+        val ghostSqlmapManifest = ToolManifest(
+            id = "sqlmap",
+            name = "sqlmap",
+            category = ModuleCategory.DATABASE,
+            binary = "sqlmap",
+            installSource = InstallSource.PYTHON_PIP,
+            packages = listOf("sqlmap"),
+            estimatedSizeMb = 12.0,
+            guidePath = "guides/sqlmap.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+
+        store.put(InstalledModuleRecord("ffuf", InstallSource.STATIC_BINARY, listOf(ffufBin.absolutePath), 1L))
+        store.put(InstalledModuleRecord("nmap", InstallSource.ALPINE_APK, listOf(File(rootfsDir, "usr/bin/nmap").absolutePath), 2L))
+        store.put(InstalledModuleRecord("sqlmap", InstallSource.PYTHON_PIP, listOf(File(rootfsDir, "usr/bin/sqlmap").absolutePath), 3L))
+
+        val manager = ModulePackageManager(
+            rootfsDir = rootfsDir,
+            cacheDir = cacheDir,
+            executionBackend = RecordingBackend(),
+            downloader = FakeDownloader(emptyMap()),
+            installedStore = store,
+            deviceAbi = "arm64-v8a",
+        )
+
+        val removed = manager.reconcileInstalledModules(
+            manifestsById = mapOf(
+                "ffuf" to ffufManifest,
+                "nmap" to ghostNmapManifest,
+                "sqlmap" to ghostSqlmapManifest,
+            )
+        )
+
+        assertEquals(setOf("nmap", "sqlmap"), removed)
+        assertTrue(manager.isInstalled("ffuf"))
+        assertFalse(manager.isInstalled("nmap"))
+        assertFalse(manager.isInstalled("sqlmap"))
+    }
+
     private class RecordingBackend : ExecutionBackend {
         val executedCommands = mutableListOf<List<String>>()
         override val mode: ExecutionMode = ExecutionMode.PROOT

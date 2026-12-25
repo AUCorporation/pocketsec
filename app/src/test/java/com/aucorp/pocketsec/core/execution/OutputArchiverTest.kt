@@ -156,9 +156,9 @@ class OutputArchiverTest {
             installedModules = records,
         )
 
-        assertEquals(1_000L + 400L + 250L, breakdown.alpineRootfsBytes)
+        assertEquals(1_000L, breakdown.alpineRootfsBytes)
         assertEquals(250L, breakdown.wordlistsBytes)
-        assertEquals(400L + 250L, breakdown.installedModulesBytes)
+        assertEquals(400L, breakdown.installedModulesBytes)
         assertEquals(120L, breakdown.savedLogsBytes)
         assertEquals(400L, breakdown.perModuleBytes["ffuf"])
         assertEquals(250L, breakdown.perModuleBytes["ctf-mini-wordlists"])
