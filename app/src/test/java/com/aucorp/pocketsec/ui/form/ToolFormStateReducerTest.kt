@@ -5,11 +5,13 @@ import com.aucorp.pocketsec.data.AssetReader
 import com.aucorp.pocketsec.data.CatalogRepository
 import com.aucorp.pocketsec.domain.ModuleCategory
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
+import com.aucorp.pocketsec.domain.model.FilePickerMode
 import com.aucorp.pocketsec.domain.model.InputFormat
 import com.aucorp.pocketsec.domain.model.InstallSource
 import com.aucorp.pocketsec.domain.model.LegalDistribution
 import com.aucorp.pocketsec.domain.model.ModuleLegal
 import com.aucorp.pocketsec.domain.model.ParameterType
+import com.aucorp.pocketsec.domain.model.ResourceImpact
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.model.ToolParameter
 import org.junit.Assert.assertEquals
@@ -607,6 +609,101 @@ class ToolFormStateReducerTest {
         )
         assertTrue("-4" in preview.argv)
         assertEquals("nc -z -4 scanme.nmap.org 80", preview.displayCommand)
+    }
+
+    @Test
+    fun tcpdumpRootlessModeLocksLiveCaptureButAllowsPcapReadAndRootUnlocksInterface() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val tcpdumpManifest = repository.loadManifest("tcpdump")
+
+        var prootState = reducer.initialState(tcpdumpManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        val rootParamIds = tcpdumpManifest.parameters.filter { it.requiresRoot }.map { it.id }.toSet()
+        assertTrue("interface_name" in rootParamIds)
+        assertTrue("no_promiscuous" in rootParamIds)
+        assertTrue("snaplen" in rootParamIds)
+        assertFalse("read_file" in rootParamIds)
+
+        // Attempting to enable live-capture params in PROOT emits ShowRootRequiredSnackbar.
+        val ifaceAttempt = reducer.onTextChanged(prootState, "interface_name", "any")
+        assertTrue(ifaceAttempt.effects.any { it is FormEffect.ShowRootRequiredSnackbar })
+        val noPromiscAttempt = reducer.onToggleChanged(prootState, "no_promiscuous", true)
+        assertTrue(noPromiscAttempt.effects.any { it is FormEffect.ShowRootRequiredSnackbar })
+        val snaplenAttempt = reducer.onTextChanged(prootState, "snaplen", "65535")
+        assertTrue(snaplenAttempt.effects.any { it is FormEffect.ShowRootRequiredSnackbar })
+
+        // Offline PCAP reading works cleanly in rootless PROOT mode.
+        prootState = reducer.onTextChanged(prootState, "read_file", "/work/capture.pcap").state
+        prootState = reducer.onTextChanged(prootState, "bpf_filter", "tcp and port 443").state
+        val prootPreview = prootState.preview as CommandPreview.Ready
+        assertEquals(
+            SafeCommandBuilder.build(tcpdumpManifest, prootState.values, ExecutionMode.PROOT),
+            prootPreview.argv,
+        )
+
+        // In ROOT mode, live capture interface unlocks and clears read_file via conflicts_with.
+        var rootState = reducer.initialState(tcpdumpManifest, ExecutionMode.ROOT, isLowRamDevice = false)
+        rootState = reducer.onTextChanged(rootState, "read_file", "/work/capture.pcap").state
+        rootState = reducer.onTextChanged(rootState, "interface_name", "any").state
+        assertEquals(null, rootState.values["read_file"])
+        val rootPreview = rootState.preview as CommandPreview.Ready
+        assertEquals(
+            SafeCommandBuilder.build(tcpdumpManifest, rootState.values, ExecutionMode.ROOT),
+            rootPreview.argv,
+        )
+    }
+
+    @Test
+    fun phaseBModulesExposeHighImpactWordlistPickersLicenseNotesAndCleanPreviews() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val hydraManifest = repository.loadManifest("hydra")
+        val niktoManifest = repository.loadManifest("nikto")
+        val aircrackManifest = repository.loadManifest("aircrack-ng")
+        val sslscanManifest = repository.loadManifest("sslscan")
+
+        assertEquals(ResourceImpact.HIGH, hydraManifest.resourceImpact)
+        assertEquals(ResourceImpact.HIGH, niktoManifest.resourceImpact)
+        assertEquals(ResourceImpact.HIGH, aircrackManifest.resourceImpact)
+        assertEquals(ResourceImpact.NORMAL, sslscanManifest.resourceImpact)
+
+        assertEquals(
+            FilePickerMode.PERSISTENT_WORDLIST,
+            hydraManifest.parameters.first { it.id == "username_list" }.filePicker?.mode,
+        )
+        assertEquals(
+            FilePickerMode.PERSISTENT_WORDLIST,
+            hydraManifest.parameters.first { it.id == "password_list" }.filePicker?.mode,
+        )
+        assertEquals(
+            FilePickerMode.PERSISTENT_WORDLIST,
+            aircrackManifest.parameters.first { it.id == "wordlist" }.filePicker?.mode,
+        )
+
+        val niktoNotes = niktoManifest.legal.licenseNotes.orEmpty()
+        assertTrue(niktoNotes.contains("LibWhisker"))
+        assertTrue(niktoNotes.contains("databases/"))
+
+        var niktoState = reducer.initialState(niktoManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        niktoState = reducer.onTextChanged(niktoState, "target", "http://10.10.10.10").state
+        val niktoPreview = niktoState.preview as CommandPreview.Ready
+        assertTrue("-nointeractive" in niktoPreview.argv)
+        val askIndex = niktoPreview.argv.indexOf("-ask")
+        assertTrue(askIndex >= 0 && niktoPreview.argv.getOrNull(askIndex + 1) == "no")
+        assertEquals(
+            SafeCommandBuilder.build(niktoManifest, niktoState.values, ExecutionMode.PROOT),
+            niktoPreview.argv,
+        )
+
+        var sslscanState = reducer.initialState(sslscanManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        sslscanState = reducer.onTextChanged(sslscanState, "target", "example.com:8443").state
+        sslscanState = reducer.onTextChanged(sslscanState, "connect_timeout", "5").state
+        val sslscanPreview = sslscanState.preview as CommandPreview.Ready
+        assertEquals(
+            SafeCommandBuilder.build(sslscanManifest, sslscanState.values, ExecutionMode.PROOT),
+            sslscanPreview.argv,
+        )
+        assertTrue("--connect-timeout=5" in sslscanPreview.argv)
+        assertTrue(sslscanPreview.displayCommand.contains("--connect-timeout=5"))
+        assertFalse(sslscanPreview.displayCommand.contains("'--connect-timeout=5'"))
     }
 
     private fun resolveAssetsDir(): File {

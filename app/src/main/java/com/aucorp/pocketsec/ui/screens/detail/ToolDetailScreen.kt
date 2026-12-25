@@ -990,6 +990,13 @@ private fun ToolLegalFooterCard(manifest: ToolManifest) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            if (!manifest.legal.licenseNotes.isNullOrBlank()) {
+                Text(
+                    text = manifest.legal.licenseNotes,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Text(
                 text = stringResource(R.string.tool_legal_runtime_note),
                 style = MaterialTheme.typography.labelSmall,

@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **v0.2.0 Phase B — 5 New Alpine 3.21 `apk` Modules (Catalog Expanded 15 → 20 Modules):**
+  - **Hydra (`hydra`):** Online network logon cracker (`AGPL-3.0-only`, module-level `HIGH`, non-root) with `-l`/`-L` and `-p`/`-P` symmetric conflicts + `required_unless`, **Saved Wordlists** pickers, positional `target`/`service`/`service_args`, and strict `hydra_form` validation.
+  - **Nikto (`nikto`):** Web server vulnerability scanner (`GPL-2.0-only`, Alpine 3.21 `nikto.pl` binary, module-level `HIGH`, non-root) with non-interactive defaults (`-nointeractive`, `-ask no`), mobile-friendly `-maxtime`, and `legal.license_notes` documenting LibWhisker (`BSD-2-Clause`) and Nikto `databases/` usage terms.
+  - **Aircrack-ng (`aircrack-ng`):** Rootless offline `.cap`/`.pcap` WPA/WEP handshake auditing (`GPL-2.0-or-later` + OpenSSL exception note, module-level `HIGH`) with SAF capture picker, **Saved Wordlists** picker (`-w`), and strict `mac_address` BSSID validation (`-b`).
+  - **sslscan (`sslscan`):** Lightweight non-root TLS/SSL cipher and certificate inspector (`GPL-3.0-or-later` + OpenSSL exception note) with `host_or_host_port` target validation, `--connect-timeout=<sec>` (`value_separator: "="`), `--ipv4`, `--show-certificate`, `--no-colour`, and STARTTLS options.
+  - **tcpdump (`tcpdump`):** Hybrid packet analyzer (`BSD-3-Clause`, `requires_root_any: true`) keeping rootless SAF `.pcap` reading (`-r`) fully usable in `proot` mode while locking only live interface capture (`-i`, `-p`, `-s`, `requires_root: true`) on non-root devices, with symmetric `-r`/`-i` conflicts and single-argument positional BPF filtering.
+  - Added module-level `resource_impact` support in `schemas/module.schema.json`, `ToolManifest`, and `PocketSecAppRoot`, rendered `legal.license_notes` in `ToolDetailScreen` and `OpenSourceLicensesDialog`, and expanded storage accounting, catalog, SafeCommandBuilder, reducer, and injection-matrix JUnit suites to all 20 modules.
 - **v0.2.0 Phase A — Roadmap, Obtainium Distribution Docs & License Schema Readiness:**
   - Documented the `v0.2.0` phased milestone plan (Phases A–D) and `ROOT`/`HIGH` tagging policy in `docs/ROADMAP.md`.
   - Added an **Install & Auto-Update via Obtainium** section in `README.md` with a verified one-click import redirect (`apkFilterRegEx: pocketsec-v.*-arm64\.apk`) preserving PocketSec's `INTERNET`-only permission model, plus manual GitHub Releases `SHA256SUMS.txt` verification steps.

@@ -108,9 +108,9 @@ fun PocketSecAppRoot(container: AppContainer) {
                 val index = container.catalogRepository.loadIndex()
                 index.modules.map { entry ->
                     val hasHighImpact = try {
-                        container.catalogRepository.loadManifest(entry.id)
-                            .parameters
-                            .any { it.resourceImpact == ResourceImpact.HIGH }
+                        val manifest = container.catalogRepository.loadManifest(entry.id)
+                        manifest.resourceImpact == ResourceImpact.HIGH ||
+                            manifest.parameters.any { it.resourceImpact == ResourceImpact.HIGH }
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (_: Exception) {

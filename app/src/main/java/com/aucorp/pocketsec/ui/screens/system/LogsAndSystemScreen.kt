@@ -1014,6 +1014,13 @@ private fun OpenSourceLicensesDialog(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
+                                        if (!manifest.legal.licenseNotes.isNullOrBlank()) {
+                                            Text(
+                                                text = manifest.legal.licenseNotes,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
                                     }
                                 }
                             }
