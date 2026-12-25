@@ -53,6 +53,8 @@
     <string name="alpine_card_body">Required lightweight rootfs (~3–5 MB) for running modules safely inside proot.</string>
     <string name="alpine_install_button">Install Alpine Runtime</string>
     <string name="alpine_reinstall_button">Reinstall</string>
+    <string name="alpine_reinstall_modules_title">Reinstall installed modules</string>
+    <string name="alpine_reinstall_modules_subtitle">Automatically reinstall your previously installed tools after refreshing the Alpine runtime.</string>
     <string name="alpine_status_idle">Not installed</string>
     <string name="alpine_status_ready">Ready (%1$s, %2$s)</string>
     <string name="alpine_status_downloading">Downloading… %1$d%%</string>
@@ -60,6 +62,9 @@
     <string name="alpine_status_verifying">Verifying SHA-256 checksum…</string>
     <string name="alpine_status_extracting">Extracting minirootfs…</string>
     <string name="alpine_status_configuring">Configuring environment…</string>
+    <string name="alpine_status_reinstalling">Reinstalling Alpine runtime…</string>
+    <string name="alpine_status_reinstalling_modules">Reinstalling modules (%1$d/%2$d): %3$s…</string>
+    <string name="alpine_status_resetting">Resetting Alpine environment…</string>
     <string name="alpine_status_failed">Failed: %1$s</string>
 
     <!-- Interactive Terminal -->
@@ -109,14 +114,14 @@
     <string name="system_ram_standard">Standard memory profile</string>
 
     <string name="system_section_storage">Storage Breakdown</string>
-    <string name="system_storage_rootfs">Alpine Rootfs</string>
+    <string name="system_storage_rootfs">Alpine Rootfs (Base &amp; Shared)</string>
     <string name="system_storage_modules">Installed Modules</string>
     <string name="system_storage_wordlists">Wordlists</string>
     <string name="system_storage_logs">Saved Logs</string>
     <string name="system_storage_per_module">Per-Module Breakdown</string>
     <string name="system_reset_alpine_button">Reset Alpine Environment</string>
     <string name="system_reset_dialog_title">Reset Alpine Environment?</string>
-    <string name="system_reset_dialog_body">This will delete the Alpine Linux rootfs and all installed tools and wordlists. Saved scan logs will be kept.</string>
+    <string name="system_reset_dialog_body">This will permanently delete the Alpine Linux rootfs, all installed tools, and all wordlists (including custom wordlists). Saved scan logs will be kept.</string>
     <string name="system_reset_dialog_confirm">Reset Environment</string>
 
     <string name="system_section_logs">Saved Logs</string>
@@ -176,6 +181,8 @@
     <string name="form_low_port_root_warning">Privileged port (&lt; 1024) requires ROOT mode; in proot use ports 1024–65535.</string>
     <string name="op_bootstrap_ready">Alpine Linux runtime is ready.</string>
     <string name="op_bootstrap_failed">Alpine setup failed: %1$s</string>
+    <string name="op_reinstall_modules_completed">Alpine runtime ready. Reinstalled %1$s modules.</string>
+    <string name="op_reinstall_modules_partial_failure">Alpine runtime ready. Reinstalled %1$s modules; failed: %2$s.</string>
     <string name="op_module_installed">Installed %1$s.</string>
     <string name="op_module_uninstalled">Uninstalled %1$s.</string>
     <string name="op_module_install_failed">Failed to install %1$s: %2$s</string>

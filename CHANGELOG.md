@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Optional Automatic Module Restoration on Alpine Reinstall:**
+  - Added `AlpineRuntimeCoordinator` (`RuntimeMaintenanceProgress`, `ReinstallOutcome`) and `startAlpineBootstrap(forceReinstall, reinstallInstalledModules)` to optionally snapshot previously installed modules before refreshing the Alpine rootfs and reinstall them sequentially with live step-by-step progress (`Reinstalling modules (x/y): <tool>`) and partial-failure reporting.
+  - Added a Material 3 **Reinstall installed modules** switch in `Logs & System` (`Alpine Linux Runtime`), locking runtime actions while reinstall, module restoration, or reset is running and displaying completion/partial-failure Snackbars.
+
+### Fixed
+- **Alpine Rootfs Storage Accounting & Cache Hygiene:**
+  - Fixed `StorageUsageCalculator` and `ModulePackageManager` to parse `lib/apk/db/installed` (including exclusive subpackages/dependencies), resolve chroot-confined internal symlinks (fixing `radare2` `/usr/bin/r2 -> radare2` reporting `0.0 KB`), and measure PEP-503 Python `site-packages`/`RECORD` trees (fixing `sqlmap` reporting `0.2 KB`), partitioning `Alpine Rootfs (Base & Shared)`, `Installed Modules`, `Wordlists`, and `Saved Logs` with zero double-counting.
+  - Added symlink-safe runtime cache cleanup (`cleanupRuntimeCaches`) clearing `/root/.cache/pip`, `/var/cache/apk`, `/tmp`, and `/var/tmp` after APK and pip installs/uninstalls.
+- **Reinstall Ghost Modules & User Wordlist Preservation:**
+  - Fixed `forceReinstall` state desync by immediately clearing `InstalledModulesStore` after rootfs promotion and adding `reconcileInstalledModules` on startup/refresh so stale `0.0 KB` ghost records whose binaries/packages no longer exist in `rootfs/` are purged automatically.
+  - Updated `AlpineBootstrapManager` to atomically preserve regular non-symlink user wordlists under `rootfs/work/wordlists/user/` across `Reinstall` while keeping `Reset Alpine Environment` cleanly wiping rootfs, tools, and wordlists (preserving saved logs).
+
 ## [0.1.5] - 2026-12-24
 
 ### Fixed

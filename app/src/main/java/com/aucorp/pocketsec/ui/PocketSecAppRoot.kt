@@ -74,6 +74,7 @@ fun PocketSecAppRoot(container: AppContainer) {
     val busyModuleIds by container.busyModuleIds.collectAsStateWithLifecycle()
     val savedLogs by container.savedLogs.collectAsStateWithLifecycle()
     val storageBreakdown by container.storageBreakdown.collectAsStateWithLifecycle()
+    val runtimeMaintenanceProgress by container.runtimeMaintenanceProgress.collectAsStateWithLifecycle()
 
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -147,6 +148,14 @@ fun PocketSecAppRoot(container: AppContainer) {
                     context.getString(R.string.op_bootstrap_ready)
                 RuntimeOperationEventType.BOOTSTRAP_FAILED ->
                     context.getString(R.string.op_bootstrap_failed, event.detail.orEmpty())
+                RuntimeOperationEventType.REINSTALL_MODULES_COMPLETED ->
+                    context.getString(R.string.op_reinstall_modules_completed, event.detail.orEmpty())
+                RuntimeOperationEventType.REINSTALL_MODULES_PARTIAL_FAILURE ->
+                    context.getString(
+                        R.string.op_reinstall_modules_partial_failure,
+                        event.detail.orEmpty(),
+                        event.moduleName.orEmpty(),
+                    )
                 RuntimeOperationEventType.MODULE_INSTALLED ->
                     context.getString(R.string.op_module_installed, event.moduleName.orEmpty())
                 RuntimeOperationEventType.MODULE_UNINSTALLED ->
@@ -417,10 +426,16 @@ fun PocketSecAppRoot(container: AppContainer) {
                             onThemeModeChanged = { container.settingsRepository.setThemeMode(it) },
                             onAmoledChanged = { container.settingsRepository.setAmoledPureBlack(it) },
                             onExecutionModeChanged = { container.settingsRepository.setExecutionMode(it) },
-                            onBootstrapAlpine = { force -> container.startAlpineBootstrap(forceReinstall = force) },
+                            onBootstrapAlpine = { force, reinstallModules ->
+                                container.startAlpineBootstrap(
+                                    forceReinstall = force,
+                                    reinstallInstalledModules = reinstallModules,
+                                )
+                            },
                             onResetAlpine = { container.resetAlpineEnvironment() },
                             onDeleteLog = { fileName -> container.deleteSavedLog(fileName) },
                             onClearAllLogs = { container.clearAllSavedLogs() },
+                            runtimeMaintenanceProgress = runtimeMaintenanceProgress,
                         )
                     }
                 }

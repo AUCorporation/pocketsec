@@ -65,6 +65,7 @@ import com.aucorp.pocketsec.core.execution.OutputArchiver
 import com.aucorp.pocketsec.core.execution.SavedLogInfo
 import com.aucorp.pocketsec.data.CatalogConstants
 import com.aucorp.pocketsec.data.CatalogRepository
+import com.aucorp.pocketsec.data.packages.RuntimeMaintenanceProgress
 import com.aucorp.pocketsec.data.packages.StorageBreakdown
 import com.aucorp.pocketsec.data.settings.AppSettings
 import com.aucorp.pocketsec.data.settings.ThemeMode
@@ -102,10 +103,11 @@ fun LogsAndSystemScreen(
     onThemeModeChanged: (ThemeMode) -> Unit,
     onAmoledChanged: (Boolean) -> Unit,
     onExecutionModeChanged: (ExecutionMode) -> Unit,
-    onBootstrapAlpine: (forceReinstall: Boolean) -> Unit,
+    onBootstrapAlpine: (forceReinstall: Boolean, reinstallInstalledModules: Boolean) -> Unit,
     onResetAlpine: () -> Unit,
     onDeleteLog: (String) -> Unit,
     onClearAllLogs: () -> Unit,
+    runtimeMaintenanceProgress: RuntimeMaintenanceProgress = RuntimeMaintenanceProgress.Idle,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -115,6 +117,7 @@ fun LogsAndSystemScreen(
     var showResetAlpineDialog by remember { mutableStateOf(false) }
     var showClearAllLogsDialog by remember { mutableStateOf(false) }
     var showLicensesDialog by rememberSaveable { mutableStateOf(false) }
+    var reinstallInstalledModules by rememberSaveable { mutableStateOf(false) }
     var logToDelete by remember { mutableStateOf<SavedLogInfo?>(null) }
     var previewingLog by remember { mutableStateOf<SavedLogInfo?>(null) }
     var previewResult by remember { mutableStateOf<LogPreviewResult?>(null) }
@@ -350,6 +353,8 @@ fun LogsAndSystemScreen(
 
     val totalRamGb = deviceProfile.totalRamBytes / (1024.0 * 1024.0 * 1024.0)
     val isBootstrapRunning = bootstrapState.isInProgress()
+    val isMaintenanceRunning = runtimeMaintenanceProgress !is RuntimeMaintenanceProgress.Idle
+    val isRuntimeBusy = isBootstrapRunning || isMaintenanceRunning
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -570,41 +575,96 @@ fun LogsAndSystemScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    val statusText = when (val maintenance = runtimeMaintenanceProgress) {
+                        RuntimeMaintenanceProgress.ReinstallingRuntime ->
+                            stringResource(R.string.alpine_status_reinstalling)
+                        is RuntimeMaintenanceProgress.ReinstallingModules ->
+                            stringResource(
+                                R.string.alpine_status_reinstalling_modules,
+                                maintenance.currentIndex,
+                                maintenance.totalCount,
+                                maintenance.currentModuleName,
+                            )
+                        RuntimeMaintenanceProgress.ResettingRuntime ->
+                            stringResource(R.string.alpine_status_resetting)
+                        RuntimeMaintenanceProgress.Idle ->
+                            formatBootstrapStatus(bootstrapState)
+                    }
                     Text(
-                        text = formatBootstrapStatus(bootstrapState),
+                        text = statusText,
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    if (isBootstrapRunning) {
-                        val progress = bootstrapDownloadProgress(bootstrapState)
-                        if (progress != null) {
+                    if (runtimeMaintenanceProgress is RuntimeMaintenanceProgress.ReinstallingRuntime &&
+                        isBootstrapRunning
+                    ) {
+                        Text(
+                            text = formatBootstrapStatus(bootstrapState),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (isRuntimeBusy) {
+                        val determinateProgress = when (val maintenance = runtimeMaintenanceProgress) {
+                            is RuntimeMaintenanceProgress.ReinstallingModules ->
+                                (maintenance.currentIndex.toFloat() / maintenance.totalCount.coerceAtLeast(1).toFloat())
+                                    .coerceIn(0f, 1f)
+                            RuntimeMaintenanceProgress.ResettingRuntime -> null
+                            RuntimeMaintenanceProgress.ReinstallingRuntime,
+                            RuntimeMaintenanceProgress.Idle -> bootstrapDownloadProgress(bootstrapState)
+                        }
+                        if (determinateProgress != null) {
                             LinearProgressIndicator(
-                                progress = { progress },
+                                progress = { determinateProgress },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         } else {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
-                    } else {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (isRootfsReady) {
-                                OutlinedButton(onClick = { onBootstrapAlpine(true) }) {
-                                    Text(text = stringResource(R.string.alpine_reinstall_button))
-                                }
-                                OutlinedButton(
-                                    onClick = { showResetAlpineDialog = true },
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        contentColor = MaterialTheme.colorScheme.error,
-                                    ),
-                                ) {
-                                    Text(text = stringResource(R.string.system_reset_alpine_button))
-                                }
-                            } else {
-                                Button(onClick = { onBootstrapAlpine(false) }) {
-                                    Text(text = stringResource(R.string.alpine_install_button))
-                                }
+                    }
+                    if (isRootfsReady || isRuntimeBusy) {
+                        HorizontalDivider()
+                        ListItem(
+                            headlineContent = {
+                                Text(text = stringResource(R.string.alpine_reinstall_modules_title))
+                            },
+                            supportingContent = {
+                                Text(text = stringResource(R.string.alpine_reinstall_modules_subtitle))
+                            },
+                            trailingContent = {
+                                Switch(
+                                    checked = reinstallInstalledModules,
+                                    onCheckedChange = { reinstallInstalledModules = it },
+                                    enabled = !isRuntimeBusy,
+                                )
+                            },
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (isRootfsReady || isRuntimeBusy) {
+                            OutlinedButton(
+                                onClick = { onBootstrapAlpine(true, reinstallInstalledModules) },
+                                enabled = !isRuntimeBusy,
+                            ) {
+                                Text(text = stringResource(R.string.alpine_reinstall_button))
+                            }
+                            OutlinedButton(
+                                onClick = { showResetAlpineDialog = true },
+                                enabled = !isRuntimeBusy,
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error,
+                                ),
+                            ) {
+                                Text(text = stringResource(R.string.system_reset_alpine_button))
+                            }
+                        } else {
+                            Button(
+                                onClick = { onBootstrapAlpine(false, false) },
+                                enabled = !isRuntimeBusy,
+                            ) {
+                                Text(text = stringResource(R.string.alpine_install_button))
                             }
                         }
                     }
