@@ -375,7 +375,7 @@ object StorageUsageCalculator {
 
     /**
      * Discovers regular, rootfs-confined files belonging to a `PYTHON_PIP` module across
-     * `usr/lib/python3*/site-packages` (via PEP-503 `.dist-info/RECORD` + package dirs/modules)
+     * `usr/lib/python3.x/site-packages` (via PEP-503 `.dist-info/RECORD` + package dirs/modules)
      * plus confined launcher binaries.
      */
     internal fun discoverPythonPipFiles(
