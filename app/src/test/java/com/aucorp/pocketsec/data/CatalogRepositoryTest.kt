@@ -1,12 +1,15 @@
 package com.aucorp.pocketsec.data
 
 import com.aucorp.pocketsec.core.ExecutionMode
+import com.aucorp.pocketsec.domain.CommandBuildException
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
 import com.aucorp.pocketsec.domain.model.InputFormat
 import com.aucorp.pocketsec.domain.model.LegalDistribution
+import com.aucorp.pocketsec.domain.model.ModuleType
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.validator.InputValidator
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -36,11 +39,14 @@ class CatalogRepositoryTest {
         assertEquals("Expected all 15 MVP modules in index.json", 15, index.modules.size)
 
         var totalPresetsValidated = 0
+        var toolCount = 0
+        var resourceCount = 0
         for (entry in index.modules) {
             val manifest = repository.loadManifest(entry.id)
             assertEquals(entry.id, manifest.id)
             assertEquals(entry.name, manifest.name)
             assertEquals(entry.category, manifest.category)
+            assertEquals(entry.moduleType, manifest.moduleType)
 
             assertTrue(
                 "Manifest '${manifest.id}' must define non-blank legal.license_spdx",
@@ -62,6 +68,27 @@ class CatalogRepositoryTest {
 
             val guide = repository.loadGuide(manifest.guidePath)
             assertTrue("Guide for '${manifest.id}' must not be blank", guide.isNotBlank())
+
+            if (manifest.moduleType == ModuleType.RESOURCE) {
+                resourceCount += 1
+                assertNull("Resource manifest '${manifest.id}' must not define binary", manifest.binary)
+                assertTrue("Resource manifest '${manifest.id}' must not define parameters", manifest.parameters.isEmpty())
+                assertTrue("Resource manifest '${manifest.id}' must not define presets", manifest.presets.isEmpty())
+                assertThrows(CommandBuildException.InvalidManifestException::class.java) {
+                    SafeCommandBuilder.build(
+                        manifest = manifest,
+                        values = emptyMap(),
+                        executionMode = ExecutionMode.PROOT,
+                    )
+                }
+                continue
+            }
+
+            toolCount += 1
+            assertTrue(
+                "Tool manifest '${manifest.id}' must define a non-blank binary",
+                !manifest.binary.isNullOrBlank(),
+            )
             assertTrue(
                 "Manifest '${manifest.id}' must define at least one preset",
                 manifest.presets.isNotEmpty(),
@@ -90,7 +117,9 @@ class CatalogRepositoryTest {
             }
         }
 
-        assertTrue("Expected >= 30 total presets validated across 15 tools", totalPresetsValidated >= 30)
+        assertEquals("Expected 14 executable tools in catalog", 14, toolCount)
+        assertEquals("Expected 1 non-executable resource pack in catalog", 1, resourceCount)
+        assertTrue("Expected >= 30 total presets validated across 14 tools", totalPresetsValidated >= 30)
     }
 
     @Test

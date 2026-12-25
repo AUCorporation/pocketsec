@@ -7,6 +7,7 @@ import com.aucorp.pocketsec.domain.model.InputFormat
 import com.aucorp.pocketsec.domain.model.InstallSource
 import com.aucorp.pocketsec.domain.model.LegalDistribution
 import com.aucorp.pocketsec.domain.model.ModuleLegal
+import com.aucorp.pocketsec.domain.model.ModuleType
 import com.aucorp.pocketsec.domain.model.ParameterType
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.model.ToolParameter
@@ -15,6 +16,7 @@ import com.aucorp.pocketsec.domain.validator.InputValidator
 import com.aucorp.pocketsec.domain.validator.ValidationResult
 import kotlinx.serialization.json.booleanOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -1077,6 +1079,39 @@ class SafeCommandBuilderTest {
         )
         assertThrows(CommandBuildException.InvalidManifestException::class.java) {
             SafeCommandBuilder.build(positionalEqualsManifest, mapOf("bad" to "a"), ExecutionMode.PROOT)
+        }
+    }
+
+    @Test
+    fun deserializesModuleTypeResourceWithoutBinaryAndRefusesExecution() {
+        // Default module_type when omitted in JSON must be ModuleType.TOOL.
+        assertEquals(ModuleType.TOOL, nmapManifest.moduleType)
+        assertEquals("nmap", nmapManifest.binary)
+
+        // Real ctf-mini-wordlists resource pack omits binary and must deserialize as ModuleType.RESOURCE.
+        val resourceManifest = repository.loadManifest("ctf-mini-wordlists")
+        assertEquals(ModuleType.RESOURCE, resourceManifest.moduleType)
+        assertNull(resourceManifest.binary)
+        assertTrue(resourceManifest.parameters.isEmpty())
+        assertTrue(resourceManifest.presets.isEmpty())
+
+        // SafeCommandBuilder must refuse executing any ModuleType.RESOURCE manifest.
+        assertThrows(CommandBuildException.InvalidManifestException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = resourceManifest,
+                values = emptyMap(),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+
+        // Executable TOOL manifest with null/blank binary must also be rejected.
+        val missingBinaryTool = nmapManifest.copy(binary = null)
+        assertThrows(CommandBuildException.InvalidManifestException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = missingBinaryTool,
+                values = mapOf("target" to "10.10.10.10"),
+                executionMode = ExecutionMode.PROOT,
+            )
         }
     }
 

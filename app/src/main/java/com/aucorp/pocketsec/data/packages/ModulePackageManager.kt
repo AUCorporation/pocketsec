@@ -13,14 +13,18 @@ import com.aucorp.pocketsec.core.execution.RingBufferLogStore
 import com.aucorp.pocketsec.domain.model.ArchiveFormat
 import com.aucorp.pocketsec.domain.model.ArtifactSpec
 import com.aucorp.pocketsec.domain.model.InstallSource
+import com.aucorp.pocketsec.domain.model.ModuleType
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.IOException
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.zip.ZipInputStream
 
 /**
@@ -54,7 +58,11 @@ class ModulePackageManager(
         executionMode: ExecutionMode = executionBackend.mode,
     ): InstalledModuleRecord {
         validateModuleId(manifest.id)
-        validateBinaryName(manifest.binary)
+        if (manifest.installSource != InstallSource.WORDLIST_PACK && manifest.moduleType != ModuleType.RESOURCE) {
+            requireValidBinaryName(manifest)
+        } else {
+            manifest.binary?.let(::validateBinaryName)
+        }
 
         val installedPaths = when (manifest.installSource) {
             InstallSource.ALPINE_APK -> installAlpineApk(manifest, executionMode)
@@ -81,7 +89,11 @@ class ModulePackageManager(
         executionMode: ExecutionMode = executionBackend.mode,
     ) {
         validateModuleId(manifest.id)
-        validateBinaryName(manifest.binary)
+        if (manifest.installSource != InstallSource.WORDLIST_PACK && manifest.moduleType != ModuleType.RESOURCE) {
+            requireValidBinaryName(manifest)
+        } else {
+            manifest.binary?.let(::validateBinaryName)
+        }
 
         when (manifest.installSource) {
             InstallSource.ALPINE_APK -> uninstallAlpineApk(manifest, executionMode)
@@ -178,7 +190,7 @@ class ModulePackageManager(
                 if (manifest != null && manifest.packages.isNotEmpty() && apkDb.isNotEmpty()) {
                     manifest.packages.any { it in apkDb }
                 } else {
-                    (manifest != null && discoverInstalledBinaryPaths(manifest.binary).isNotEmpty()) ||
+                    (manifest?.binary?.let { discoverInstalledBinaryPaths(it).isNotEmpty() } == true) ||
                         hasAnyRecordedConfinedFile(record.installedPaths, excludeBusybox = true)
                 }
             }
@@ -193,13 +205,13 @@ class ModulePackageManager(
                     false
                 } else {
                     (manifest != null && StorageUsageCalculator.discoverPythonPipFiles(rootfsDir, manifest).isNotEmpty()) ||
-                        (manifest != null && discoverInstalledBinaryPaths(manifest.binary).isNotEmpty()) ||
+                        (manifest?.binary?.let { discoverInstalledBinaryPaths(it).isNotEmpty() } == true) ||
                         hasAnyRecordedConfinedFile(record.installedPaths, excludeBusybox = true)
                 }
             }
 
             InstallSource.STATIC_BINARY -> {
-                (manifest != null && discoverInstalledBinaryPaths(manifest.binary).isNotEmpty()) ||
+                (manifest?.binary?.let { discoverInstalledBinaryPaths(it).isNotEmpty() } == true) ||
                     hasAnyRecordedConfinedFile(record.installedPaths, excludeBusybox = true)
             }
 
@@ -232,7 +244,7 @@ class ModulePackageManager(
         try {
             runInRootfsChecked(command, executionMode, "apk install for '${manifest.id}'")
             return StorageUsageCalculator.discoverModuleFilePaths(rootfsDir, manifest)
-                .ifEmpty { discoverInstalledBinaryPaths(manifest.binary) }
+                .ifEmpty { manifest.binary?.let(::discoverInstalledBinaryPaths).orEmpty() }
         } finally {
             cleanupRuntimeCaches()
         }
@@ -259,7 +271,7 @@ class ModulePackageManager(
             val command = buildPipInstallCommand(manifest.packages)
             runInRootfsChecked(command, executionMode, "pip install for '${manifest.id}'")
             return StorageUsageCalculator.discoverModuleFilePaths(rootfsDir, manifest)
-                .ifEmpty { discoverInstalledBinaryPaths(manifest.binary) }
+                .ifEmpty { manifest.binary?.let(::discoverInstalledBinaryPaths).orEmpty() }
         } finally {
             cleanupRuntimeCaches()
         }
@@ -291,6 +303,7 @@ class ModulePackageManager(
     }
 
     private suspend fun installStaticBinary(manifest: ToolManifest): List<String> {
+        val binaryName = requireValidBinaryName(manifest)
         val artifact = resolveArtifactForAbi(manifest)
         val workDir = createTempWorkDir("bin-${manifest.id}")
         val downloadedFile = File(workDir, "${manifest.id}.artifact")
@@ -313,13 +326,13 @@ class ModulePackageManager(
                         destinationDir = extractDir,
                         allowAbsoluteSymlinks = false,
                     )
-                    resolveConfinedEntryFile(extractDir, artifact.entryPath ?: manifest.binary)
+                    resolveConfinedEntryFile(extractDir, artifact.entryPath ?: binaryName)
                 }
 
                 ArchiveFormat.ZIP -> {
                     extractDir.mkdirs()
                     extractZipSafely(downloadedFile, extractDir)
-                    resolveConfinedEntryFile(extractDir, artifact.entryPath ?: manifest.binary)
+                    resolveConfinedEntryFile(extractDir, artifact.entryPath ?: binaryName)
                 }
             }
 
@@ -328,7 +341,7 @@ class ModulePackageManager(
                 throw PackageOperationException("Failed to create ${binDir.path}.")
             }
 
-            val targetBinary = resolveConfinedFile(binDir, manifest.binary)
+            val targetBinary = resolveConfinedFile(binDir, binaryName)
             if (Files.isSymbolicLink(targetBinary.toPath())) {
                 throw PackageOperationException(
                     "Refusing to overwrite symbolic link at ${targetBinary.path}."
@@ -351,9 +364,10 @@ class ModulePackageManager(
     }
 
     private fun uninstallStaticBinary(manifest: ToolManifest) {
+        val binaryName = requireValidBinaryName(manifest)
         val binDir = resolveConfinedRootfsDir(LOCAL_BIN_REL_DIR)
         if (!binDir.isDirectory) return
-        val targetBinary = resolveConfinedFile(binDir, manifest.binary)
+        val targetBinary = resolveConfinedFile(binDir, binaryName)
         val targetPath = targetBinary.toPath()
         if (!Files.isSymbolicLink(targetPath) && Files.isRegularFile(targetPath, LinkOption.NOFOLLOW_LINKS)) {
             Files.deleteIfExists(targetPath)
@@ -400,6 +414,8 @@ class ModulePackageManager(
                 }
             }
 
+            pruneNonWordlistArtifacts(stagingDir)
+
             val targetDir = resolveConfinedFile(wordlistsRoot, manifest.id)
             AlpineBootstrapManager.deletePathSafely(targetDir)
             if (!stagingDir.renameTo(targetDir)) {
@@ -410,6 +426,55 @@ class ModulePackageManager(
         } finally {
             AlpineBootstrapManager.deletePathSafely(workDir)
             AlpineBootstrapManager.deletePathSafely(stagingDir)
+        }
+    }
+
+    /**
+     * Prunes C source and autotools build artifacts from an extracted wordlist pack staging dir
+     * while preserving `wordlists/` directories and `LICENSE*`/`COPYING*` files for license compliance.
+     */
+    private fun pruneNonWordlistArtifacts(stagingDir: File) {
+        val canonicalStaging = runCatching { stagingDir.toPath().toRealPath() }.getOrNull() ?: return
+        runCatching {
+            Files.walkFileTree(
+                canonicalStaging,
+                object : SimpleFileVisitor<Path>() {
+                    override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                        if (dir == canonicalStaging) return FileVisitResult.CONTINUE
+                        if (attrs.isSymbolicLink || !dir.startsWith(canonicalStaging)) {
+                            return FileVisitResult.SKIP_SUBTREE
+                        }
+                        val dirNameLower = dir.fileName?.toString()?.lowercase() ?: return FileVisitResult.CONTINUE
+                        if (dirNameLower == "wordlists") {
+                            return FileVisitResult.SKIP_SUBTREE
+                        }
+                        if (dirNameLower in PRUNABLE_WORDLIST_BUILD_DIRS) {
+                            AlpineBootstrapManager.deletePathSafely(dir.toFile())
+                            return FileVisitResult.SKIP_SUBTREE
+                        }
+                        return FileVisitResult.CONTINUE
+                    }
+
+                    override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                        if (attrs.isSymbolicLink || !attrs.isRegularFile || !file.startsWith(canonicalStaging)) {
+                            return FileVisitResult.CONTINUE
+                        }
+                        val fileName = file.fileName?.toString() ?: return FileVisitResult.CONTINUE
+                        val upper = fileName.uppercase()
+                        if (upper.startsWith("LICENSE") || upper.startsWith("LICENCE") || upper.startsWith("COPYING")) {
+                            return FileVisitResult.CONTINUE
+                        }
+                        if (isPrunableBuildArtifactFile(fileName)) {
+                            runCatching { Files.deleteIfExists(file) }
+                        }
+                        return FileVisitResult.CONTINUE
+                    }
+
+                    override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
+                        return FileVisitResult.CONTINUE
+                    }
+                }
+            )
         }
     }
 
@@ -644,6 +709,75 @@ class ModulePackageManager(
             listOf("tmp"),
             listOf("var", "tmp"),
         )
+
+        private val PRUNABLE_WORDLIST_BUILD_DIRS: Set<String> = setOf(
+            "src",
+            "m4",
+            "autom4te.cache",
+            "build",
+            "web2dic",
+            "utils",
+            "debian",
+            ".git",
+            ".github",
+        )
+
+        private val PRUNABLE_WORDLIST_BUILD_EXTENSIONS: Set<String> = setOf(
+            "c",
+            "h",
+            "cc",
+            "cpp",
+            "hpp",
+            "o",
+            "a",
+            "lo",
+            "la",
+            "am",
+            "in",
+            "m4",
+            "mk",
+            "sh",
+        )
+
+        private val PRUNABLE_WORDLIST_BUILD_EXACT_FILES: Set<String> = setOf(
+            "configure",
+            "aclocal.m4",
+            "depcomp",
+            "install-sh",
+            "missing",
+            "config.sub",
+            "config.guess",
+            "ltmain.sh",
+            "compile",
+            "test-driver",
+            "config.h",
+            "config.status",
+            "config.log",
+        )
+
+        private fun isPrunableBuildArtifactFile(fileName: String): Boolean {
+            val lower = fileName.lowercase()
+            if (lower in PRUNABLE_WORDLIST_BUILD_EXACT_FILES || lower.startsWith("makefile")) {
+                return true
+            }
+            val dotIdx = lower.lastIndexOf('.')
+            if (dotIdx > 0) {
+                val ext = lower.substring(dotIdx + 1)
+                if (ext in PRUNABLE_WORDLIST_BUILD_EXTENSIONS) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private fun requireValidBinaryName(manifest: ToolManifest): String {
+            val binary = manifest.binary
+                ?: throw IllegalArgumentException(
+                    "Manifest '${manifest.id}' must declare a non-null binary for ${manifest.installSource}."
+                )
+            validateBinaryName(binary)
+            return binary
+        }
 
         val SHARED_PYTHON_PACKAGES: List<String> = listOf("python3", "py3-pip")
 

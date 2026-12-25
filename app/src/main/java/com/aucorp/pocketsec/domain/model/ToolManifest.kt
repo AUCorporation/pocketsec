@@ -242,15 +242,29 @@ data class ModuleLegal(
 )
 
 /**
+ * Distinguishes executable CLI tools from non-executable data/resource packs (such as wordlists).
+ */
+@Serializable
+enum class ModuleType {
+    @SerialName("tool")
+    TOOL,
+
+    @SerialName("resource")
+    RESOURCE,
+}
+
+/**
  * Full declarative module manifest matching `schemas/module.schema.json`.
  */
 @Serializable
 data class ToolManifest(
     val id: String,
     val name: String,
+    @SerialName("module_type")
+    val moduleType: ModuleType = ModuleType.TOOL,
     val description: String? = null,
     val category: ModuleCategory,
-    val binary: String,
+    val binary: String? = null,
     @SerialName("install_source")
     val installSource: InstallSource,
     val packages: List<String> = emptyList(),

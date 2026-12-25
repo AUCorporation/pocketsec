@@ -2,6 +2,7 @@ package com.aucorp.pocketsec.domain
 
 import com.aucorp.pocketsec.core.ExecutionMode
 import com.aucorp.pocketsec.domain.model.InputFormat
+import com.aucorp.pocketsec.domain.model.ModuleType
 import com.aucorp.pocketsec.domain.model.ParameterType
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.model.ToolParameter
@@ -67,7 +68,16 @@ object SafeCommandBuilder {
         values: Map<String, Any?>,
         executionMode: ExecutionMode,
     ): List<String> {
-        validateBinary(manifest.binary)
+        if (manifest.moduleType == ModuleType.RESOURCE) {
+            throw CommandBuildException.InvalidManifestException(
+                "Module '${manifest.id}' is a non-executable resource pack and cannot be executed."
+            )
+        }
+        val binary = manifest.binary?.takeIf { it.isNotBlank() }
+            ?: throw CommandBuildException.InvalidManifestException(
+                "Executable tool manifest '${manifest.id}' must declare a non-blank binary."
+            )
+        validateBinary(binary)
 
         val parametersById = LinkedHashMap<String, ToolParameter>(manifest.parameters.size)
         val usedPositions = HashSet<Int>()
@@ -309,7 +319,7 @@ object SafeCommandBuilder {
             .map { it.value }
 
         return buildList(1 + flagArgs.size + orderedPositionalArgs.size) {
-            add(manifest.binary)
+            add(binary)
             addAll(flagArgs)
             addAll(orderedPositionalArgs)
         }

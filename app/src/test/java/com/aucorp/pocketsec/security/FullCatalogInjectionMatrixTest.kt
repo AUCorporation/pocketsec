@@ -6,6 +6,7 @@ import com.aucorp.pocketsec.data.CatalogRepository
 import com.aucorp.pocketsec.domain.CommandBuildException
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
 import com.aucorp.pocketsec.domain.model.InputFormat
+import com.aucorp.pocketsec.domain.model.ModuleType
 import com.aucorp.pocketsec.domain.model.ParameterType
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.model.ToolParameter
@@ -39,9 +40,26 @@ class FullCatalogInjectionMatrixTest {
         assertEquals("Expected all 15 MVP manifests in catalog/index.json", 15, index.modules.size)
 
         var totalCasesTested = 0
+        var toolCount = 0
+        var resourceCount = 0
 
         for (entry in index.modules) {
             val manifest = repository.loadManifest(entry.id)
+            if (manifest.moduleType == ModuleType.RESOURCE) {
+                resourceCount += 1
+                assertThrows(
+                    "Resource manifest '${manifest.id}' must not be executable",
+                    CommandBuildException.InvalidManifestException::class.java,
+                ) {
+                    SafeCommandBuilder.build(
+                        manifest = manifest,
+                        values = emptyMap(),
+                        executionMode = ExecutionMode.PROOT,
+                    )
+                }
+                continue
+            }
+            toolCount += 1
             val textOrNumberParams = manifest.parameters.filter {
                 it.type == ParameterType.TEXT || it.type == ParameterType.NUMBER
             }
@@ -71,8 +89,10 @@ class FullCatalogInjectionMatrixTest {
             }
         }
 
+        assertEquals(14, toolCount)
+        assertEquals(1, resourceCount)
         assertTrue(
-            "Expected exhaustive injection matrix >= 400 cases across 15 tools, ran $totalCasesTested",
+            "Expected exhaustive injection matrix >= 400 cases across 14 tools, ran $totalCasesTested",
             totalCasesTested >= 400,
         )
     }
@@ -85,6 +105,7 @@ class FullCatalogInjectionMatrixTest {
         var rootParamsChecked = 0
         for (entry in index.modules) {
             val manifest = repository.loadManifest(entry.id)
+            if (manifest.moduleType == ModuleType.RESOURCE) continue
             val rootParams = manifest.parameters.filter { it.requiresRoot }
             for (param in rootParams) {
                 val values = buildValidBaseline(manifest).toMutableMap<String, Any?>()

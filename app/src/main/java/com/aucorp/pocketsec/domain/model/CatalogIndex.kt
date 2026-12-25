@@ -21,6 +21,8 @@ data class CatalogIndex(
 data class CatalogIndexEntry(
     val id: String,
     val name: String,
+    @SerialName("module_type")
+    val moduleType: ModuleType = ModuleType.TOOL,
     val category: ModuleCategory,
     val description: String? = null,
     @SerialName("estimated_size_mb")

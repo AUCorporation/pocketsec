@@ -18,6 +18,7 @@ import com.aucorp.pocketsec.domain.model.InstallSource
 import com.aucorp.pocketsec.domain.model.LegalDistribution
 import com.aucorp.pocketsec.domain.model.ModuleArtifacts
 import com.aucorp.pocketsec.domain.model.ModuleLegal
+import com.aucorp.pocketsec.domain.model.ModuleType
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -187,7 +188,16 @@ class ModulePackageManagerTest {
         val storeFile = File(tempFolder.root, "installed_wl.json")
 
         val wordlistBytes = "admin\nlogin\nsecret\n".toByteArray(Charsets.UTF_8)
-        val archiveBytes = buildWordlistTarGz("common.txt", wordlistBytes)
+        val licenseBytes = "GNU GENERAL PUBLIC LICENSE\nVersion 2\n".toByteArray(Charsets.UTF_8)
+        val archiveBytes = buildMultiEntryTarGz(
+            mapOf(
+                "dirb-2.22/wordlists/common.txt" to wordlistBytes,
+                "dirb-2.22/LICENSE.txt" to licenseBytes,
+                "dirb-2.22/src/dirb.c" to "int main(){return 0;}\n".toByteArray(Charsets.UTF_8),
+                "dirb-2.22/Makefile.am" to "SUBDIRS = src\n".toByteArray(Charsets.UTF_8),
+                "dirb-2.22/configure.in" to "AC_INIT\n".toByteArray(Charsets.UTF_8),
+            )
+        )
         val sha256 = Sha256Verifier.computeSha256(ByteArrayInputStream(archiveBytes))
 
         val manager = ModulePackageManager(
@@ -202,8 +212,9 @@ class ModulePackageManagerTest {
         val manifest = ToolManifest(
             id = "ctf-mini-wordlists",
             name = "CTF Mini Wordlists",
+            moduleType = ModuleType.RESOURCE,
             category = ModuleCategory.WORDLIST,
-            binary = "true",
+            binary = null,
             installSource = InstallSource.WORDLIST_PACK,
             artifacts = ModuleArtifacts(
                 noarch = ArtifactSpec(
@@ -219,12 +230,21 @@ class ModulePackageManagerTest {
         )
 
         manager.install(manifest)
-        val extracted = File(rootfsDir, "usr/share/wordlists/ctf-mini-wordlists/common.txt")
+        val packDir = File(rootfsDir, "usr/share/wordlists/ctf-mini-wordlists")
+        val extracted = File(packDir, "dirb-2.22/wordlists/common.txt")
+        val preservedLicense = File(packDir, "dirb-2.22/LICENSE.txt")
         assertTrue(extracted.isFile)
-        assertEquals(wordlistBytes.size.toLong(), manager.calculateModuleDiskUsageBytes("ctf-mini-wordlists"))
+        assertTrue("LICENSE.txt must be preserved on disk for GPL-2.0 compliance", preservedLicense.isFile)
+        assertFalse("src/ directory must be pruned on install", File(packDir, "dirb-2.22/src").exists())
+        assertFalse("Makefile.am must be pruned on install", File(packDir, "dirb-2.22/Makefile.am").exists())
+        assertFalse("configure.in must be pruned on install", File(packDir, "dirb-2.22/configure.in").exists())
+        assertEquals(
+            (wordlistBytes.size + licenseBytes.size).toLong(),
+            manager.calculateModuleDiskUsageBytes("ctf-mini-wordlists"),
+        )
 
         manager.uninstall(manifest)
-        assertFalse(File(rootfsDir, "usr/share/wordlists/ctf-mini-wordlists").exists())
+        assertFalse(packDir.exists())
         assertFalse(manager.isInstalled("ctf-mini-wordlists"))
     }
 
@@ -722,16 +742,19 @@ class ModulePackageManagerTest {
         }
     }
 
-    private fun buildWordlistTarGz(fileName: String, content: ByteArray): ByteArray {
+    private fun buildMultiEntryTarGz(entries: Map<String, ByteArray>): ByteArray {
         val out = ByteArrayOutputStream()
         GZIPOutputStream(out).use { gzip ->
             TarArchiveOutputStream(gzip).use { tar ->
-                val entry = TarArchiveEntry(fileName, TarConstants.LF_NORMAL)
-                entry.size = content.size.toLong()
-                entry.mode = 0b110_100_100
-                tar.putArchiveEntry(entry)
-                tar.write(content)
-                tar.closeArchiveEntry()
+                tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
+                for ((entryPath, content) in entries) {
+                    val entry = TarArchiveEntry(entryPath, TarConstants.LF_NORMAL)
+                    entry.size = content.size.toLong()
+                    entry.mode = 0b110_100_100
+                    tar.putArchiveEntry(entry)
+                    tar.write(content)
+                    tar.closeArchiveEntry()
+                }
                 tar.finish()
             }
         }

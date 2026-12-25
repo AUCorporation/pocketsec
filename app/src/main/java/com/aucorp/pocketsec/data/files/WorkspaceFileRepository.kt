@@ -24,8 +24,8 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 
 /**
- * Unified descriptor for user-imported and bundled Alpine wordlists displayed in UI pickers
- * and the Logs & System wordlist manager.
+ * Unified descriptor for user-imported and bundled Alpine wordlists displayed in UI pickers,
+ * Resource Detail views, and the Logs & System wordlist manager.
  */
 data class ManagedWordlist(
     val name: String,
@@ -33,6 +33,21 @@ data class ManagedWordlist(
     val sizeBytes: Long,
     val isDeletable: Boolean,
     val isUserImported: Boolean,
+    val packId: String? = null,
+    val packName: String? = null,
+) {
+    val isCustom: Boolean get() = isUserImported
+    val displayName: String get() = name
+    val containerPath: String get() = guestPath
+}
+
+/**
+ * Grouped view of bundled wordlists belonging to a single installed wordlist pack.
+ */
+data class WordlistPackGroup(
+    val packId: String,
+    val packName: String,
+    val wordlists: List<ManagedWordlist>,
 )
 
 /**
@@ -57,6 +72,13 @@ class WorkspaceFileRepository(
         ioMutex.withLock {
             refreshWordlistsLocked()
         }
+    }
+
+    /**
+     * Returns currently loaded bundled wordlists belonging to [packId], sorted root-files-first.
+     */
+    fun listPackWordlists(packId: String): List<ManagedWordlist> {
+        return _wordlists.value.filter { !it.isUserImported && it.packId == packId }
     }
 
     /**
@@ -216,45 +238,148 @@ class WorkspaceFileRepository(
         val bundledRoot = resolveExistingNonSymlinkSubdir(listOf("usr", "share", "wordlists"))
             ?: return emptyList()
         val bundledRootPath = bundledRoot.toPath()
-        val collected = mutableListOf<ManagedWordlist>()
+        val perPack = LinkedHashMap<String, MutableList<ManagedWordlist>>()
+        var totalCollected = 0
 
         runCatching {
+            Files.newDirectoryStream(bundledRootPath).use { rootStream ->
+                val topLevelEntries = rootStream.toList().sortedBy { it.fileName?.toString()?.lowercase().orEmpty() }
+                for (entry in topLevelEntries) {
+                    if (totalCollected >= MAX_BUNDLED_WORDLISTS) break
+                    if (Files.isSymbolicLink(entry)) continue
+
+                    if (Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) {
+                        val fileName = entry.fileName?.toString() ?: continue
+                        val size = runCatching { Files.size(entry) }.getOrDefault(0L)
+                        if (!isAllowedBundledWordlistFile(fileName, size, inDedicatedWordlistsDir = false)) {
+                            continue
+                        }
+                        val packId = DEFAULT_BUNDLED_PACK_ID
+                        val packName = resolvePackDisplayName(packId)
+                        perPack.getOrPut(packId) { mutableListOf() }.add(
+                            ManagedWordlist(
+                                name = fileName,
+                                guestPath = "$BUNDLED_WORDLIST_GUEST_PREFIX$fileName",
+                                sizeBytes = size,
+                                isDeletable = false,
+                                isUserImported = false,
+                                packId = packId,
+                                packName = packName,
+                            )
+                        )
+                        totalCollected += 1
+                    } else if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) {
+                        val packId = entry.fileName?.toString() ?: continue
+                        if (packId.startsWith(".") || packId.lowercase() in EXCLUDED_BUNDLED_DIRS) continue
+                        val packName = resolvePackDisplayName(packId)
+                        val dedicatedDirs = findDedicatedWordlistsDirs(entry)
+                        val scanRoots = if (dedicatedDirs.isNotEmpty()) {
+                            dedicatedDirs.map { it to true }
+                        } else {
+                            listOf(entry to false)
+                        }
+                        val packBucket = perPack.getOrPut(packId) { mutableListOf() }
+                        for ((scanRoot, inDedicated) in scanRoots) {
+                            if (totalCollected >= MAX_BUNDLED_WORDLISTS) break
+                            totalCollected += walkPackRoot(
+                                bundledRootPath = bundledRootPath,
+                                scanRoot = scanRoot,
+                                packId = packId,
+                                packName = packName,
+                                inDedicatedWordlistsDir = inDedicated,
+                                remainingCapacity = MAX_BUNDLED_WORDLISTS - totalCollected,
+                                outList = packBucket,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        return perPack.entries
+            .filter { it.value.isNotEmpty() }
+            .sortedBy { resolvePackDisplayName(it.key).lowercase() }
+            .flatMap { (_, items) -> items.sortedWith(WORDLIST_DISPLAY_COMPARATOR) }
+    }
+
+    private fun findDedicatedWordlistsDirs(packDir: Path): List<Path> {
+        val dedicated = mutableListOf<Path>()
+        val directWordlists = packDir.resolve("wordlists")
+        if (!Files.isSymbolicLink(directWordlists) &&
+            Files.isDirectory(directWordlists, LinkOption.NOFOLLOW_LINKS)
+        ) {
+            dedicated.add(directWordlists)
+            return dedicated
+        }
+
+        runCatching {
+            Files.newDirectoryStream(packDir).use { stream ->
+                val subdirs = stream.toList().sortedBy { it.fileName?.toString()?.lowercase().orEmpty() }
+                for (child in subdirs) {
+                    if (Files.isSymbolicLink(child) || !Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
+                        continue
+                    }
+                    val childName = child.fileName?.toString()?.lowercase() ?: continue
+                    if (childName.startsWith(".") || childName in EXCLUDED_BUNDLED_DIRS) continue
+                    val nested = child.resolve("wordlists")
+                    if (!Files.isSymbolicLink(nested) &&
+                        Files.isDirectory(nested, LinkOption.NOFOLLOW_LINKS)
+                    ) {
+                        dedicated.add(nested)
+                    }
+                }
+            }
+        }
+        return dedicated
+    }
+
+    private fun walkPackRoot(
+        bundledRootPath: Path,
+        scanRoot: Path,
+        packId: String,
+        packName: String,
+        inDedicatedWordlistsDir: Boolean,
+        remainingCapacity: Int,
+        outList: MutableList<ManagedWordlist>,
+    ): Int {
+        if (remainingCapacity <= 0) return 0
+        var added = 0
+        runCatching {
             Files.walkFileTree(
-                bundledRootPath,
+                scanRoot,
                 object : SimpleFileVisitor<Path>() {
                     override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
-                        if (dir != bundledRootPath && attrs.isSymbolicLink) {
+                        if (added >= remainingCapacity) return FileVisitResult.TERMINATE
+                        if (dir == scanRoot) return FileVisitResult.CONTINUE
+                        if (attrs.isSymbolicLink) return FileVisitResult.SKIP_SUBTREE
+                        val dirNameLower = dir.fileName?.toString()?.lowercase() ?: return FileVisitResult.SKIP_SUBTREE
+                        if (dirNameLower.startsWith(".") || dirNameLower in EXCLUDED_BUNDLED_DIRS) {
                             return FileVisitResult.SKIP_SUBTREE
                         }
-                        return if (collected.size >= MAX_BUNDLED_WORDLISTS) {
-                            FileVisitResult.TERMINATE
-                        } else {
-                            FileVisitResult.CONTINUE
-                        }
+                        return FileVisitResult.CONTINUE
                     }
 
                     override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                        if (collected.size >= MAX_BUNDLED_WORDLISTS) {
-                            return FileVisitResult.TERMINATE
-                        }
-                        if (!attrs.isRegularFile || attrs.isSymbolicLink) {
-                            return FileVisitResult.CONTINUE
-                        }
+                        if (added >= remainingCapacity) return FileVisitResult.TERMINATE
+                        if (!attrs.isRegularFile || attrs.isSymbolicLink) return FileVisitResult.CONTINUE
                         val fileName = file.fileName?.toString() ?: return FileVisitResult.CONTINUE
-                        val ext = fileName.substringAfterLast('.', "").lowercase()
-                        if (ext !in BUNDLED_WORDLIST_EXTENSIONS) {
+                        if (!isAllowedBundledWordlistFile(fileName, attrs.size(), inDedicatedWordlistsDir)) {
                             return FileVisitResult.CONTINUE
                         }
-                        val relPath = bundledRootPath.relativize(file).toString().replace('\\', '/')
-                        collected.add(
+                        val displayRel = scanRoot.relativize(file).toString().replace('\\', '/')
+                        val fullRel = bundledRootPath.relativize(file).toString().replace('\\', '/')
+                        outList.add(
                             ManagedWordlist(
-                                name = relPath,
-                                guestPath = "$BUNDLED_WORDLIST_GUEST_PREFIX$relPath",
+                                name = displayRel,
+                                guestPath = "$BUNDLED_WORDLIST_GUEST_PREFIX$fullRel",
                                 sizeBytes = attrs.size(),
                                 isDeletable = false,
                                 isUserImported = false,
+                                packId = packId,
+                                packName = packName,
                             )
                         )
+                        added += 1
                         return FileVisitResult.CONTINUE
                     }
 
@@ -264,8 +389,7 @@ class WorkspaceFileRepository(
                 }
             )
         }
-
-        return collected.sortedBy { it.guestPath.lowercase() }
+        return added
     }
 
     private fun resolveExistingNonSymlinkSubdir(segments: List<String>): File? {
@@ -301,8 +425,141 @@ class WorkspaceFileRepository(
     companion object {
         const val USER_WORDLIST_GUEST_PREFIX: String = "/${SafeFileImporter.USER_WORDLISTS_REL}/"
         const val BUNDLED_WORDLIST_GUEST_PREFIX: String = "/usr/share/wordlists/"
-        private const val MAX_BUNDLED_WORDLISTS: Int = 200
-        private val BUNDLED_WORDLIST_EXTENSIONS = setOf("txt", "lst", "dic")
+        private const val DEFAULT_BUNDLED_PACK_ID: String = "bundled"
+        private const val MAX_BUNDLED_WORDLISTS: Int = 500
+        private val BUNDLED_WORDLIST_EXTENSIONS = setOf("txt", "lst", "dic", "wordlist")
         private val SAFE_FILE_NAME_REGEX = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+
+        private val KNOWN_PACK_DISPLAY_NAMES: Map<String, String> = mapOf(
+            "ctf-mini-wordlists" to "CTF Mini Wordlists",
+            DEFAULT_BUNDLED_PACK_ID to "Bundled Wordlists",
+        )
+
+        private val EXCLUDED_BUNDLED_DIRS: Set<String> = setOf(
+            "docs",
+            "doc",
+            "src",
+            "source",
+            "man",
+            "test",
+            "tests",
+            ".git",
+            ".github",
+            "m4",
+            "autom4te.cache",
+            "build",
+            "debian",
+            "utils",
+            "web2dic",
+        )
+
+        private val EXCLUDED_BUNDLED_FILENAME_PREFIXES: List<String> = listOf(
+            "README",
+            "LICENSE",
+            "LICENCE",
+            "COPYING",
+            "FAQ",
+            "TODO",
+            "CHANGES",
+            "CHANGELOG",
+            "INSTALL",
+            "AUTHORS",
+            "NEWS",
+            "NOTICE",
+            "PATENTS",
+            "HISTORY",
+            "VERSION",
+            "MAKEFILE",
+            "CONFIGURE",
+            "ACLOCAL",
+            "LTMAIN",
+            "CONFIG.",
+        )
+
+        private val EXCLUDED_BUNDLED_EXACT_FILENAMES: Set<String> = setOf(
+            "DEPCOMP",
+            "MISSING",
+            "INSTALL-SH",
+            "COMPILE",
+            "TEST-DRIVER",
+        )
+
+        private val EXCLUDED_BUNDLED_EXTENSIONS: Set<String> = setOf(
+            "c", "h", "cc", "cpp", "hpp", "o", "a", "so",
+            "am", "in", "m4", "sh", "bash", "py", "pl", "rb",
+            "md", "markdown", "rst", "html", "htm", "xml", "json", "yaml", "yml", "toml",
+            "ini", "cfg", "conf", "mk",
+            "1", "2", "3", "5", "7", "8",
+            "pdf", "png", "jpg", "gif",
+            "gz", "tar", "zip", "bz2", "xz",
+            "patch", "diff", "log",
+        )
+
+        private val WORDLIST_DISPLAY_COMPARATOR: Comparator<ManagedWordlist> = Comparator { a, b ->
+            val aHasSlash = '/' in a.displayName
+            val bHasSlash = '/' in b.displayName
+            if (aHasSlash != bHasSlash) {
+                if (!aHasSlash) -1 else 1
+            } else {
+                a.displayName.lowercase().compareTo(b.displayName.lowercase())
+            }
+        }
+
+        fun filterCustomWordlists(wordlists: List<ManagedWordlist>): List<ManagedWordlist> {
+            return wordlists.filter { it.isUserImported }
+        }
+
+        fun groupBundledWordlists(wordlists: List<ManagedWordlist>): List<WordlistPackGroup> {
+            val grouped = LinkedHashMap<String, MutableList<ManagedWordlist>>()
+            val packNames = HashMap<String, String>()
+            for (wl in wordlists) {
+                if (wl.isUserImported) continue
+                val packId = wl.packId ?: DEFAULT_BUNDLED_PACK_ID
+                val packName = wl.packName ?: resolvePackDisplayName(packId)
+                packNames.putIfAbsent(packId, packName)
+                grouped.getOrPut(packId) { mutableListOf() }.add(wl)
+            }
+            return grouped.entries
+                .map { (packId, items) ->
+                    WordlistPackGroup(
+                        packId = packId,
+                        packName = packNames[packId] ?: resolvePackDisplayName(packId),
+                        wordlists = items.sortedWith(WORDLIST_DISPLAY_COMPARATOR),
+                    )
+                }
+                .sortedBy { it.packName.lowercase() }
+        }
+
+        fun resolvePackDisplayName(packId: String): String {
+            KNOWN_PACK_DISPLAY_NAMES[packId]?.let { return it }
+            return packId
+                .split('-', '_')
+                .filter { it.isNotEmpty() }
+                .joinToString(" ") { part ->
+                    part.replaceFirstChar { ch ->
+                        if (ch.isLowerCase()) ch.titlecase() else ch.toString()
+                    }
+                }
+                .ifEmpty { packId }
+        }
+
+        internal fun isAllowedBundledWordlistFile(
+            fileName: String,
+            sizeBytes: Long,
+            inDedicatedWordlistsDir: Boolean,
+        ): Boolean {
+            if (fileName.isBlank() || fileName.startsWith(".")) return false
+            val upper = fileName.uppercase()
+            if (upper in EXCLUDED_BUNDLED_EXACT_FILENAMES) return false
+            if (EXCLUDED_BUNDLED_FILENAME_PREFIXES.any { upper.startsWith(it) }) return false
+
+            val dotIdx = fileName.lastIndexOf('.')
+            return if (dotIdx > 0) {
+                val ext = fileName.substring(dotIdx + 1).lowercase()
+                ext !in EXCLUDED_BUNDLED_EXTENSIONS && ext in BUNDLED_WORDLIST_EXTENSIONS
+            } else {
+                inDedicatedWordlistsDir && sizeBytes > 0L
+            }
+        }
     }
 }

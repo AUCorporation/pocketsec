@@ -193,4 +193,64 @@ class SafeFileImporterTest {
         assertFalse(repo.deleteUserWordlist("/work/wordlists/user/evil_link.txt"))
         assertTrue(outsideSecret.exists())
     }
+
+    @Test
+    fun dirbWordlistPackFiltersDocsSourceBuildFilesOrdersRootFirstAndGroupsCleanly() = runTest {
+        val rootfs = tempFolder.newFolder("rootfs-dirb-filter")
+        val dirbRoot = File(rootfs, "usr/share/wordlists/ctf-mini-wordlists/dirb-2.22")
+
+        // Non-wordlist docs, licenses, C source, and autotools build files that must be excluded.
+        File(dirbRoot, "docs/FAQ.txt").apply { parentFile?.mkdirs(); writeText("faq\n") }
+        File(dirbRoot, "docs/TODO.txt").apply { parentFile?.mkdirs(); writeText("todo\n") }
+        File(dirbRoot, "LICENSE.txt").apply { parentFile?.mkdirs(); writeText("GPL-2.0\n") }
+        File(dirbRoot, "README.txt").apply { parentFile?.mkdirs(); writeText("readme\n") }
+        File(dirbRoot, "src/dirb.c").apply { parentFile?.mkdirs(); writeText("int main(){}\n") }
+        File(dirbRoot, "Makefile.am").apply { parentFile?.mkdirs(); writeText("SUBDIRS=src\n") }
+        File(dirbRoot, "configure.in").apply { parentFile?.mkdirs(); writeText("AC_INIT\n") }
+
+        // Real wordlists inside dirb-2.22/wordlists/
+        File(dirbRoot, "wordlists/common.txt").apply { parentFile?.mkdirs(); writeText("admin\nlogin\n") }
+        File(dirbRoot, "wordlists/big.txt").apply { parentFile?.mkdirs(); writeText("alpha\nbeta\n") }
+        File(dirbRoot, "wordlists/vulns/apache.txt").apply { parentFile?.mkdirs(); writeText("server-status\n") }
+        File(dirbRoot, "wordlists/others/names.txt").apply { parentFile?.mkdirs(); writeText("alice\nbob\n") }
+
+        val repo = WorkspaceFileRepository(rootfsDir = rootfs)
+        repo.importFromStream(
+            mode = FilePickerMode.PERSISTENT_WORDLIST,
+            toolId = "ffuf",
+            rawFileName = "my-custom.txt",
+            inputStream = ByteArrayInputStream("custom1\ncustom2\n".toByteArray()),
+        )
+
+        val all = repo.refreshWordlists()
+        val custom = WorkspaceFileRepository.filterCustomWordlists(all)
+        val packs = WorkspaceFileRepository.groupBundledWordlists(all)
+
+        assertEquals(1, custom.size)
+        assertTrue(custom.single().isCustom)
+        assertEquals("my-custom.txt", custom.single().displayName)
+        assertEquals("/work/wordlists/user/my-custom.txt", custom.single().containerPath)
+
+        assertEquals(1, packs.size)
+        val ctfPack = packs.single()
+        assertEquals("ctf-mini-wordlists", ctfPack.packId)
+        assertEquals("CTF Mini Wordlists", ctfPack.packName)
+
+        // Root-level files sorted alphabetically first, followed by subfolder files alphabetically.
+        assertEquals(
+            listOf("big.txt", "common.txt", "others/names.txt", "vulns/apache.txt"),
+            ctfPack.wordlists.map { it.displayName },
+        )
+        assertEquals(
+            listOf(
+                "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/big.txt",
+                "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt",
+                "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/others/names.txt",
+                "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/vulns/apache.txt",
+            ),
+            ctfPack.wordlists.map { it.containerPath },
+        )
+        assertTrue(ctfPack.wordlists.all { !it.isCustom && it.packId == "ctf-mini-wordlists" && it.packName == "CTF Mini Wordlists" })
+        assertEquals(ctfPack.wordlists, repo.listPackWordlists("ctf-mini-wordlists"))
+    }
 }

@@ -389,7 +389,7 @@ object StorageUsageCalculator {
             for (pkg in manifest.packages) {
                 add(normalizePep503(pkg))
             }
-            add(normalizePep503(manifest.binary))
+            manifest.binary?.takeIf { it.isNotBlank() }?.let { add(normalizePep503(it)) }
             add(normalizePep503(manifest.id))
         }
 
@@ -423,17 +423,19 @@ object StorageUsageCalculator {
             }
         }
 
-        for (relBin in listOf(
-            "usr/local/bin/${manifest.binary}",
-            "usr/bin/${manifest.binary}",
-            "bin/${manifest.binary}",
-        )) {
-            val resolved = resolveConfinedRegularFile(
-                rootfsDir = rootfsDir,
-                candidate = File(rootfsDir, relBin),
-                excludeBusybox = true,
-            ) ?: continue
-            recordRegularFile(resolved.toPath(), files)
+        manifest.binary?.takeIf { it.isNotBlank() }?.let { binary ->
+            for (relBin in listOf(
+                "usr/local/bin/$binary",
+                "usr/bin/$binary",
+                "bin/$binary",
+            )) {
+                val resolved = resolveConfinedRegularFile(
+                    rootfsDir = rootfsDir,
+                    candidate = File(rootfsDir, relBin),
+                    excludeBusybox = true,
+                ) ?: continue
+                recordRegularFile(resolved.toPath(), files)
+            }
         }
 
         return files
@@ -491,11 +493,11 @@ object StorageUsageCalculator {
                         recordRegularFile(resolved.toPath(), files)
                     }
                 }
-                if (manifest != null) {
+                manifest?.binary?.takeIf { it.isNotBlank() }?.let { binary ->
                     for (relBin in listOf(
-                        "usr/local/bin/${manifest.binary}",
-                        "usr/bin/${manifest.binary}",
-                        "bin/${manifest.binary}",
+                        "usr/local/bin/$binary",
+                        "usr/bin/$binary",
+                        "bin/$binary",
                     )) {
                         val resolved = resolveConfinedRegularFile(
                             rootfsDir = rootfsDir,
@@ -516,10 +518,10 @@ object StorageUsageCalculator {
             }
 
             InstallSource.STATIC_BINARY -> {
-                if (manifest != null) {
+                manifest?.binary?.takeIf { it.isNotBlank() }?.let { binary ->
                     for (relBin in listOf(
-                        "usr/local/bin/${manifest.binary}",
-                        "usr/bin/${manifest.binary}",
+                        "usr/local/bin/$binary",
+                        "usr/bin/$binary",
                     )) {
                         val resolved = resolveConfinedRegularFile(
                             rootfsDir = rootfsDir,
@@ -763,9 +765,10 @@ object StorageUsageCalculator {
 
     private fun addConfinedBinaries(
         rootfsDir: File,
-        binary: String,
+        binary: String?,
         out: MutableMap<Path, String>,
     ) {
+        if (binary.isNullOrBlank()) return
         for (relBin in listOf(
             "usr/local/bin/$binary",
             "usr/bin/$binary",
