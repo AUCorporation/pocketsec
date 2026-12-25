@@ -150,6 +150,10 @@ class FullCatalogInjectionMatrixTest {
             payloads.addAll(NETWORK_INTERFACE_INJECTION_PAYLOADS)
         }
 
+        if (format == InputFormat.HTTP_HEADER) {
+            payloads.addAll(HTTP_HEADER_INJECTION_PAYLOADS)
+        }
+
         return payloads
     }
 
@@ -185,6 +189,7 @@ class FullCatalogInjectionMatrixTest {
                     InputFormat.FILE_PATH -> "/work/.ephemeral/test/sample.bin"
                     InputFormat.WORDLIST_PATH -> "/work/input.txt"
                     InputFormat.NETWORK_INTERFACE -> "wlan0"
+                    InputFormat.HTTP_HEADER -> "Host: FUZZ.example.com"
                     InputFormat.INTEGER -> "10"
                     InputFormat.GENERIC -> "sample"
                 }
@@ -234,6 +239,16 @@ class FullCatalogInjectionMatrixTest {
             "../eth0",
             ".wlan0",
             "interface_longer_than_15_chars",
+        )
+
+        val HTTP_HEADER_INJECTION_PAYLOADS: List<String> = listOf(
+            "Host: FUZZ.example.com\r\nX-Injected: true",
+            "Host: FUZZ.example.com\nX-Injected: true",
+            "Host: FUZZ.example.com\rX-Injected: true",
+            "MissingColonHeader",
+            "Host:   ",
+            "Invalid Header: value",
+            ": empty-name",
         )
 
         fun resolveAssetsDir(): File {

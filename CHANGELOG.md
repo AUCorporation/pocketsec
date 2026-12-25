@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **v0.2.0 Phase A — Roadmap, Obtainium Distribution Docs & License Schema Readiness:**
+  - Documented the `v0.2.0` phased milestone plan (Phases A–D) and `ROOT`/`HIGH` tagging policy in `docs/ROADMAP.md`.
+  - Added an **Install & Auto-Update via Obtainium** section in `README.md` with a verified one-click import redirect (`apkFilterRegEx: pocketsec-v.*-arm64\.apk`) preserving PocketSec's `INTERNET`-only permission model, plus manual GitHub Releases `SHA256SUMS.txt` verification steps.
+  - Added optional `legal.license_notes` to `schemas/module.schema.json`, `scripts/validate_catalog.py`, and `ModuleLegal` for upcoming Phase B/C module notices (e.g., Nikto database terms), confirming all required SPDX identifiers (`AGPL-3.0-only`, `BSD-3-Clause`, `GPL-2.0-only`, `GPL-2.0-or-later`, `GPL-3.0-or-later`, `MIT`) are allowlisted.
+- **Existing Tool Enhancements (`netcat`, `john`, `ffuf`):**
+  - **Netcat:** Added optional Force IPv4 (`-4`, `force_ipv4`) toggle and guide notes to avoid IPv6 fallback errors on IPv4-only mobile networks.
+  - **John the Ripper:** Added optional Wordlist Mangling Rules (`--rules`, `enable_rules`, marked `resource_impact: "high"`) with schema-driven `requires_params: ["wordlist"]` enforcement and symmetric `conflicts_with` against `--incremental` and `--show`.
+  - **ffuf:** Added optional Custom HTTP Header (`-H`, `custom_header`, `input_format: "http_header"`) with CRLF/header-injection rejection in `InputValidator`, `FUZZ` placeholder validation across `url` or `custom_header` in `SafeCommandBuilder`, a **VHost Discovery** preset, and updated `-H`/`-fs` guide examples.
+
 ## [0.1.7] - 2026-12-25
 
 ### Added

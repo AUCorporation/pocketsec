@@ -1115,6 +1115,272 @@ class SafeCommandBuilderTest {
         }
     }
 
+    @Test
+    fun netcatForceIpv4FlagWorksInConnectAndListenModes() {
+        val netcatManifest = repository.loadManifest("netcat")
+        val tcpCheckPreset = netcatManifest.presets.first { it.id == "tcp_port_check" }
+        val listenerPreset = netcatManifest.presets.first { it.id == "listener_4444" }
+
+        val connectArgv = SafeCommandBuilder.buildFromPreset(
+            manifest = netcatManifest,
+            preset = tcpCheckPreset,
+            overrides = mapOf("target" to "scanme.nmap.org", "force_ipv4" to true),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(
+            listOf("nc", "-z", "-v", "-4", "-w", "3", "scanme.nmap.org", "80"),
+            connectArgv,
+        )
+
+        val listenArgv = SafeCommandBuilder.buildFromPreset(
+            manifest = netcatManifest,
+            preset = listenerPreset,
+            overrides = mapOf("force_ipv4" to true),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(
+            listOf("nc", "-l", "-v", "-4", "4444"),
+            listenArgv,
+        )
+    }
+
+    @Test
+    fun johnEnableRulesRequiresWordlistAndConflictsWithIncrementalAndShow() {
+        val johnManifest = repository.loadManifest("john")
+        val hashFile = "/work/.ephemeral/john/md5.txt"
+        val wordlist = "/work/wordlists/user/10k-most-common.txt"
+
+        val argv = SafeCommandBuilder.build(
+            manifest = johnManifest,
+            values = mapOf(
+                "hash_file" to hashFile,
+                "wordlist" to wordlist,
+                "enable_rules" to true,
+                "format" to "Raw-MD5",
+            ),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(
+            listOf(
+                "john",
+                "--wordlist=/work/wordlists/user/10k-most-common.txt",
+                "--rules",
+                "--format=Raw-MD5",
+                "/work/.ephemeral/john/md5.txt",
+            ),
+            argv,
+        )
+
+        // --rules without wordlist must throw MissingRequiredParameterException for wordlist.
+        val missingEx = assertThrows(CommandBuildException.MissingRequiredParameterException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = johnManifest,
+                values = mapOf(
+                    "hash_file" to hashFile,
+                    "enable_rules" to true,
+                ),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+        assertEquals("wordlist", missingEx.parameterId)
+        assertTrue(missingEx.message?.contains("Wordlist") == true)
+
+        // --rules conflicts with --incremental and --show.
+        assertThrows(CommandBuildException.ConflictingParametersException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = johnManifest,
+                values = mapOf(
+                    "hash_file" to hashFile,
+                    "wordlist" to wordlist,
+                    "enable_rules" to true,
+                    "incremental" to true,
+                ),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+        assertThrows(CommandBuildException.ConflictingParametersException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = johnManifest,
+                values = mapOf(
+                    "hash_file" to hashFile,
+                    "enable_rules" to true,
+                    "show_cracked" to true,
+                ),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+
+        // Invalid requires_params manifest definitions must throw InvalidManifestException.
+        val baseManifest = ToolManifest(
+            id = "req-params-demo",
+            name = "RequiresParams Demo",
+            category = ModuleCategory.PASSWORD,
+            binary = "demo",
+            installSource = InstallSource.ALPINE_APK,
+            estimatedSizeMb = 1.0,
+            guidePath = "guides/demo.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+        assertThrows(CommandBuildException.InvalidManifestException::class.java) {
+            SafeCommandBuilder.build(
+                baseManifest.copy(
+                    parameters = listOf(
+                        ToolParameter(
+                            id = "a",
+                            label = "A",
+                            flag = "-a",
+                            type = ParameterType.TOGGLE,
+                            requiresParams = listOf("a"),
+                        ),
+                    ),
+                ),
+                mapOf("a" to true),
+                ExecutionMode.PROOT,
+            )
+        }
+        assertThrows(CommandBuildException.InvalidManifestException::class.java) {
+            SafeCommandBuilder.build(
+                baseManifest.copy(
+                    parameters = listOf(
+                        ToolParameter(
+                            id = "a",
+                            label = "A",
+                            flag = "-a",
+                            type = ParameterType.TOGGLE,
+                            requiresParams = listOf("unknown_param"),
+                        ),
+                    ),
+                ),
+                mapOf("a" to true),
+                ExecutionMode.PROOT,
+            )
+        }
+        assertThrows(CommandBuildException.InvalidManifestException::class.java) {
+            SafeCommandBuilder.build(
+                baseManifest.copy(
+                    parameters = listOf(
+                        ToolParameter(id = "b", label = "B", flag = "-b", type = ParameterType.TOGGLE),
+                        ToolParameter(
+                            id = "a",
+                            label = "A",
+                            flag = "-a",
+                            type = ParameterType.TOGGLE,
+                            requiresParams = listOf("b"),
+                            conflictsWith = listOf("b"),
+                        ),
+                    ),
+                ),
+                mapOf("a" to true, "b" to true),
+                ExecutionMode.PROOT,
+            )
+        }
+    }
+
+    @Test
+    fun ffufVhostDiscoveryAllowsFuzzInCustomHeaderAndRejectsMissingFuzzAndCrlfInjection() {
+        val ffufManifest = repository.loadManifest("ffuf")
+        val defaultWordlist = "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt"
+
+        // Preset vhost_discovery puts FUZZ in Host header rather than URL.
+        val vhostPreset = ffufManifest.presets.first { it.id == "vhost_discovery" }
+        val presetArgv = SafeCommandBuilder.buildFromPreset(
+            manifest = ffufManifest,
+            preset = vhostPreset,
+            overrides = emptyMap(),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(
+            listOf(
+                "ffuf",
+                "-u",
+                "https://example.com",
+                "-H",
+                "Host: FUZZ.example.com",
+                "-w",
+                defaultWordlist,
+                "-t",
+                "20",
+            ),
+            presetArgv,
+        )
+
+        // Standard directory scan with non-FUZZ Authorization header succeeds.
+        val dirScanWithAuth = SafeCommandBuilder.build(
+            manifest = ffufManifest,
+            values = mapOf(
+                "url" to "http://10.10.10.10/FUZZ",
+                "custom_header" to "Authorization: Bearer token123",
+                "wordlist" to defaultWordlist,
+            ),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(
+            listOf(
+                "ffuf",
+                "-u",
+                "http://10.10.10.10/FUZZ",
+                "-H",
+                "Authorization: Bearer token123",
+                "-w",
+                defaultWordlist,
+            ),
+            dirScanWithAuth,
+        )
+
+        // Missing FUZZ in both URL and custom_header must be rejected.
+        assertThrows(CommandBuildException.InvalidInputException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = ffufManifest,
+                values = mapOf(
+                    "url" to "https://example.com",
+                    "custom_header" to "Authorization: Bearer token123",
+                    "wordlist" to defaultWordlist,
+                ),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+        assertThrows(CommandBuildException.InvalidInputException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = ffufManifest,
+                values = mapOf(
+                    "url" to "https://example.com/admin",
+                    "wordlist" to defaultWordlist,
+                ),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+
+        // CRLF, LF, NUL, shell metachars, missing colon, bad header name, and blank header value must fail.
+        val invalidHeaders = listOf(
+            "Host: FUZZ.example.com\r\nX-Injected: evil",
+            "Host: FUZZ.example.com\nX-Injected: evil",
+            "Host: FUZZ.example.com\u0000evil",
+            "Host: FUZZ.example.com; id",
+            "MissingColonHeader",
+            ": no-header-name",
+            "Host:   ",
+            "Bad Header: FUZZ.example.com",
+            "-H: FUZZ.example.com",
+        )
+        for (badHeader in invalidHeaders) {
+            assertThrows(
+                "Expected invalid HTTP header '$badHeader' to be rejected",
+                CommandBuildException.InvalidInputException::class.java,
+            ) {
+                SafeCommandBuilder.build(
+                    manifest = ffufManifest,
+                    values = mapOf(
+                        "url" to "http://10.10.10.10/FUZZ",
+                        "custom_header" to badHeader,
+                        "wordlist" to defaultWordlist,
+                    ),
+                    executionMode = ExecutionMode.PROOT,
+                )
+            }
+        }
+    }
+
     private class FileAssetReader(private val rootDir: File) : AssetReader {
         override fun readText(assetPath: String): String {
             return File(rootDir, assetPath).readText(Charsets.UTF_8)

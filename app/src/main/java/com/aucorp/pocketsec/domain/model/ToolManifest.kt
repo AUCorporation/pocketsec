@@ -40,6 +40,9 @@ enum class InputFormat {
     @SerialName("network_interface")
     NETWORK_INTERFACE,
 
+    @SerialName("http_header")
+    HTTP_HEADER,
+
     @SerialName("integer")
     INTEGER,
 
@@ -179,6 +182,8 @@ data class ToolParameter(
     val resourceImpact: ResourceImpact = ResourceImpact.NORMAL,
     @SerialName("warning_text")
     val warningText: String? = null,
+    @SerialName("requires_params")
+    val requiresParams: List<String> = emptyList(),
     @SerialName("conflicts_with")
     val conflictsWith: List<String> = emptyList(),
     val description: String? = null,
@@ -239,6 +244,8 @@ data class ModuleLegal(
     val licenseUrl: String,
     val distribution: LegalDistribution,
     val attribution: String? = null,
+    @SerialName("license_notes")
+    val licenseNotes: String? = null,
 )
 
 /**

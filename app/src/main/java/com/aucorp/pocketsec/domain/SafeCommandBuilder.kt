@@ -155,6 +155,25 @@ object SafeCommandBuilder {
                     }
                 }
             }
+            if (parameter.requiresParams.isNotEmpty()) {
+                for (reqId in parameter.requiresParams) {
+                    if (reqId == parameter.id) {
+                        throw CommandBuildException.InvalidManifestException(
+                            "Parameter '${parameter.id}' in manifest '${manifest.id}' cannot reference itself in requires_params."
+                        )
+                    }
+                    if (reqId !in parametersById) {
+                        throw CommandBuildException.InvalidManifestException(
+                            "Parameter '${parameter.id}' in manifest '${manifest.id}' references unknown parameter '$reqId' in requires_params."
+                        )
+                    }
+                    if (reqId in parameter.conflictsWith) {
+                        throw CommandBuildException.InvalidManifestException(
+                            "Parameter '${parameter.id}' in manifest '${manifest.id}' cannot both require and conflict with '$reqId'."
+                        )
+                    }
+                }
+            }
         }
 
         for (providedKey in values.keys) {
@@ -241,9 +260,24 @@ object SafeCommandBuilder {
             }
         }
 
+        // 3b. Enforce active parameter dependencies (requires_params).
+        for (parameter in manifest.parameters) {
+            if (parameter.id !in activeValues || parameter.requiresParams.isEmpty()) continue
+            for (reqId in parameter.requiresParams) {
+                if (reqId !in activeValues) {
+                    val reqLabel = parametersById[reqId]?.label ?: reqId
+                    throw CommandBuildException.MissingRequiredParameterException(
+                        parameterId = reqId,
+                        customMessage = "'${parameter.label}' requires '$reqLabel' to be provided.",
+                    )
+                }
+            }
+        }
+
         // 4. Validate each active parameter and assemble flags before positional arguments.
         val flagArgs = mutableListOf<String>()
         val positionalArgs = mutableListOf<IndexedPositionalArg>()
+        val validatedValues = HashMap<String, String>()
 
         for ((index, parameter) in manifest.parameters.withIndex()) {
             val activeValue = activeValues[parameter.id] ?: continue
@@ -276,6 +310,7 @@ object SafeCommandBuilder {
                             "Selected option contains forbidden characters."
                         )
                     }
+                    validatedValues[parameter.id] = selected
                     when {
                         flag != null -> appendFlagValue(flagArgs, flag, selected, parameter.valueSeparator)
                         parameter.position == null && selected.startsWith("-") -> flagArgs.add(selected)
@@ -299,6 +334,7 @@ object SafeCommandBuilder {
                             result.reason
                         )
                     }
+                    validatedValues[parameter.id] = validated
                     if (flag != null) {
                         appendFlagValue(flagArgs, flag, validated, parameter.valueSeparator)
                     } else {
@@ -311,6 +347,18 @@ object SafeCommandBuilder {
                         )
                     }
                 }
+            }
+        }
+
+        // Tool-specific semantic invariant: ffuf requires FUZZ in either Target URL or Custom HTTP Header.
+        if (manifest.id == "ffuf") {
+            val urlValue = validatedValues["url"].orEmpty()
+            val headerValue = validatedValues["custom_header"].orEmpty()
+            if (!urlValue.contains("FUZZ") && !headerValue.contains("FUZZ")) {
+                throw CommandBuildException.InvalidInputException(
+                    parameterId = "url",
+                    reason = "ffuf requires the FUZZ placeholder in either Target URL or Custom HTTP Header (e.g., Host: FUZZ.example.com).",
+                )
             }
         }
 

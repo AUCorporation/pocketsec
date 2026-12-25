@@ -219,6 +219,7 @@ class CatalogRepositoryTest {
                     InputFormat.FILE_PATH -> "/work/.ephemeral/test/sample.bin"
                     InputFormat.WORDLIST_PATH -> "/work/input.txt"
                     InputFormat.NETWORK_INTERFACE -> "wlan0"
+                    InputFormat.HTTP_HEADER -> "Host: FUZZ.example.com"
                     InputFormat.INTEGER -> 10
                     InputFormat.GENERIC -> "sample"
                 }

@@ -511,6 +511,104 @@ class ToolFormStateReducerTest {
         assertEquals(false, state.values["incremental"])
     }
 
+    @Test
+    fun johnEnableRulesShowsHighImpactWarningRequiresWordlistAndConflictsWithModes() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val johnManifest = repository.loadManifest("john")
+
+        // On low-RAM devices, enable_rules populates activeHighImpactWarnings with low-RAM advisory.
+        var state = reducer.initialState(johnManifest, ExecutionMode.PROOT, isLowRamDevice = true)
+        state = reducer.onTextChanged(state, "hash_file", "/work/.ephemeral/john/md5.txt").state
+        state = reducer.onToggleChanged(state, "enable_rules", true).state
+
+        val warning = state.activeHighImpactWarnings["enable_rules"]
+        assertTrue(warning != null)
+        assertEquals(true, warning?.includeLowRamAdvisory)
+        assertTrue(state.preview is CommandPreview.Invalid)
+
+        // Adding wordlist makes the command Ready and matches SafeCommandBuilder 1:1.
+        state = reducer.onTextChanged(state, "wordlist", "/work/wordlists/user/10k-most-common.txt").state
+        val preview = state.preview as CommandPreview.Ready
+        assertEquals(
+            SafeCommandBuilder.build(johnManifest, state.values, ExecutionMode.PROOT),
+            preview.argv,
+        )
+        assertEquals(
+            listOf(
+                "john",
+                "--wordlist=/work/wordlists/user/10k-most-common.txt",
+                "--rules",
+                "/work/.ephemeral/john/md5.txt",
+            ),
+            preview.argv,
+        )
+
+        // Symmetric conflict: enabling incremental clears enable_rules.
+        state = reducer.onToggleChanged(state, "incremental", true).state
+        assertEquals(false, state.values["enable_rules"])
+
+        // Re-enable rules + wordlist, then enabling show_cracked clears enable_rules.
+        state = reducer.onTextChanged(state, "wordlist", "/work/wordlists/user/10k-most-common.txt").state
+        state = reducer.onToggleChanged(state, "enable_rules", true).state
+        assertEquals(true, state.values["enable_rules"])
+        state = reducer.onToggleChanged(state, "show_cracked", true).state
+        assertEquals(false, state.values["enable_rules"])
+    }
+
+    @Test
+    fun ffufVhostDiscoveryPresetPreviewMatchesSafeCommandBuilderAndRejectsMissingFuzz() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val ffufManifest = repository.loadManifest("ffuf")
+        val preset = ffufManifest.presets.first { it.id == "vhost_discovery" }
+
+        var state = reducer.initialState(ffufManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        state = reducer.onApplyPreset(state, preset).state
+
+        val preview = state.preview as CommandPreview.Ready
+        assertEquals(
+            SafeCommandBuilder.build(ffufManifest, state.values, ExecutionMode.PROOT),
+            preview.argv,
+        )
+        assertEquals(
+            listOf(
+                "ffuf",
+                "-u", "https://example.com",
+                "-H", "Host: FUZZ.example.com",
+                "-w", "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt",
+                "-t", "20",
+            ),
+            preview.argv,
+        )
+        assertEquals(
+            "ffuf -u https://example.com -H 'Host: FUZZ.example.com' -w /usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt -t 20",
+            preview.displayCommand,
+        )
+
+        // Removing custom_header leaves url without FUZZ anywhere -> Invalid preview.
+        state = reducer.onTextChanged(state, "custom_header", "").state
+        assertTrue(state.preview is CommandPreview.Invalid)
+    }
+
+    @Test
+    fun netcatForceIpv4TogglePreviewMatchesSafeCommandBuilder() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val netcatManifest = repository.loadManifest("netcat")
+
+        var state = reducer.initialState(netcatManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        state = reducer.onTextChanged(state, "target", "scanme.nmap.org").state
+        state = reducer.onTextChanged(state, "port", "80").state
+        state = reducer.onToggleChanged(state, "zero_io", true).state
+        state = reducer.onToggleChanged(state, "force_ipv4", true).state
+
+        val preview = state.preview as CommandPreview.Ready
+        assertEquals(
+            SafeCommandBuilder.build(netcatManifest, state.values, ExecutionMode.PROOT),
+            preview.argv,
+        )
+        assertTrue("-4" in preview.argv)
+        assertEquals("nc -z -4 scanme.nmap.org 80", preview.displayCommand)
+    }
+
     private fun resolveAssetsDir(): File {
         val candidates = listOf(
             File("src/main/assets"),

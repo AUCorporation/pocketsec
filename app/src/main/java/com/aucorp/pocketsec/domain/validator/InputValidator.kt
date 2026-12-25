@@ -32,6 +32,7 @@ object InputValidator {
     private val SIGNED_INT_REGEX = Regex("^-?[0-9]+$")
     private val WORDLIST_ALLOWED_CHARS_REGEX = Regex("^[a-zA-Z0-9._/-]+$")
     private val NETWORK_INTERFACE_REGEX = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,14}$")
+    private val HTTP_HEADER_NAME_REGEX = Regex("^[A-Za-z][A-Za-z0-9-]{0,63}$")
 
     private val ALLOWED_WORDLIST_PREFIXES: List<String> = listOf(
         "/usr/share/wordlists/",
@@ -72,6 +73,7 @@ object InputValidator {
             parameter.id.contains("wordlist") -> InputFormat.WORDLIST_PATH
             parameter.id.contains("file") -> InputFormat.FILE_PATH
             parameter.id.contains("interface") -> InputFormat.NETWORK_INTERFACE
+            parameter.id.contains("header") -> InputFormat.HTTP_HEADER
             else -> InputFormat.GENERIC
         }
     }
@@ -104,6 +106,7 @@ object InputValidator {
             InputFormat.FILE_PATH -> validateFilePath(value)
             InputFormat.WORDLIST_PATH -> validateWordlistPath(value)
             InputFormat.NETWORK_INTERFACE -> validateNetworkInterface(value)
+            InputFormat.HTTP_HEADER -> validateHttpHeader(value)
             InputFormat.INTEGER -> validateInteger(value, allowLeadingDash)
             InputFormat.GENERIC -> ValidationResult.Valid(value)
         }
@@ -259,6 +262,34 @@ object InputValidator {
             )
         }
         return ValidationResult.Valid(value)
+    }
+
+    private fun validateHttpHeader(value: String): ValidationResult {
+        if (containsForbiddenCharacters(value, allowAmpersand = false)) {
+            return ValidationResult.Invalid(
+                "HTTP header contains forbidden control characters or shell metacharacters."
+            )
+        }
+        val trimmed = value.trim()
+        val colonIndex = trimmed.indexOf(':')
+        if (colonIndex <= 0) {
+            return ValidationResult.Invalid(
+                "HTTP header must follow 'Header-Name: value' format."
+            )
+        }
+        val headerName = trimmed.substring(0, colonIndex)
+        if (!HTTP_HEADER_NAME_REGEX.matches(headerName)) {
+            return ValidationResult.Invalid(
+                "Invalid HTTP header name '$headerName' (must match ^[A-Za-z][A-Za-z0-9-]{0,63}$)."
+            )
+        }
+        val headerValue = trimmed.substring(colonIndex + 1).trim()
+        if (headerValue.isEmpty()) {
+            return ValidationResult.Invalid(
+                "HTTP header value after ':' must not be blank."
+            )
+        }
+        return ValidationResult.Valid(trimmed)
     }
 
     private fun validateInteger(value: String, allowNegative: Boolean): ValidationResult {
