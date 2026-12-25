@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-25
+
 ### Added
 - **Non-Executable Resource Pack Support (`module_type: "resource"`):**
   - Extended `schemas/module.schema.json`, `scripts/validate_catalog.py`, `ToolManifest`, `CatalogIndexEntry`, and `SafeCommandBuilder` with backward-compatible `module_type` (`"tool"` default, `"resource"` for non-executable data/wordlist packs), rejecting accidental CLI execution of resource packs and allowing `binary` omission with empty `parameters`/`presets`.
@@ -18,6 +20,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Bundled Wordlist Filtering & Build Artifact Pruning:**
   - Updated `WorkspaceFileRepository` to strictly exclude documentation, license, and source/build directories/files (`docs/`, `src/`, `FAQ.txt`, `TODO.txt`, `LICENSE.txt`, `README.txt`, `Makefile*`, `*.c`, etc.) at scan time (immediately cleaning existing installs without reinstalling), detect `wordlists/` subdirectories inside packs like `dirb-2.22`, strip noisy path prefixes into clean `displayName` values, and sort root-level lists alphabetically ahead of subfolders.
   - Updated `ModulePackageManager.installWordlistPack` to prune C source and autotools build artifacts inside staging while preserving `wordlists/` and `LICENSE*`/`COPYING*` files on disk for GPL-2.0 compliance.
+
+### Changed
+- Bumped Android `versionCode` to `8` and `versionName` to `"0.1.7"`.
 
 ## [0.1.6] - 2026-12-25
 
