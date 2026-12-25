@@ -31,30 +31,39 @@
 
 ---
 
-## v0.2.0 Milestone — Expanded Toolkit & Field Ergonomics
+## v0.2.0 Milestone — Expanded Toolkit & Field Ergonomics (Completed)
 
 ### Cross-Cutting Tagging Policy (Enforced Across All v0.2.0 Modules)
 - **`requires_root: true` (`ROOT` badge):** Does **not** block non-root devices from opening or running a tool. PocketSec's built-in root detection greys out and disables only the specific root-only parameters while keeping non-root parameters fully usable (matching `nmap`'s `-sS`/`-O` vs. `-sT` behavior).
 - **`resource_impact: "high"` (`HIGH` badge):** Applied to CPU-, RAM-, or bandwidth-intensive modules and parameters so users on 3–4 GB RAM devices receive clear inline warnings and Low-RAM advisories.
 
-### Phase A: Foundation, License Readiness, Obtainium Docs & Existing Tool Enhancements
-- License schema & CI readiness for upcoming Phase B/C licenses (`AGPL-3.0-only`, `BSD-3-Clause`, `GPL-2.0-only`, `GPL-2.0-or-later`, `GPL-3.0-or-later`, `MIT`) plus optional `legal.license_notes` for tool-specific usage notices (e.g., Nikto database terms).
+### Phase A: Foundation, License Readiness, Obtainium Docs & Existing Tool Enhancements (Completed)
+- License schema & CI readiness for Phase B/C licenses (`AGPL-3.0-only`, `BSD-3-Clause`, `GPL-2.0-only`, `GPL-2.0-or-later`, `GPL-3.0-or-later`, `MIT`) plus optional `legal.license_notes` for tool-specific usage notices (e.g., Nikto database terms).
 - Obtainium distribution documentation and verified one-click import link in `README.md` (preserving `android.permission.INTERNET`-only policy without `REQUEST_INSTALL_PACKAGES`).
 - Enhancements to 3 existing modules:
   - `netcat`: optional Force IPv4 (`-4`) toggle to avoid IPv6 fallback noise on IPv4-only mobile networks.
   - `john`: optional Wordlist Mangling Rules (`--rules`) toggle marked `resource_impact: "high"`, enforcing wordlist-mode dependency and symmetric conflicts with `--incremental` and `--show`.
   - `ffuf`: optional Custom HTTP Header (`-H`) with CRLF injection protection, VHost `FUZZ` validation across `url` or `custom_header`, and a **VHost Discovery** preset.
 
-### Phase B: 5 New Alpine 3.21 `apk` Modules
+### Phase B: 5 New Alpine 3.21 `apk` Modules (Completed)
 - **`hydra`** (`AGPL-3.0-only`, `HIGH`): fast online login cracker for authorized labs.
 - **`nikto`** (`GPL-2.0-only` + custom Nikto DB usage notice in `legal.license_notes`, `HIGH`): web server vulnerability scanner.
 - **`aircrack-ng`** (`GPL-2.0-or-later`, `HIGH`): offline `.cap`/`.pcap` WPA/WPA2 auditing integrated with **Saved Wordlists**.
 - **`sslscan`** (`GPL-3.0-or-later`): TLS/SSL cipher suite and certificate inspector.
 - **`tcpdump`** (`BSD-3-Clause`): rootless offline `.pcap` inspection plus `requires_root: true` live interface capture (`-i`), with heavy capture options marked `HIGH`.
 
-### Phase C: 2 New SHA-256-Verified Modules
-- **`subfinder`** (`MIT`): official `linux_arm64` static binary verified via SHA-256 (`-all` marked `HIGH`).
-- **`searchsploit` (lightweight)** (`GPL-2.0-or-later`): pinned Exploit-DB `files_exploits.csv` paired with a lightweight Python stdlib search runner.
+### Phase C: 2 New SHA-256-Verified Modules (Completed)
+- **`subfinder`** (`MIT`): official `v2.17.0` `linux_arm64` / `linux_arm` static binary verified via SHA-256 (`-all` marked `HIGH`).
+- **`searchsploit` (lightweight)** (`GPL-2.0-or-later`): pinned Exploit-DB `files_exploits.csv` paired with PocketSec's lightweight pure Python 3 stdlib search runner.
 
-### Phase D: Release Gate (`v0.2.0`)
-- Explicit user approval required before bumping to `0.2.0` (`versionCode = 9`), completing sequential Low + High audits, green Android CI, and publishing the signed GitHub Release.
+### Phase D: Release Gate (`v0.2.0`, Completed)
+- Bumped to `0.2.0` (`versionCode = 9`), completed sequential Low + High audits, green Android CI across all 22 modules, and published the signed GitHub Release.
+
+---
+
+## v0.2.x Maintenance Line
+- Strictly focused on real-device bug fixes, runtime stability, CLI edge-case hardening, and usability refinements across the 22-module catalog (no major new tool additions in `0.2.x`).
+
+## v0.3.0 Planned Tool Expansion (Future Batch)
+- **`rustscan`:** High-speed port scanner, subject to static/musl `aarch64` ELF compatibility verification inside Alpine 3.21 `proot`, mobile-safe `--batch-size` / `RLIMIT_NOFILE` defaults, and standalone `-g` / `--scripts none` operation so it does not implicitly invoke `nmap` when `nmap` is not installed.
+- **`tshark`:** Deep protocol dissection complement to lightweight `tcpdump`, marked `resource_impact: "high"`, keeping rootless offline `.pcap` / `.pcapng` analysis available in `proot` mode while keeping live interface capture root-gated.
