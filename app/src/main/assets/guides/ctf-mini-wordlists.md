@@ -1,34 +1,22 @@
 # CTF Mini Wordlists
 
 ## Overview
-`ctf-mini-wordlists` bundles the compact `dirb 2.22` wordlist collection (~3.5 MB) verified via SHA-256. It is installed into `/usr/share/wordlists/ctf-mini-wordlists/` so tools like `ffuf` and `john` work immediately on low-storage Android devices.
+`CTF Mini Wordlists` is a non-executable resource pack—not a standalone CLI tool—that bundles the compact `dirb 2.22` wordlist collection (~3.5 MB, SHA-256 verified). It is installed under `/usr/share/wordlists/ctf-mini-wordlists/` and automatically exposed in the **Saved Wordlists** drawer when you configure tools such as `ffuf` and `john`.
 
-## Key Flags
-- **`-l` (Long Listing):** Shows permissions, sizes, and modification timestamps.
-- **`-h` (Human-Readable):** Displays file sizes in KB/MB alongside `-l`.
-- **`-R` (Recursive):** Lists nested subdirectories such as `vulns/` and `stress/` (**high resource impact**).
+## Included Lists
+- **`common.txt`:** Balanced ~4,600-entry directory and file list—recommended default for quick, phone-friendly scans.
+- **`small.txt`:** Compact ~950-entry list suited for slow targets, high-latency links, or recursive fuzzing.
+- **`big.txt`:** Larger ~20,000-entry list for deeper web enumeration when `common.txt` comes up empty.
+- **`vulns/apache.txt`:** Targeted paths for common Apache misconfigurations and legacy endpoints (alongside additional lists under `vulns/` and `stress/`).
 
-## Common CTF Scenarios
+## Usage Examples
+Open a supported tool in PocketSec, tap **Pick File** on its wordlist field, and choose any list from the **Saved Wordlists** drawer—no manual path typing or shell commands required.
 
-### 1. Browse Installed Lists
-Matches preset: **Browse Installed Lists** (`-l -h`)
-
-Quickly checks which wordlist files are available and their sizes.
-
-```sh
-ls -l -h /usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists
-```
-
-### 2. List All Subfolders
-Matches preset: **List All Subfolders** (`-R`)
-
-Recursively lists every file across all bundled wordlist subdirectories.
-
-```sh
-ls -R /usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists
-```
-
-## Reading the Output
-- **`common.txt`:** Balanced ~4,600-entry web directory list—recommended default for `ffuf`.
-- **`small.txt`:** Compact ~950-entry list ideal for slow targets or recursive scans.
-- **`big.txt`:** Larger ~20,000-entry list when `common.txt` does not reveal enough endpoints.
+- **Web fuzzing with `ffuf`:** Select `common.txt` (or `vulns/apache.txt` for targeted checks) to fuzz `http://10.10.10.10/FUZZ`:
+  ```sh
+  ffuf -u http://10.10.10.10/FUZZ -w /usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt
+  ```
+- **Offline hash cracking with `john`:** Select `common.txt` as the wordlist when testing lab hashes:
+  ```sh
+  john --wordlist=/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt /work/hashes.txt
+  ```

@@ -75,6 +75,11 @@ REQUIRED_GUIDE_PATTERNS = (
     ("CTF Scenarios", re.compile(r"^#{1,3}\s+.*(ctf\s+scenarios|scenarios|usage\s+examples)", re.IGNORECASE | re.MULTILINE)),
     ("Reading Output", re.compile(r"^#{1,3}\s+.*(reading\s+(the\s+)?output|output|interpreting)", re.IGNORECASE | re.MULTILINE)),
 )
+REQUIRED_RESOURCE_GUIDE_PATTERNS = (
+    ("Overview", re.compile(r"^#{1,3}\s+.*overview", re.IGNORECASE | re.MULTILINE)),
+    ("Included Lists", re.compile(r"^#{1,3}\s+.*(included\s+lists|included\s+wordlists|included\s+files)", re.IGNORECASE | re.MULTILINE)),
+    ("Usage Examples", re.compile(r"^#{1,3}\s+.*(usage|how\s+to\s+use|ctf\s+scenarios|scenarios)", re.IGNORECASE | re.MULTILINE)),
+)
 
 
 def load_json(path: Path) -> object:
@@ -226,6 +231,20 @@ def main() -> int:
 
         validate_legal_block(rel_manifest, data.get("legal"), errors)
 
+        module_type = data.get("module_type", "tool")
+        if module_type not in ("tool", "resource"):
+            errors.append(
+                f"{rel_manifest}: invalid module_type '{module_type}' (allowed: 'tool', 'resource')"
+            )
+            module_type = "tool"
+        is_resource = module_type == "resource"
+
+        binary = data.get("binary")
+        if not is_resource and (not isinstance(binary, str) or not binary.strip()):
+            errors.append(
+                f"{rel_manifest}: executable tool manifest requires a non-empty 'binary'"
+            )
+
         install_source = data.get("install_source")
         packages = data.get("packages") or []
         artifacts = data.get("artifacts") or {}
@@ -257,7 +276,8 @@ def main() -> int:
                 guide_text = resolved_guide.read_text(encoding="utf-8")
                 if len(guide_text.encode("utf-8")) > 16 * 1024:
                     errors.append(f"{rel_manifest}: guide '{guide_path}' exceeds 16 KB size budget")
-                for section_name, pattern in REQUIRED_GUIDE_PATTERNS:
+                guide_patterns = REQUIRED_RESOURCE_GUIDE_PATTERNS if is_resource else REQUIRED_GUIDE_PATTERNS
+                for section_name, pattern in guide_patterns:
                     if not pattern.search(guide_text):
                         errors.append(
                             f"{rel_manifest}: guide '{guide_path}' missing '{section_name}' heading section"
@@ -266,6 +286,10 @@ def main() -> int:
         params = data.get("parameters", [])
         param_map: dict[str, dict] = {}
         if isinstance(params, list):
+            if is_resource and len(params) > 0:
+                errors.append(
+                    f"{rel_manifest}: resource module must declare empty 'parameters' ([])"
+                )
             for param in params:
                 if isinstance(param, dict) and isinstance(param.get("id"), str):
                     pid = param["id"]
@@ -393,7 +417,12 @@ def main() -> int:
 
         presets = data.get("presets", []) or []
         if isinstance(presets, list):
-            if len(presets) < 2:
+            if is_resource:
+                if len(presets) > 0:
+                    errors.append(
+                        f"{rel_manifest}: resource module must declare empty 'presets' ([])"
+                    )
+            elif len(presets) < 2:
                 errors.append(f"{rel_manifest}: expected at least 2 CTF presets")
             seen_presets: set[str] = set()
             for preset in presets:
@@ -456,7 +485,7 @@ def main() -> int:
 
         output_tips = data.get("output_tips", []) or []
         if isinstance(output_tips, list):
-            if len(output_tips) == 0:
+            if not is_resource and len(output_tips) == 0:
                 errors.append(f"{rel_manifest}: expected at least 1 output_tips entry")
             seen_tokens: set[str] = set()
             for tip in output_tips:
@@ -517,6 +546,12 @@ def main() -> int:
                 if actual_root != expected_root:
                     errors.append(
                         f"catalog/index.json: '{entry_id}' field 'requires_root_any' ({actual_root!r}) != manifest ({expected_root!r})"
+                    )
+                expected_module_type = target_manifest.get("module_type", "tool")
+                actual_module_type = entry.get("module_type", "tool")
+                if actual_module_type != expected_module_type:
+                    errors.append(
+                        f"catalog/index.json: '{entry_id}' field 'module_type' ({actual_module_type!r}) != manifest ({expected_module_type!r})"
                     )
 
             for tool_id in sorted(manifests_by_id):

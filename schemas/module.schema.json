@@ -7,13 +7,37 @@
     "id",
     "name",
     "category",
-    "binary",
     "install_source",
     "estimated_size_mb",
     "guide_path",
     "legal",
     "parameters"
   ],
+  "if": {
+    "properties": {
+      "module_type": {
+        "const": "resource"
+      }
+    },
+    "required": [
+      "module_type"
+    ]
+  },
+  "then": {
+    "properties": {
+      "parameters": {
+        "maxItems": 0
+      },
+      "presets": {
+        "maxItems": 0
+      }
+    }
+  },
+  "else": {
+    "required": [
+      "binary"
+    ]
+  },
   "properties": {
     "id": {
       "type": "string",
@@ -25,6 +49,15 @@
     },
     "description": {
       "type": "string"
+    },
+    "module_type": {
+      "type": "string",
+      "enum": [
+        "tool",
+        "resource"
+      ],
+      "default": "tool",
+      "description": "Distinguishes executable CLI tools ('tool') from non-executable data/wordlist packages ('resource')."
     },
     "category": {
       "type": "string",

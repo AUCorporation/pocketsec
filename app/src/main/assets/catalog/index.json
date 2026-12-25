@@ -130,6 +130,7 @@
     {
       "id": "ctf-mini-wordlists",
       "name": "CTF Mini Wordlists",
+      "module_type": "resource",
       "category": "wordlist",
       "description": "Compact dirb 2.22 wordlist collection (~3.5 MB) for web directory and CTF fuzzing.",
       "estimated_size_mb": 3.5,
