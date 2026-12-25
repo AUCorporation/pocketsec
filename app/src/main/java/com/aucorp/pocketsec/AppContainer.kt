@@ -52,6 +52,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Typed runtime operation outcome identifiers emitted by [AppContainer.operationMessages]
@@ -92,6 +93,7 @@ class AppContainer(appContext: Context) {
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val runtimeOperationMutex = Mutex()
+    private val runtimeMaintenanceActive = AtomicBoolean(false)
     private val busyLock = Any()
 
     val rootfsDir: File = File(context.filesDir, AlpineBootstrapManager.ROOTFS_DIR_NAME)
@@ -384,34 +386,32 @@ class AppContainer(appContext: Context) {
      * clears persisted module records, and refreshes storage state.
      */
     fun resetAlpineEnvironment() {
+        if (!runtimeMaintenanceActive.compareAndSet(false, true)) return
+
         appScope.launch {
             try {
                 runtimeOperationMutex.withLock {
                     _runtimeMaintenanceProgress.value = RuntimeMaintenanceProgress.ResettingRuntime
-                    try {
-                        terminalSessionManager.stop()
-                        val result = alpineBootstrapManager.resetEnvironment()
-                        if (result.isSuccess) {
-                            installedModulesStore.clear()
-                            _isRootfsReady.value = false
-                            _installedModuleIds.value = emptySet()
-                            _bootstrapState.value = BootstrapState.Idle
-                            workspaceFileRepository.refreshWordlists()
-                            refreshLogsAndStorageSnapshotLocked()
-                            _operationMessages.tryEmit(
-                                RuntimeOperationEvent(RuntimeOperationEventType.ALPINE_RESET_DONE)
+                    terminalSessionManager.stop()
+                    val result = alpineBootstrapManager.resetEnvironment()
+                    if (result.isSuccess) {
+                        installedModulesStore.clear()
+                        _isRootfsReady.value = false
+                        _installedModuleIds.value = emptySet()
+                        _bootstrapState.value = BootstrapState.Idle
+                        workspaceFileRepository.refreshWordlists()
+                        refreshLogsAndStorageSnapshotLocked()
+                        _operationMessages.tryEmit(
+                            RuntimeOperationEvent(RuntimeOperationEventType.ALPINE_RESET_DONE)
+                        )
+                    } else {
+                        val detail = result.exceptionOrNull()?.message ?: "Reset failed"
+                        _operationMessages.tryEmit(
+                            RuntimeOperationEvent(
+                                type = RuntimeOperationEventType.ALPINE_RESET_FAILED,
+                                detail = detail,
                             )
-                        } else {
-                            val detail = result.exceptionOrNull()?.message ?: "Reset failed"
-                            _operationMessages.tryEmit(
-                                RuntimeOperationEvent(
-                                    type = RuntimeOperationEventType.ALPINE_RESET_FAILED,
-                                    detail = detail,
-                                )
-                            )
-                        }
-                    } finally {
-                        _runtimeMaintenanceProgress.value = RuntimeMaintenanceProgress.Idle
+                        )
                     }
                 }
             } catch (ce: CancellationException) {
@@ -423,6 +423,9 @@ class AppContainer(appContext: Context) {
                         detail = e.message ?: e::class.java.simpleName,
                     )
                 )
+            } finally {
+                _runtimeMaintenanceProgress.value = RuntimeMaintenanceProgress.Idle
+                runtimeMaintenanceActive.set(false)
             }
         }
     }
@@ -435,19 +438,11 @@ class AppContainer(appContext: Context) {
         forceReinstall: Boolean = false,
         reinstallInstalledModules: Boolean = false,
     ) {
-        val current = _bootstrapState.value
-        val inProgress = current is BootstrapState.Downloading ||
-            current is BootstrapState.Verifying ||
-            current is BootstrapState.Extracting ||
-            current is BootstrapState.Configuring ||
-            _runtimeMaintenanceProgress.value !is RuntimeMaintenanceProgress.Idle
-        if (!forceReinstall && inProgress) {
-            return
-        }
+        if (!runtimeMaintenanceActive.compareAndSet(false, true)) return
 
         appScope.launch {
-            runtimeOperationMutex.withLock {
-                try {
+            try {
+                runtimeOperationMutex.withLock {
                     val outcome = alpineRuntimeCoordinator.runBootstrapOrReinstall(
                         androidAbi = deviceAbi,
                         forceReinstall = forceReinstall,
@@ -501,20 +496,22 @@ class AppContainer(appContext: Context) {
                             )
                         }
                     }
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (e: Exception) {
-                    val detail = e.message ?: e::class.java.simpleName
-                    _bootstrapState.value = BootstrapState.Failed(detail, e)
-                    _isRootfsReady.value = alpineBootstrapManager.isBootstrapped()
-                    _runtimeMaintenanceProgress.value = RuntimeMaintenanceProgress.Idle
-                    _operationMessages.tryEmit(
-                        RuntimeOperationEvent(
-                            type = RuntimeOperationEventType.BOOTSTRAP_FAILED,
-                            detail = detail,
-                        )
-                    )
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                val detail = e.message ?: e::class.java.simpleName
+                _bootstrapState.value = BootstrapState.Failed(detail, e)
+                _isRootfsReady.value = alpineBootstrapManager.isBootstrapped()
+                _operationMessages.tryEmit(
+                    RuntimeOperationEvent(
+                        type = RuntimeOperationEventType.BOOTSTRAP_FAILED,
+                        detail = detail,
+                    )
+                )
+            } finally {
+                _runtimeMaintenanceProgress.value = RuntimeMaintenanceProgress.Idle
+                runtimeMaintenanceActive.set(false)
             }
         }
     }

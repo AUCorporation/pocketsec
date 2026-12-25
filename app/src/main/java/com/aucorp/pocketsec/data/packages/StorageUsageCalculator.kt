@@ -742,6 +742,7 @@ object StorageUsageCalculator {
         outFiles: MutableMap<Path, Long>,
         excludeBusybox: Boolean,
     ) {
+        val canonicalRootfs = runCatching { rootfsDir.toPath().toRealPath() }.getOrNull() ?: return
         for (rawPath in installedPaths) {
             val file = File(rawPath)
             val nioPath = file.toPath()
@@ -749,10 +750,13 @@ object StorageUsageCalculator {
                 val resolved = resolveConfinedRegularFile(rootfsDir, file, excludeBusybox) ?: continue
                 recordRegularFile(resolved.toPath(), outFiles)
             } else if (Files.isDirectory(nioPath, LinkOption.NOFOLLOW_LINKS)) {
-                collectRegularFilesUnder(file, outFiles)
+                val realDir = runCatching { nioPath.toRealPath() }.getOrNull() ?: continue
+                if (realDir.startsWith(canonicalRootfs)) {
+                    collectRegularFilesUnder(realDir.toFile(), outFiles)
+                }
             } else if (Files.isRegularFile(nioPath, LinkOption.NOFOLLOW_LINKS)) {
-                if (excludeBusybox && nioPath.fileName?.toString() == "busybox") continue
-                recordRegularFile(nioPath, outFiles)
+                val resolved = resolveConfinedRegularFile(rootfsDir, file, excludeBusybox) ?: continue
+                recordRegularFile(resolved.toPath(), outFiles)
             }
         }
     }
