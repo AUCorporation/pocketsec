@@ -25,6 +25,9 @@ enum class InputFormat {
     @SerialName("ip_or_host")
     IP_OR_HOST,
 
+    @SerialName("host_or_host_port")
+    HOST_OR_HOST_PORT,
+
     @SerialName("port_range")
     PORT_RANGE,
 
@@ -42,6 +45,12 @@ enum class InputFormat {
 
     @SerialName("http_header")
     HTTP_HEADER,
+
+    @SerialName("mac_address")
+    MAC_ADDRESS,
+
+    @SerialName("hydra_form")
+    HYDRA_FORM,
 
     @SerialName("integer")
     INTEGER,
@@ -281,6 +290,8 @@ data class ToolManifest(
     val estimatedSizeMb: Double,
     @SerialName("requires_root_any")
     val requiresRootAny: Boolean = false,
+    @SerialName("resource_impact")
+    val resourceImpact: ResourceImpact = ResourceImpact.NORMAL,
     @SerialName("guide_path")
     val guidePath: String,
     val legal: ModuleLegal,

@@ -197,8 +197,9 @@ object SafeCommandBuilder {
 
                 ParameterType.TEXT, ParameterType.SELECT -> {
                     val text = extractString(parameter.id, rawValue)
+                    val inferredFormat = InputValidator.inferFormat(parameter)
                     val allowAmpersand = parameter.type == ParameterType.TEXT &&
-                        InputValidator.inferFormat(parameter) == InputFormat.URL
+                        (inferredFormat == InputFormat.URL || inferredFormat == InputFormat.HYDRA_FORM)
                     if (InputValidator.containsForbiddenCharacters(text, allowAmpersand = allowAmpersand)) {
                         throw CommandBuildException.InvalidInputException(
                             parameter.id,

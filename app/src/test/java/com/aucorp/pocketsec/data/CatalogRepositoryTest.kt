@@ -6,6 +6,7 @@ import com.aucorp.pocketsec.domain.SafeCommandBuilder
 import com.aucorp.pocketsec.domain.model.InputFormat
 import com.aucorp.pocketsec.domain.model.LegalDistribution
 import com.aucorp.pocketsec.domain.model.ModuleType
+import com.aucorp.pocketsec.domain.model.ResourceImpact
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.validator.InputValidator
 import org.junit.Assert.assertEquals
@@ -33,16 +34,18 @@ class CatalogRepositoryTest {
     }
 
     @Test
-    fun loadsAll15MvpManifestsGuidesAndBuildsEveryPresetSafely() {
+    fun loadsAll20MvpManifestsGuidesAndBuildsEveryPresetSafely() {
         val index = repository.loadIndex()
         assertEquals(1, index.schemaVersion)
-        assertEquals("Expected all 15 MVP modules in index.json", 15, index.modules.size)
+        assertEquals("Expected all 20 modules in index.json", 20, index.modules.size)
 
         var totalPresetsValidated = 0
         var toolCount = 0
         var resourceCount = 0
+        val loadedById = LinkedHashMap<String, ToolManifest>(20)
         for (entry in index.modules) {
             val manifest = repository.loadManifest(entry.id)
+            loadedById[manifest.id] = manifest
             assertEquals(entry.id, manifest.id)
             assertEquals(entry.name, manifest.name)
             assertEquals(entry.category, manifest.category)
@@ -117,17 +120,30 @@ class CatalogRepositoryTest {
             }
         }
 
-        assertEquals("Expected 14 executable tools in catalog", 14, toolCount)
+        assertEquals("Expected 19 executable tools in catalog", 19, toolCount)
         assertEquals("Expected 1 non-executable resource pack in catalog", 1, resourceCount)
-        assertTrue("Expected >= 30 total presets validated across 14 tools", totalPresetsValidated >= 30)
+        assertTrue("Expected >= 40 total presets validated across 19 tools", totalPresetsValidated >= 40)
+
+        // Verify legal.license_notes and module-level resource_impact deserialization on new modules.
+        for (id in listOf("nikto", "aircrack-ng", "sslscan")) {
+            val notes = loadedById.getValue(id).legal.licenseNotes
+            assertTrue("Expected non-blank legal.license_notes on '$id'", !notes.isNullOrBlank())
+        }
+        for (id in listOf("hydra", "nikto", "aircrack-ng")) {
+            assertEquals(
+                "Expected ResourceImpact.HIGH on '$id'",
+                ResourceImpact.HIGH,
+                loadedById.getValue(id).resourceImpact,
+            )
+        }
     }
 
     @Test
-    fun loadAllManifestsReturnsAll15WithValidLegalMetadata() {
+    fun loadAllManifestsReturnsAll20WithValidLegalMetadata() {
         val index = repository.loadIndex()
         val manifests = repository.loadAllManifests()
 
-        assertEquals(15, manifests.size)
+        assertEquals(20, manifests.size)
         assertEquals(index.modules.map { it.id }, manifests.map { it.id })
 
         for (manifest in manifests) {
@@ -197,10 +213,12 @@ class CatalogRepositoryTest {
         presetKeys: Set<String>,
     ): Map<String, Any> {
         val overrides = LinkedHashMap<String, Any>()
+        val activeKeys = HashSet<String>(presetKeys)
         for (param in manifest.parameters) {
             val isRequired = param.required ||
-                (param.requiredUnless.isNotEmpty() && param.requiredUnless.none { it in presetKeys })
-            if (!isRequired || param.id in presetKeys) continue
+                (param.requiredUnless.isNotEmpty() && param.requiredUnless.none { it in activeKeys })
+            if (!isRequired || param.id in activeKeys) continue
+            if (param.conflictsWith.any { it in activeKeys }) continue
             val sampleValue: Any = when (param.id) {
                 "target", "host", "list_host" -> "10.10.10.10"
                 "url" -> if (manifest.id == "sqlmap") {
@@ -209,22 +227,26 @@ class CatalogRepositoryTest {
                     "http://10.10.10.10/FUZZ"
                 }
                 "wordlist" -> "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt"
-                "file_path", "hash_file" -> "/work/sample.bin"
+                "file_path", "hash_file", "capture_file", "read_file" -> "/work/sample.bin"
                 "directory" -> "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists"
                 "user" -> "admin"
                 else -> when (InputValidator.inferFormat(param)) {
                     InputFormat.IP_OR_HOST -> "10.10.10.10"
+                    InputFormat.HOST_OR_HOST_PORT -> "example.com:443"
                     InputFormat.PORT_RANGE -> "80,443"
                     InputFormat.URL -> "https://example.com/test?a=1&b=2"
                     InputFormat.FILE_PATH -> "/work/.ephemeral/test/sample.bin"
                     InputFormat.WORDLIST_PATH -> "/work/input.txt"
                     InputFormat.NETWORK_INTERFACE -> "wlan0"
                     InputFormat.HTTP_HEADER -> "Host: FUZZ.example.com"
+                    InputFormat.MAC_ADDRESS -> "AA:BB:CC:DD:EE:FF"
+                    InputFormat.HYDRA_FORM -> "/login:user=^USER^&pass=^PASS^:F=Invalid"
                     InputFormat.INTEGER -> 10
                     InputFormat.GENERIC -> "sample"
                 }
             }
             overrides[param.id] = sampleValue
+            activeKeys.add(param.id)
         }
         return overrides
     }

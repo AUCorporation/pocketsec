@@ -1381,6 +1381,284 @@ class SafeCommandBuilderTest {
         }
     }
 
+    @Test
+    fun hydraEnforcesMutualExclusionRequiredUnlessAndHydraFormValidation() {
+        val hydraManifest = repository.loadManifest("hydra")
+        val wordlist = "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt"
+
+        val formPreset = hydraManifest.presets.first { it.id == "http_post_form_audit" }
+        val argv = SafeCommandBuilder.buildFromPreset(
+            manifest = hydraManifest,
+            preset = formPreset,
+            overrides = mapOf("target" to "10.10.10.10"),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(
+            listOf(
+                "hydra",
+                "-l",
+                "admin",
+                "-P",
+                wordlist,
+                "-t",
+                "4",
+                "-f",
+                "-w",
+                "10",
+                "10.10.10.10",
+                "http-post-form",
+                "/login:user=^USER^&pass=^PASS^:F=Invalid",
+            ),
+            argv,
+        )
+
+        // Symmetric -l/-L and -p/-P conflicts
+        assertThrows(CommandBuildException.ConflictingParametersException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = hydraManifest,
+                values = mapOf(
+                    "username" to "admin",
+                    "username_list" to wordlist,
+                    "password" to "pass",
+                    "target" to "10.10.10.10",
+                    "service" to "ssh",
+                ),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+        assertThrows(CommandBuildException.ConflictingParametersException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = hydraManifest,
+                values = mapOf(
+                    "username" to "admin",
+                    "password" to "pass",
+                    "password_list" to wordlist,
+                    "target" to "10.10.10.10",
+                    "service" to "ssh",
+                ),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+
+        // Missing both username/username_list or both password/password_list
+        assertThrows(CommandBuildException.MissingRequiredParameterException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = hydraManifest,
+                values = mapOf(
+                    "password" to "pass",
+                    "target" to "10.10.10.10",
+                    "service" to "ssh",
+                ),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+        assertThrows(CommandBuildException.MissingRequiredParameterException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = hydraManifest,
+                values = mapOf(
+                    "username" to "admin",
+                    "target" to "10.10.10.10",
+                    "service" to "ssh",
+                ),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+
+        // Reject '&&' injection inside hydra_form service_args
+        assertThrows(CommandBuildException.InvalidInputException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = hydraManifest,
+                values = mapOf(
+                    "username" to "admin",
+                    "password" to "pass",
+                    "target" to "10.10.10.10",
+                    "service" to "http-post-form",
+                    "service_args" to "/login:user=^USER^&&id:F=Invalid",
+                ),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+    }
+
+    @Test
+    fun niktoBuildsNonInteractiveCommandWithNiktoPlBinary() {
+        val niktoManifest = repository.loadManifest("nikto")
+        assertEquals("nikto.pl", niktoManifest.binary)
+        assertEquals(true, niktoManifest.parameters.first { it.id == "no_interactive" }.defaultValue?.booleanOrNull)
+        assertEquals("no", niktoManifest.parameters.first { it.id == "ask_updates" }.defaultValue?.content)
+
+        val quickPreset = niktoManifest.presets.first { it.id == "quick_web_audit" }
+        val argv = SafeCommandBuilder.buildFromPreset(
+            manifest = niktoManifest,
+            preset = quickPreset,
+            overrides = mapOf("target" to "http://10.10.10.10"),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(
+            listOf(
+                "nikto.pl",
+                "-h",
+                "http://10.10.10.10",
+                "-maxtime",
+                "120s",
+                "-nolookup",
+                "-Tuning",
+                "123b",
+                "-nointeractive",
+                "-ask",
+                "no",
+            ),
+            argv,
+        )
+    }
+
+    @Test
+    fun aircrackNgBuildsPositionalCaptureWithMacValidation() {
+        val aircrackManifest = repository.loadManifest("aircrack-ng")
+        val wordlist = "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt"
+
+        val argv = SafeCommandBuilder.build(
+            manifest = aircrackManifest,
+            values = mapOf(
+                "capture_file" to "/work/handshake.cap",
+                "wordlist" to wordlist,
+                "bssid" to "AA:BB:CC:DD:EE:FF",
+                "cpu_threads" to 2,
+            ),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(
+            listOf(
+                "aircrack-ng",
+                "-w",
+                wordlist,
+                "-b",
+                "AA:BB:CC:DD:EE:FF",
+                "-p",
+                "2",
+                "/work/handshake.cap",
+            ),
+            argv,
+        )
+
+        for (badMac in listOf("AA-BB-CC-DD-EE-FF", "ZZ:BB:CC:DD:EE:FF", "AA:BB:CC:DD:EE")) {
+            assertThrows(
+                "Expected invalid MAC '$badMac' to be rejected",
+                CommandBuildException.InvalidInputException::class.java,
+            ) {
+                SafeCommandBuilder.build(
+                    manifest = aircrackManifest,
+                    values = mapOf(
+                        "capture_file" to "/work/handshake.cap",
+                        "bssid" to badMac,
+                    ),
+                    executionMode = ExecutionMode.PROOT,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun sslscanUsesEqualsTimeoutHostPortAndStarttlsFlags() {
+        val sslscanManifest = repository.loadManifest("sslscan")
+
+        val argv = SafeCommandBuilder.build(
+            manifest = sslscanManifest,
+            values = mapOf(
+                "target" to "example.com:8443",
+                "force_ipv4" to true,
+                "show_certificate" to true,
+                "no_colour" to true,
+                "connect_timeout" to 5,
+                "starttls" to "--starttls-smtp",
+            ),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(
+            listOf(
+                "sslscan",
+                "--ipv4",
+                "--show-certificate",
+                "--no-colour",
+                "--connect-timeout=5",
+                "--starttls-smtp",
+                "example.com:8443",
+            ),
+            argv,
+        )
+
+        // Bracketed IPv6 with port is also valid
+        val ipv6Argv = SafeCommandBuilder.build(
+            manifest = sslscanManifest,
+            values = mapOf("target" to "[2001:db8::1]:8443", "no_colour" to true),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(listOf("sslscan", "--no-colour", "[2001:db8::1]:8443"), ipv6Argv)
+
+        // Out-of-range port rejected
+        assertThrows(CommandBuildException.InvalidInputException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = sslscanManifest,
+                values = mapOf("target" to "example.com:99999"),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+    }
+
+    @Test
+    fun tcpdumpSupportsRootlessPcapEnforcesRootForLiveCaptureAndPassesBpfAsSingleArgvToken() {
+        val tcpdumpManifest = repository.loadManifest("tcpdump")
+
+        // Rootless offline PCAP inspection with BPF expression as single argv element
+        val pcapArgv = SafeCommandBuilder.build(
+            manifest = tcpdumpManifest,
+            values = mapOf(
+                "read_file" to "/work/capture.pcap",
+                "numeric_output" to true,
+                "packet_count" to 50,
+                "bpf_filter" to "tcp and port 443",
+            ),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(
+            listOf("tcpdump", "-r", "/work/capture.pcap", "-n", "-c", "50", "tcp and port 443"),
+            pcapArgv,
+        )
+
+        // Live capture (-i any) rejected in PROOT and allowed in ROOT
+        assertThrows(CommandBuildException.RootRequiredException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = tcpdumpManifest,
+                values = mapOf("interface_name" to "any", "numeric_output" to true, "packet_count" to 50),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+        val liveArgv = SafeCommandBuilder.build(
+            manifest = tcpdumpManifest,
+            values = mapOf("interface_name" to "any", "numeric_output" to true, "packet_count" to 50),
+            executionMode = ExecutionMode.ROOT,
+        )
+        assertEquals(listOf("tcpdump", "-i", "any", "-n", "-c", "50"), liveArgv)
+
+        // Combining -r and -i must throw ConflictingParametersException
+        assertThrows(CommandBuildException.ConflictingParametersException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = tcpdumpManifest,
+                values = mapOf("read_file" to "/work/capture.pcap", "interface_name" to "any"),
+                executionMode = ExecutionMode.ROOT,
+            )
+        }
+
+        // Omitting both -r and -i must throw MissingRequiredParameterException
+        assertThrows(CommandBuildException.MissingRequiredParameterException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = tcpdumpManifest,
+                values = mapOf("numeric_output" to true, "packet_count" to 50),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+    }
+
     private class FileAssetReader(private val rootDir: File) : AssetReader {
         override fun readText(assetPath: String): String {
             return File(rootDir, assetPath).readText(Charsets.UTF_8)

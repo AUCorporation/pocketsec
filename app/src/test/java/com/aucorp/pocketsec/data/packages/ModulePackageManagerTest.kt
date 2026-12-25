@@ -704,6 +704,118 @@ class ModulePackageManagerTest {
         assertFalse(manager.isInstalled("sqlmap"))
     }
 
+    @Test
+    fun storageBreakdownMeasuresAllFiveNewAlpineModulesAccuratelyWithoutDoubleCounting() {
+        val rootfsDir = tempFolder.newFolder("rootfs-5new")
+        val logsDir = tempFolder.newFolder("logs-5new")
+
+        // Base Alpine file so alpineRootfsBytes stays cleanly separated.
+        File(rootfsDir, "bin/busybox").apply { parentFile?.mkdirs(); writeBytes(ByteArray(10_000) { 0x01 }) }
+
+        // 1. hydra
+        val hydraBin = File(rootfsDir, "usr/bin/hydra").apply { parentFile?.mkdirs(); writeBytes(ByteArray(8_192) { 0x02 }) }
+        // 2. nikto (usr/bin/nikto.pl + etc/nikto/databases/db_tests + etc/nikto/plugins/nikto_core.plugin)
+        val niktoBin = File(rootfsDir, "usr/bin/nikto.pl").apply { parentFile?.mkdirs(); writeBytes(ByteArray(2_048) { 0x03 }) }
+        val niktoDb = File(rootfsDir, "etc/nikto/databases/db_tests").apply { parentFile?.mkdirs(); writeBytes(ByteArray(16_384) { 0x04 }) }
+        val niktoPlugin = File(rootfsDir, "etc/nikto/plugins/nikto_core.plugin").apply { parentFile?.mkdirs(); writeBytes(ByteArray(6_144) { 0x05 }) }
+        // 3. aircrack-ng
+        val aircrackBin = File(rootfsDir, "usr/bin/aircrack-ng").apply { parentFile?.mkdirs(); writeBytes(ByteArray(12_288) { 0x06 }) }
+        // 4. sslscan
+        val sslscanBin = File(rootfsDir, "usr/bin/sslscan").apply { parentFile?.mkdirs(); writeBytes(ByteArray(5_120) { 0x07 }) }
+        // 5. tcpdump
+        val tcpdumpBin = File(rootfsDir, "usr/bin/tcpdump").apply { parentFile?.mkdirs(); writeBytes(ByteArray(7_168) { 0x08 }) }
+
+        val apkDbFile = File(rootfsDir, "lib/apk/db/installed").apply {
+            parentFile?.mkdirs()
+            writeText(
+                """
+                P:hydra
+                F:usr/bin
+                R:hydra
+
+                P:nikto
+                F:usr/bin
+                R:nikto.pl
+                F:etc/nikto/databases
+                R:db_tests
+                F:etc/nikto/plugins
+                R:nikto_core.plugin
+
+                P:aircrack-ng
+                F:usr/bin
+                R:aircrack-ng
+
+                P:sslscan
+                F:usr/bin
+                R:sslscan
+
+                P:tcpdump
+                F:usr/bin
+                R:tcpdump
+
+                """.trimIndent(),
+                Charsets.UTF_8,
+            )
+        }
+
+        fun apkManifest(id: String, binary: String, pkg: String = id) = ToolManifest(
+            id = id,
+            name = id,
+            category = ModuleCategory.NETWORK,
+            binary = binary,
+            installSource = InstallSource.ALPINE_APK,
+            packages = listOf(pkg),
+            estimatedSizeMb = 5.0,
+            guidePath = "guides/$id.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+
+        val manifestsById = mapOf(
+            "hydra" to apkManifest("hydra", "hydra"),
+            "nikto" to apkManifest("nikto", "nikto.pl"),
+            "aircrack-ng" to apkManifest("aircrack-ng", "aircrack-ng"),
+            "sslscan" to apkManifest("sslscan", "sslscan"),
+            "tcpdump" to apkManifest("tcpdump", "tcpdump"),
+        )
+        val records = manifestsById.keys.mapIndexed { idx, id ->
+            InstalledModuleRecord(
+                moduleId = id,
+                installSource = InstallSource.ALPINE_APK,
+                installedPaths = emptyList(),
+                installedAtEpochMs = idx.toLong() + 1L,
+            )
+        }
+
+        val breakdown = StorageUsageCalculator.calculateBreakdown(
+            rootfsDir = rootfsDir,
+            logsDir = logsDir,
+            installedModules = records,
+            manifestsById = manifestsById,
+        )
+
+        val expectedHydra = hydraBin.length()
+        val expectedNikto = niktoBin.length() + niktoDb.length() + niktoPlugin.length()
+        val expectedAircrack = aircrackBin.length()
+        val expectedSslscan = sslscanBin.length()
+        val expectedTcpdump = tcpdumpBin.length()
+        val expectedModulesTotal = expectedHydra + expectedNikto + expectedAircrack + expectedSslscan + expectedTcpdump
+
+        assertEquals(expectedHydra, breakdown.perModuleBytes["hydra"])
+        assertEquals(expectedNikto, breakdown.perModuleBytes["nikto"])
+        assertEquals(expectedAircrack, breakdown.perModuleBytes["aircrack-ng"])
+        assertEquals(expectedSslscan, breakdown.perModuleBytes["sslscan"])
+        assertEquals(expectedTcpdump, breakdown.perModuleBytes["tcpdump"])
+        assertEquals(expectedModulesTotal, breakdown.installedModulesBytes)
+        assertEquals(10_000L + apkDbFile.length(), breakdown.alpineRootfsBytes)
+
+        val totalRootfsBytes = StorageUsageCalculator.calculateSizeBytes(rootfsDir)
+        assertEquals(
+            totalRootfsBytes,
+            breakdown.alpineRootfsBytes + breakdown.installedModulesBytes + breakdown.wordlistsBytes,
+        )
+    }
+
     private class RecordingBackend : ExecutionBackend {
         val executedCommands = mutableListOf<List<String>>()
         override val mode: ExecutionMode = ExecutionMode.PROOT

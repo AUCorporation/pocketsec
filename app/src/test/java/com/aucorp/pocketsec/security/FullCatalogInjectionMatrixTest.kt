@@ -35,9 +35,9 @@ class FullCatalogInjectionMatrixTest {
     }
 
     @Test
-    fun rejectsInjectionPayloadsAcrossAllTextAndNumberParametersOfAll15MvpManifests() {
+    fun rejectsInjectionPayloadsAcrossAllTextAndNumberParametersOfAll20Manifests() {
         val index = repository.loadIndex()
-        assertEquals("Expected all 15 MVP manifests in catalog/index.json", 15, index.modules.size)
+        assertEquals("Expected all 20 manifests in catalog/index.json", 20, index.modules.size)
 
         var totalCasesTested = 0
         var toolCount = 0
@@ -72,7 +72,26 @@ class FullCatalogInjectionMatrixTest {
 
                 for (payload in payloads) {
                     val values = LinkedHashMap<String, Any?>(baseline)
+                    for (conflictId in param.conflictsWith) {
+                        values.remove(conflictId)
+                    }
+                    for (other in manifest.parameters) {
+                        if (param.id in other.conflictsWith) {
+                            values.remove(other.id)
+                        }
+                    }
                     values[param.id] = payload
+                    for (candidate in manifest.parameters) {
+                        if (candidate.id == param.id || candidate.id in values) continue
+                        if (candidate.requiredUnless.isNotEmpty() &&
+                            candidate.requiredUnless.none { it in values } &&
+                            candidate.id !in param.conflictsWith &&
+                            param.id !in candidate.conflictsWith &&
+                            candidate.conflictsWith.none { it in values }
+                        ) {
+                            values[candidate.id] = validSampleValue(manifest, candidate)
+                        }
+                    }
 
                     assertThrows(
                         "Expected rejection for ${manifest.id}.${param.id} (format=$format) with payload='$payload'",
@@ -89,20 +108,21 @@ class FullCatalogInjectionMatrixTest {
             }
         }
 
-        assertEquals(14, toolCount)
+        assertEquals(19, toolCount)
         assertEquals(1, resourceCount)
         assertTrue(
-            "Expected exhaustive injection matrix >= 400 cases across 14 tools, ran $totalCasesTested",
-            totalCasesTested >= 400,
+            "Expected exhaustive injection matrix >= 600 cases across 19 tools, ran $totalCasesTested",
+            totalCasesTested >= 600,
         )
     }
 
     @Test
-    fun rejectsRootRequiredParametersInProotModeAcrossAll15MvpManifests() {
+    fun rejectsRootRequiredParametersInProotModeAcrossAll20Manifests() {
         val index = repository.loadIndex()
-        assertEquals(15, index.modules.size)
+        assertEquals(20, index.modules.size)
 
         var rootParamsChecked = 0
+        val tcpdumpRootParamsChecked = mutableSetOf<String>()
         for (entry in index.modules) {
             val manifest = repository.loadManifest(entry.id)
             if (manifest.moduleType == ModuleType.RESOURCE) continue
@@ -122,10 +142,14 @@ class FullCatalogInjectionMatrixTest {
                     )
                 }
                 rootParamsChecked += 1
+                if (manifest.id == "tcpdump") {
+                    tcpdumpRootParamsChecked.add(param.id)
+                }
             }
         }
 
-        assertTrue("Expected >= 2 root-gated parameters verified across catalog", rootParamsChecked >= 2)
+        assertTrue("Expected >= 5 root-gated parameters verified across catalog", rootParamsChecked >= 5)
+        assertEquals(setOf("interface_name", "no_promiscuous", "snaplen"), tcpdumpRootParamsChecked)
     }
 
     private fun payloadsForFormat(format: InputFormat): List<String> {
@@ -154,13 +178,28 @@ class FullCatalogInjectionMatrixTest {
             payloads.addAll(HTTP_HEADER_INJECTION_PAYLOADS)
         }
 
+        if (format == InputFormat.MAC_ADDRESS) {
+            payloads.addAll(MAC_ADDRESS_INJECTION_PAYLOADS)
+        }
+
+        if (format == InputFormat.HOST_OR_HOST_PORT) {
+            payloads.addAll(HOST_OR_HOST_PORT_INJECTION_PAYLOADS)
+        }
+
+        if (format == InputFormat.HYDRA_FORM) {
+            payloads.addAll(HYDRA_FORM_INJECTION_PAYLOADS)
+        }
+
         return payloads
     }
 
     private fun buildValidBaseline(manifest: ToolManifest): Map<String, Any> {
         val baseline = LinkedHashMap<String, Any>()
         for (param in manifest.parameters) {
-            if (!param.required && param.requiredUnless.isEmpty()) continue
+            val isRequired = param.required ||
+                (param.requiredUnless.isNotEmpty() && param.requiredUnless.none { it in baseline })
+            if (!isRequired) continue
+            if (param.conflictsWith.any { it in baseline }) continue
             baseline[param.id] = validSampleValue(manifest, param)
         }
         return baseline
@@ -184,12 +223,15 @@ class FullCatalogInjectionMatrixTest {
                 "user" -> "admin"
                 else -> when (InputValidator.inferFormat(param)) {
                     InputFormat.IP_OR_HOST -> "10.10.10.10"
+                    InputFormat.HOST_OR_HOST_PORT -> "example.com:443"
                     InputFormat.PORT_RANGE -> "80,443"
                     InputFormat.URL -> "https://target.lab/test?a=1&b=2"
                     InputFormat.FILE_PATH -> "/work/.ephemeral/test/sample.bin"
                     InputFormat.WORDLIST_PATH -> "/work/input.txt"
                     InputFormat.NETWORK_INTERFACE -> "wlan0"
                     InputFormat.HTTP_HEADER -> "Host: FUZZ.example.com"
+                    InputFormat.MAC_ADDRESS -> "AA:BB:CC:DD:EE:FF"
+                    InputFormat.HYDRA_FORM -> "/login:user=^USER^&pass=^PASS^:F=Invalid"
                     InputFormat.INTEGER -> "10"
                     InputFormat.GENERIC -> "sample"
                 }
@@ -249,6 +291,34 @@ class FullCatalogInjectionMatrixTest {
             "Host:   ",
             "Invalid Header: value",
             ": empty-name",
+        )
+
+        val MAC_ADDRESS_INJECTION_PAYLOADS: List<String> = listOf(
+            "AA:BB:CC:DD:EE",
+            "GG:HH:II:JJ:KK:LL",
+            "AA-BB-CC-DD-EE-FF",
+            "AA:BB:CC:DD:EE:FF;id",
+            "-AA:BB:CC:DD:EE:FF",
+        )
+
+        val HOST_OR_HOST_PORT_INJECTION_PAYLOADS: List<String> = listOf(
+            "example.com:0",
+            "example.com:70000",
+            "example.com:abc",
+            "[::1]:99999",
+            "example.com:443;id",
+            "-example.com:443",
+        )
+
+        val HYDRA_FORM_INJECTION_PAYLOADS: List<String> = listOf(
+            "/login:user=^USER^&&id",
+            "/login:user=^USER^;id",
+            "/login:user=^USER^|id",
+            "/login:user=\$(whoami)",
+            "/login:user=`id`",
+            "/login:user=a\r\nb",
+            "-l admin",
+            "no_colon_or_slash",
         )
 
         fun resolveAssetsDir(): File {

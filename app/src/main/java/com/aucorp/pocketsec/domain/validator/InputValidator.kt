@@ -33,6 +33,7 @@ object InputValidator {
     private val WORDLIST_ALLOWED_CHARS_REGEX = Regex("^[a-zA-Z0-9._/-]+$")
     private val NETWORK_INTERFACE_REGEX = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,14}$")
     private val HTTP_HEADER_NAME_REGEX = Regex("^[A-Za-z][A-Za-z0-9-]{0,63}$")
+    private val MAC_ADDRESS_REGEX = Regex("^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$")
 
     private val ALLOWED_WORDLIST_PREFIXES: List<String> = listOf(
         "/usr/share/wordlists/",
@@ -89,7 +90,8 @@ object InputValidator {
         format: InputFormat,
         allowLeadingDash: Boolean = false,
     ): ValidationResult {
-        if (containsForbiddenCharacters(value, allowAmpersand = (format == InputFormat.URL))) {
+        val allowAmpersand = format == InputFormat.URL || format == InputFormat.HYDRA_FORM
+        if (containsForbiddenCharacters(value, allowAmpersand = allowAmpersand)) {
             return ValidationResult.Invalid("Input contains forbidden shell metacharacters or control characters.")
         }
         if (value.isBlank()) {
@@ -101,12 +103,15 @@ object InputValidator {
 
         return when (format) {
             InputFormat.IP_OR_HOST -> validateIpOrHost(value)
+            InputFormat.HOST_OR_HOST_PORT -> validateHostOrHostPort(value)
             InputFormat.PORT_RANGE -> validatePortRange(value)
             InputFormat.URL -> validateUrl(value)
             InputFormat.FILE_PATH -> validateFilePath(value)
             InputFormat.WORDLIST_PATH -> validateWordlistPath(value)
             InputFormat.NETWORK_INTERFACE -> validateNetworkInterface(value)
             InputFormat.HTTP_HEADER -> validateHttpHeader(value)
+            InputFormat.MAC_ADDRESS -> validateMacAddress(value)
+            InputFormat.HYDRA_FORM -> validateHydraForm(value)
             InputFormat.INTEGER -> validateInteger(value, allowLeadingDash)
             InputFormat.GENERIC -> ValidationResult.Valid(value)
         }
@@ -290,6 +295,89 @@ object InputValidator {
             )
         }
         return ValidationResult.Valid(trimmed)
+    }
+
+    private fun validateHostOrHostPort(value: String): ValidationResult {
+        if (value.any(Char::isWhitespace)) {
+            return ValidationResult.Invalid("Target host or host:port must not contain whitespace.")
+        }
+        if (value.startsWith("-")) {
+            return ValidationResult.Invalid("Target host or host:port must not start with '-'.")
+        }
+        if (value.startsWith("[")) {
+            val closeBracket = value.indexOf(']')
+            if (closeBracket <= 1) {
+                return ValidationResult.Invalid("Malformed bracketed IPv6 target '$value'.")
+            }
+            val ipv6 = value.substring(1, closeBracket)
+            if (!isValidIpv6(ipv6, allowCidr = false)) {
+                return ValidationResult.Invalid("Invalid IPv6 address '$ipv6' in '$value'.")
+            }
+            val remainder = value.substring(closeBracket + 1)
+            if (remainder.isEmpty()) {
+                return ValidationResult.Valid(value)
+            }
+            if (!remainder.startsWith(":") || parseValidPort(remainder.substring(1)) == null) {
+                return ValidationResult.Invalid("Invalid port in target '$value' (must be 1..65535).")
+            }
+            return ValidationResult.Valid(value)
+        }
+        if (isValidIpv4(value, allowCidr = false) ||
+            isValidIpv6(value, allowCidr = false) ||
+            isValidHostname(value)
+        ) {
+            return ValidationResult.Valid(value)
+        }
+        val colonIndex = value.indexOf(':')
+        if (colonIndex > 0 && value.indexOf(':', colonIndex + 1) == -1) {
+            val host = value.substring(0, colonIndex)
+            val portStr = value.substring(colonIndex + 1)
+            val hostValid = isValidIpv4(host, allowCidr = false) || isValidHostname(host)
+            if (hostValid && parseValidPort(portStr) != null) {
+                return ValidationResult.Valid(value)
+            }
+        }
+        return ValidationResult.Invalid(
+            "Invalid host or host:port '$value' (expected hostname, IP, host:port, or [ipv6]:port)."
+        )
+    }
+
+    private fun validateMacAddress(value: String): ValidationResult {
+        if (value.any(Char::isWhitespace)) {
+            return ValidationResult.Invalid("MAC address must not contain whitespace.")
+        }
+        if (value.startsWith("-")) {
+            return ValidationResult.Invalid("MAC address must not start with '-'.")
+        }
+        if (!MAC_ADDRESS_REGEX.matches(value)) {
+            return ValidationResult.Invalid(
+                "Invalid MAC address '$value' (expected AA:BB:CC:DD:EE:FF)."
+            )
+        }
+        return ValidationResult.Valid(value)
+    }
+
+    private fun validateHydraForm(value: String): ValidationResult {
+        if (containsForbiddenCharacters(value, allowAmpersand = true)) {
+            return ValidationResult.Invalid(
+                "Hydra service argument contains forbidden shell metacharacters or control characters."
+            )
+        }
+        if (value.any(Char::isWhitespace)) {
+            return ValidationResult.Invalid("Hydra service argument must not contain whitespace.")
+        }
+        if (value.startsWith("-")) {
+            return ValidationResult.Invalid("Hydra service argument must not start with '-'.")
+        }
+        if (value.contains("&&")) {
+            return ValidationResult.Invalid("Hydra service argument must not contain '&&'.")
+        }
+        if (!value.contains(':') && !value.startsWith('/')) {
+            return ValidationResult.Invalid(
+                "Hydra service argument must start with '/' or contain ':' (e.g., '/login:user=^USER^&pass=^PASS^:F=Invalid')."
+            )
+        }
+        return ValidationResult.Valid(value)
     }
 
     private fun validateInteger(value: String, allowNegative: Boolean): ValidationResult {
