@@ -706,6 +706,102 @@ class ToolFormStateReducerTest {
         assertFalse(sslscanPreview.displayCommand.contains("'--connect-timeout=5'"))
     }
 
+    @Test
+    fun subfinderCardIsLightweightWhileAllSourcesParamShowsHighWarningAndDomainConflicts() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val subfinderManifest = repository.loadManifest("subfinder")
+
+        assertFalse(subfinderManifest.requiresRootAny)
+        assertEquals(ResourceImpact.NORMAL, subfinderManifest.resourceImpact)
+        assertEquals(
+            ResourceImpact.HIGH,
+            subfinderManifest.parameters.first { it.id == "use_all_sources" }.resourceImpact,
+        )
+
+        var state = reducer.initialState(subfinderManifest, ExecutionMode.PROOT, isLowRamDevice = true)
+        // Both domain (-d) and domain_list (-dL) empty -> required_unless makes preview Invalid.
+        assertTrue(state.preview is CommandPreview.Invalid)
+
+        // Setting domain makes preview Ready matching SafeCommandBuilder 1:1.
+        state = reducer.onTextChanged(state, "domain", "example.com").state
+        val readyPreview = state.preview as CommandPreview.Ready
+        assertEquals(
+            SafeCommandBuilder.build(subfinderManifest, state.values, ExecutionMode.PROOT),
+            readyPreview.argv,
+        )
+        assertTrue("-d" in readyPreview.argv && "example.com" in readyPreview.argv)
+
+        // Toggling use_all_sources ON populates activeHighImpactWarnings with low-RAM advisory.
+        state = reducer.onToggleChanged(state, "use_all_sources", true).state
+        val warning = state.activeHighImpactWarnings["use_all_sources"]
+        assertTrue(warning != null)
+        assertEquals(true, warning?.includeLowRamAdvisory)
+
+        // Symmetric conflict between -d and -dL.
+        state = reducer.onTextChanged(state, "domain_list", "/work/domains.txt").state
+        assertEquals(null, state.values["domain"])
+        assertEquals("/work/domains.txt", state.values["domain_list"])
+
+        state = reducer.onTextChanged(state, "domain", "sub.example.com").state
+        assertEquals(null, state.values["domain_list"])
+        assertEquals("sub.example.com", state.values["domain"])
+    }
+
+    @Test
+    fun searchsploitExposesLicenseNotesValidatesQueryCveEdbIdAndMatchesSafeCommandBuilder() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val searchsploitManifest = repository.loadManifest("searchsploit")
+
+        assertFalse(searchsploitManifest.requiresRootAny)
+        assertEquals(ResourceImpact.NORMAL, searchsploitManifest.resourceImpact)
+        val notes = searchsploitManifest.legal.licenseNotes.orEmpty()
+        assertTrue(notes.contains("files_exploits.csv"))
+        assertTrue(notes.contains("LICENSE.md"))
+
+        // All of query, cve, edb_id blank -> Invalid preview via required_unless.
+        var state = reducer.initialState(searchsploitManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        assertTrue(state.preview is CommandPreview.Invalid)
+
+        // Query + platform + default limit (30) + default show_urls (--www).
+        state = reducer.onTextChanged(state, "query", "apache 2.4").state
+        state = reducer.onSelectChanged(state, "platform", "linux").state
+        val queryPreview = state.preview as CommandPreview.Ready
+        assertEquals(
+            SafeCommandBuilder.build(searchsploitManifest, state.values, ExecutionMode.PROOT),
+            queryPreview.argv,
+        )
+        assertEquals(
+            listOf(
+                "pocketsec-searchsploit",
+                "--query", "apache 2.4",
+                "--platform", "linux",
+                "--limit", "30",
+                "--www",
+            ),
+            queryPreview.argv,
+        )
+        assertEquals(
+            "pocketsec-searchsploit --query 'apache 2.4' --platform linux --limit 30 --www",
+            queryPreview.displayCommand,
+        )
+
+        // CVE normalization: cve-2021-44228 -> CVE-2021-44228.
+        state = reducer.onTextChanged(state, "cve", "cve-2021-44228").state
+        val cvePreview = state.preview as CommandPreview.Ready
+        assertEquals(
+            SafeCommandBuilder.build(searchsploitManifest, state.values, ExecutionMode.PROOT),
+            cvePreview.argv,
+        )
+        assertTrue("CVE-2021-44228" in cvePreview.argv)
+        assertTrue(cvePreview.displayCommand.contains("CVE-2021-44228"))
+
+        // Setting edb_id clears conflicting query and cve.
+        state = reducer.onTextChanged(state, "edb_id", "50383").state
+        assertEquals(null, state.values["query"])
+        assertEquals(null, state.values["cve"])
+        assertEquals("50383", state.values["edb_id"])
+    }
+
     private fun resolveAssetsDir(): File {
         val candidates = listOf(
             File("src/main/assets"),
