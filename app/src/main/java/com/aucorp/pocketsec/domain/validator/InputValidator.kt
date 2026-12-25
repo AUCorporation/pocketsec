@@ -5,6 +5,7 @@ import com.aucorp.pocketsec.domain.model.ParameterType
 import com.aucorp.pocketsec.domain.model.ToolParameter
 import java.net.URI
 import java.net.URISyntaxException
+import java.util.Locale
 
 /**
  * Result of validating a single user-provided parameter value.
@@ -34,6 +35,7 @@ object InputValidator {
     private val NETWORK_INTERFACE_REGEX = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,14}$")
     private val HTTP_HEADER_NAME_REGEX = Regex("^[A-Za-z][A-Za-z0-9-]{0,63}$")
     private val MAC_ADDRESS_REGEX = Regex("^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$")
+    private val CVE_ID_REGEX = Regex("^CVE-\\d{4}-\\d{4,7}$", RegexOption.IGNORE_CASE)
 
     private val ALLOWED_WORDLIST_PREFIXES: List<String> = listOf(
         "/usr/share/wordlists/",
@@ -75,6 +77,7 @@ object InputValidator {
             parameter.id.contains("file") -> InputFormat.FILE_PATH
             parameter.id.contains("interface") -> InputFormat.NETWORK_INTERFACE
             parameter.id.contains("header") -> InputFormat.HTTP_HEADER
+            parameter.id == "cve" -> InputFormat.CVE_ID
             else -> InputFormat.GENERIC
         }
     }
@@ -112,6 +115,7 @@ object InputValidator {
             InputFormat.HTTP_HEADER -> validateHttpHeader(value)
             InputFormat.MAC_ADDRESS -> validateMacAddress(value)
             InputFormat.HYDRA_FORM -> validateHydraForm(value)
+            InputFormat.CVE_ID -> validateCveId(value)
             InputFormat.INTEGER -> validateInteger(value, allowLeadingDash)
             InputFormat.GENERIC -> ValidationResult.Valid(value)
         }
@@ -378,6 +382,19 @@ object InputValidator {
             )
         }
         return ValidationResult.Valid(value)
+    }
+
+    private fun validateCveId(value: String): ValidationResult {
+        if (value.any(Char::isWhitespace)) {
+            return ValidationResult.Invalid("CVE ID must not contain whitespace.")
+        }
+        if (value.startsWith("-")) {
+            return ValidationResult.Invalid("CVE ID must not start with '-'.")
+        }
+        if (!CVE_ID_REGEX.matches(value)) {
+            return ValidationResult.Invalid("Invalid CVE ID '$value' (expected CVE-YYYY-NNNN).")
+        }
+        return ValidationResult.Valid(value.uppercase(Locale.US))
     }
 
     private fun validateInteger(value: String, allowNegative: Boolean): ValidationResult {

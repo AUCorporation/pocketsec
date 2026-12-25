@@ -5,6 +5,7 @@ import com.aucorp.pocketsec.core.ExecutionMode
 import com.aucorp.pocketsec.core.bootstrap.AlpineBootstrapManager
 import com.aucorp.pocketsec.core.bootstrap.HttpsDownloader
 import com.aucorp.pocketsec.core.bootstrap.SafeTarExtractor
+import com.aucorp.pocketsec.core.bootstrap.Sha256Verifier
 import com.aucorp.pocketsec.core.bootstrap.TarSecurityException
 import com.aucorp.pocketsec.core.execution.ExecutionBackend
 import com.aucorp.pocketsec.core.execution.ExecutionEvent
@@ -68,6 +69,7 @@ class ModulePackageManager(
             InstallSource.ALPINE_APK -> installAlpineApk(manifest, executionMode)
             InstallSource.STATIC_BINARY -> installStaticBinary(manifest)
             InstallSource.PYTHON_PIP -> installPythonPip(manifest, executionMode)
+            InstallSource.PYTHON_DATASET -> installPythonDataset(manifest, executionMode)
             InstallSource.WORDLIST_PACK -> installWordlistPack(manifest)
         }
 
@@ -99,6 +101,7 @@ class ModulePackageManager(
             InstallSource.ALPINE_APK -> uninstallAlpineApk(manifest, executionMode)
             InstallSource.STATIC_BINARY -> uninstallStaticBinary(manifest)
             InstallSource.PYTHON_PIP -> uninstallPythonPip(manifest, executionMode)
+            InstallSource.PYTHON_DATASET -> uninstallPythonDataset(manifest)
             InstallSource.WORDLIST_PACK -> uninstallWordlistPack(manifest)
         }
         installedStore.remove(manifest.id)
@@ -210,6 +213,23 @@ class ModulePackageManager(
                 }
             }
 
+            InstallSource.PYTHON_DATASET -> {
+                val pythonPresent = StorageUsageCalculator.resolveConfinedRegularFile(
+                    rootfsDir = rootfsDir,
+                    candidate = File(rootfsDir, "usr/bin/python3"),
+                    excludeBusybox = true,
+                ) != null
+                val scriptPresent = manifest?.binary?.let { bin ->
+                    StorageUsageCalculator.resolveConfinedRegularFile(
+                        rootfsDir = rootfsDir,
+                        candidate = File(rootfsDir, "$LOCAL_BIN_REL_DIR/$bin"),
+                        excludeBusybox = true,
+                    ) != null
+                } ?: hasAnyRecordedConfinedFile(record.installedPaths, excludeBusybox = true)
+                val datasetDir = File(rootfsDir, "$POCKETSEC_DATA_REL_DIR/${record.moduleId}")
+                pythonPresent && scriptPresent && StorageUsageCalculator.hasAnyRegularFile(datasetDir)
+            }
+
             InstallSource.STATIC_BINARY -> {
                 (manifest?.binary?.let { discoverInstalledBinaryPaths(it).isNotEmpty() } == true) ||
                     hasAnyRecordedConfinedFile(record.installedPaths, excludeBusybox = true)
@@ -316,6 +336,12 @@ class ModulePackageManager(
                 expectedSha256 = artifact.sha256,
                 maxBytes = DEFAULT_STATIC_BINARY_MAX_BYTES,
             )
+            // Defense-in-depth SHA-256 verification before archive extraction.
+            Sha256Verifier.verifyOrThrow(
+                file = downloadedFile,
+                expectedSha256 = artifact.sha256,
+                deleteOnFailure = true,
+            )
 
             val sourceBinary = when (artifact.archiveFormat) {
                 ArchiveFormat.RAW -> downloadedFile
@@ -357,7 +383,33 @@ class ModulePackageManager(
             targetBinary.setWritable(true, true)
             targetBinary.setExecutable(true, false)
 
-            return listOf(targetBinary.absolutePath)
+            val installed = mutableListOf(targetBinary.absolutePath)
+
+            val licenseEntry = artifact.licenseEntryPath
+            if (licenseEntry != null && artifact.archiveFormat != ArchiveFormat.RAW) {
+                val sourceLicense = resolveConfinedEntryFile(extractDir, licenseEntry)
+                val licenseDir = resolveConfinedRootfsDir("$POCKETSEC_LICENSES_REL_DIR/${manifest.id}")
+                if (!licenseDir.exists() && !licenseDir.mkdirs()) {
+                    throw PackageOperationException("Failed to create ${licenseDir.path}.")
+                }
+                val targetLicense = resolveConfinedFile(licenseDir, "LICENSE")
+                if (Files.isSymbolicLink(targetLicense.toPath())) {
+                    throw PackageOperationException(
+                        "Refusing to overwrite symbolic link at ${targetLicense.path}."
+                    )
+                }
+                Files.copy(
+                    sourceLicense.toPath(),
+                    targetLicense.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+                targetLicense.setReadable(true, false)
+                targetLicense.setWritable(true, true)
+                targetLicense.setExecutable(false, false)
+                installed.add(targetLicense.absolutePath)
+            }
+
+            return installed
         } finally {
             AlpineBootstrapManager.deletePathSafely(workDir)
         }
@@ -366,12 +418,142 @@ class ModulePackageManager(
     private fun uninstallStaticBinary(manifest: ToolManifest) {
         val binaryName = requireValidBinaryName(manifest)
         val binDir = resolveConfinedRootfsDir(LOCAL_BIN_REL_DIR)
-        if (!binDir.isDirectory) return
-        val targetBinary = resolveConfinedFile(binDir, binaryName)
-        val targetPath = targetBinary.toPath()
-        if (!Files.isSymbolicLink(targetPath) && Files.isRegularFile(targetPath, LinkOption.NOFOLLOW_LINKS)) {
-            Files.deleteIfExists(targetPath)
+        if (binDir.isDirectory) {
+            val targetBinary = resolveConfinedFile(binDir, binaryName)
+            val targetPath = targetBinary.toPath()
+            if (!Files.isSymbolicLink(targetPath) && Files.isRegularFile(targetPath, LinkOption.NOFOLLOW_LINKS)) {
+                Files.deleteIfExists(targetPath)
+            }
         }
+        val licenseDir = resolveConfinedRootfsDir("$POCKETSEC_LICENSES_REL_DIR/${manifest.id}")
+        AlpineBootstrapManager.deletePathSafely(licenseDir)
+    }
+
+    private suspend fun installPythonDataset(
+        manifest: ToolManifest,
+        executionMode: ExecutionMode,
+    ): List<String> {
+        val binaryName = requireValidBinaryName(manifest)
+        val datasetArtifact = manifest.artifacts?.noarch
+            ?: throw PackageOperationException(
+                "No noarch dataset artifact configured for module '${manifest.id}'."
+            )
+
+        val pythonPresent = StorageUsageCalculator.resolveConfinedRegularFile(
+            rootfsDir = rootfsDir,
+            candidate = File(rootfsDir, "usr/bin/python3"),
+            excludeBusybox = true,
+        ) != null
+        if (!pythonPresent && manifest.packages.isNotEmpty()) {
+            try {
+                val command = buildApkInstallCommand(manifest.packages)
+                runInRootfsChecked(command, executionMode, "install runtime packages for '${manifest.id}'")
+            } finally {
+                cleanupRuntimeCaches()
+            }
+        }
+
+        val workDir = createTempWorkDir("dataset-${manifest.id}")
+        val downloadedDataset = File(workDir, "${manifest.id}.dataset")
+        val downloadedLicense = File(workDir, "${manifest.id}.license")
+
+        try {
+            downloader.downloadVerified(
+                url = datasetArtifact.url,
+                destinationFile = downloadedDataset,
+                expectedSha256 = datasetArtifact.sha256,
+                maxBytes = DEFAULT_DATASET_MAX_BYTES,
+            )
+            Sha256Verifier.verifyOrThrow(
+                file = downloadedDataset,
+                expectedSha256 = datasetArtifact.sha256,
+                deleteOnFailure = true,
+            )
+
+            val dataDir = resolveConfinedRootfsDir("$POCKETSEC_DATA_REL_DIR/${manifest.id}")
+            if (!dataDir.exists() && !dataDir.mkdirs()) {
+                throw PackageOperationException("Failed to create ${dataDir.path}.")
+            }
+
+            val datasetFileName = sanitizeSingleFileName(datasetArtifact.entryPath ?: "${manifest.id}.csv")
+            val targetDataset = resolveConfinedFile(dataDir, datasetFileName)
+            if (Files.isSymbolicLink(targetDataset.toPath())) {
+                throw PackageOperationException("Refusing to overwrite symbolic link at ${targetDataset.path}.")
+            }
+            Files.copy(
+                downloadedDataset.toPath(),
+                targetDataset.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+            targetDataset.setReadable(true, false)
+            targetDataset.setWritable(true, true)
+            targetDataset.setExecutable(false, false)
+
+            val installed = mutableListOf<String>()
+
+            val binDir = resolveConfinedRootfsDir(LOCAL_BIN_REL_DIR)
+            if (!binDir.exists() && !binDir.mkdirs()) {
+                throw PackageOperationException("Failed to create ${binDir.path}.")
+            }
+            val targetScript = resolveConfinedFile(binDir, binaryName)
+            if (Files.isSymbolicLink(targetScript.toPath())) {
+                throw PackageOperationException("Refusing to overwrite symbolic link at ${targetScript.path}.")
+            }
+            targetScript.writeText(SearchSploitRunnerScript.SCRIPT_CONTENT, Charsets.UTF_8)
+            targetScript.setReadable(true, false)
+            targetScript.setWritable(true, true)
+            targetScript.setExecutable(true, false)
+
+            installed.add(targetScript.absolutePath)
+            installed.add(targetDataset.absolutePath)
+
+            val licenseArtifact = manifest.artifacts.license
+            if (licenseArtifact != null) {
+                downloader.downloadVerified(
+                    url = licenseArtifact.url,
+                    destinationFile = downloadedLicense,
+                    expectedSha256 = licenseArtifact.sha256,
+                    maxBytes = DEFAULT_LICENSE_MAX_BYTES,
+                )
+                Sha256Verifier.verifyOrThrow(
+                    file = downloadedLicense,
+                    expectedSha256 = licenseArtifact.sha256,
+                    deleteOnFailure = true,
+                )
+                val licenseFileName = sanitizeSingleFileName(licenseArtifact.entryPath ?: "LICENSE.md")
+                val targetLicense = resolveConfinedFile(dataDir, licenseFileName)
+                if (Files.isSymbolicLink(targetLicense.toPath())) {
+                    throw PackageOperationException("Refusing to overwrite symbolic link at ${targetLicense.path}.")
+                }
+                Files.copy(
+                    downloadedLicense.toPath(),
+                    targetLicense.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+                targetLicense.setReadable(true, false)
+                targetLicense.setWritable(true, true)
+                targetLicense.setExecutable(false, false)
+                installed.add(targetLicense.absolutePath)
+            }
+
+            return installed
+        } finally {
+            AlpineBootstrapManager.deletePathSafely(workDir)
+        }
+    }
+
+    private fun uninstallPythonDataset(manifest: ToolManifest) {
+        val binaryName = requireValidBinaryName(manifest)
+        val binDir = resolveConfinedRootfsDir(LOCAL_BIN_REL_DIR)
+        if (binDir.isDirectory) {
+            val targetScript = resolveConfinedFile(binDir, binaryName)
+            val targetPath = targetScript.toPath()
+            if (!Files.isSymbolicLink(targetPath) && Files.isRegularFile(targetPath, LinkOption.NOFOLLOW_LINKS)) {
+                Files.deleteIfExists(targetPath)
+            }
+        }
+        val dataDir = resolveConfinedRootfsDir("$POCKETSEC_DATA_REL_DIR/${manifest.id}")
+        AlpineBootstrapManager.deletePathSafely(dataDir)
     }
 
     private suspend fun installWordlistPack(manifest: ToolManifest): List<String> {
@@ -699,8 +881,12 @@ class ModulePackageManager(
 
         private const val LOCAL_BIN_REL_DIR = "usr/local/bin"
         private const val WORDLISTS_REL_DIR = "usr/share/wordlists"
+        private const val POCKETSEC_DATA_REL_DIR = "usr/local/share/pocketsec"
+        private const val POCKETSEC_LICENSES_REL_DIR = "usr/local/share/pocketsec/licenses"
         private const val PYTHON_LAYER_MARKER = ".pocketsec-python3-ready"
         private const val DEFAULT_STATIC_BINARY_MAX_BYTES = 100L * 1024L * 1024L
+        private const val DEFAULT_DATASET_MAX_BYTES = 50L * 1024L * 1024L
+        private const val DEFAULT_LICENSE_MAX_BYTES = 2L * 1024L * 1024L
         private const val DEFAULT_WORDLIST_MAX_BYTES = 150L * 1024L * 1024L
 
         private val RUNTIME_CACHE_DIR_SEGMENTS: List<List<String>> = listOf(

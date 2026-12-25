@@ -52,6 +52,9 @@ enum class InputFormat {
     @SerialName("hydra_form")
     HYDRA_FORM,
 
+    @SerialName("cve_id")
+    CVE_ID,
+
     @SerialName("integer")
     INTEGER,
 
@@ -78,6 +81,9 @@ enum class InstallSource {
 
     @SerialName("python_pip")
     PYTHON_PIP,
+
+    @SerialName("python_dataset")
+    PYTHON_DATASET,
 
     @SerialName("wordlist_pack")
     WORDLIST_PACK,
@@ -106,10 +112,12 @@ data class ArtifactSpec(
     val archiveFormat: ArchiveFormat = ArchiveFormat.RAW,
     @SerialName("entry_path")
     val entryPath: String? = null,
+    @SerialName("license_entry_path")
+    val licenseEntryPath: String? = null,
 )
 
 /**
- * ABI-keyed artifact descriptors for modules that fetch prebuilt binaries or wordlists.
+ * ABI-keyed artifact descriptors for modules that fetch prebuilt binaries, datasets, or wordlists.
  */
 @Serializable
 data class ModuleArtifacts(
@@ -119,6 +127,8 @@ data class ModuleArtifacts(
     val armeabiV7a: ArtifactSpec? = null,
     @SerialName("noarch")
     val noarch: ArtifactSpec? = null,
+    @SerialName("license")
+    val license: ArtifactSpec? = null,
 ) {
     /**
      * Resolves the artifact matching [abi], falling back to [noarch] when available.
@@ -291,7 +301,7 @@ data class ToolManifest(
     @SerialName("requires_root_any")
     val requiresRootAny: Boolean = false,
     @SerialName("resource_impact")
-    val resourceImpact: ResourceImpact = ResourceImpact.NORMAL,
+    val resourceImpact: ResourceImpact? = null,
     @SerialName("guide_path")
     val guidePath: String,
     val legal: ModuleLegal,

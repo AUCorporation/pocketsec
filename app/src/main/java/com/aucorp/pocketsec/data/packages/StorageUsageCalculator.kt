@@ -46,6 +46,8 @@ object StorageUsageCalculator {
     private const val WORDLISTS_REL_PATH: String = "usr/share/wordlists"
     private const val USER_WORDLISTS_REL_PATH: String = "work/wordlists/user"
     private const val EPHEMERAL_REL_PATH: String = "work/.ephemeral"
+    private const val POCKETSEC_DATA_REL_PATH: String = "usr/local/share/pocketsec"
+    private const val POCKETSEC_LICENSES_REL_PATH: String = "usr/local/share/pocketsec/licenses"
     private const val APK_INSTALLED_DB_REL_PATH: String = "lib/apk/db/installed"
     private const val MAX_SYMLINK_HOPS: Int = 8
 
@@ -270,6 +272,20 @@ object StorageUsageCalculator {
 
             InstallSource.STATIC_BINARY -> {
                 addConfinedBinaries(rootfsDir, manifest.binary, result)
+                val licenseFiles = LinkedHashMap<Path, Long>()
+                collectRegularFilesUnder(File(rootfsDir, "$POCKETSEC_LICENSES_REL_PATH/${manifest.id}"), licenseFiles)
+                for (path in licenseFiles.keys) {
+                    result.putIfAbsent(path, path.toFile().absolutePath)
+                }
+            }
+
+            InstallSource.PYTHON_DATASET -> {
+                addConfinedBinaries(rootfsDir, manifest.binary, result)
+                val datasetFiles = LinkedHashMap<Path, Long>()
+                collectRegularFilesUnder(File(rootfsDir, "$POCKETSEC_DATA_REL_PATH/${manifest.id}"), datasetFiles)
+                for (path in datasetFiles.keys) {
+                    result.putIfAbsent(path, path.toFile().absolutePath)
+                }
             }
 
             InstallSource.WORDLIST_PACK -> {
@@ -531,6 +547,22 @@ object StorageUsageCalculator {
                         recordRegularFile(resolved.toPath(), files)
                     }
                 }
+                collectRegularFilesUnder(File(rootfsDir, "$POCKETSEC_LICENSES_REL_PATH/${record.moduleId}"), files)
+                collectFromRecordedPaths(rootfsDir, record.installedPaths, files, excludeBusybox = true)
+            }
+
+            InstallSource.PYTHON_DATASET -> {
+                manifest?.binary?.takeIf { it.isNotBlank() }?.let { binary ->
+                    val resolved = resolveConfinedRegularFile(
+                        rootfsDir = rootfsDir,
+                        candidate = File(rootfsDir, "usr/local/bin/$binary"),
+                        excludeBusybox = true,
+                    )
+                    if (resolved != null) {
+                        recordRegularFile(resolved.toPath(), files)
+                    }
+                }
+                collectRegularFilesUnder(File(rootfsDir, "$POCKETSEC_DATA_REL_PATH/${record.moduleId}"), files)
                 collectFromRecordedPaths(rootfsDir, record.installedPaths, files, excludeBusybox = true)
             }
 

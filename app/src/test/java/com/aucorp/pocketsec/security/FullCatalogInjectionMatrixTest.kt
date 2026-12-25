@@ -35,9 +35,9 @@ class FullCatalogInjectionMatrixTest {
     }
 
     @Test
-    fun rejectsInjectionPayloadsAcrossAllTextAndNumberParametersOfAll20Manifests() {
+    fun rejectsInjectionPayloadsAcrossAllTextAndNumberParametersOfAll22Manifests() {
         val index = repository.loadIndex()
-        assertEquals("Expected all 20 manifests in catalog/index.json", 20, index.modules.size)
+        assertEquals("Expected all 22 manifests in catalog/index.json", 22, index.modules.size)
 
         var totalCasesTested = 0
         var toolCount = 0
@@ -108,18 +108,18 @@ class FullCatalogInjectionMatrixTest {
             }
         }
 
-        assertEquals(19, toolCount)
+        assertEquals(21, toolCount)
         assertEquals(1, resourceCount)
         assertTrue(
-            "Expected exhaustive injection matrix >= 600 cases across 19 tools, ran $totalCasesTested",
-            totalCasesTested >= 600,
+            "Expected exhaustive injection matrix >= 650 cases across 21 tools, ran $totalCasesTested",
+            totalCasesTested >= 650,
         )
     }
 
     @Test
-    fun rejectsRootRequiredParametersInProotModeAcrossAll20Manifests() {
+    fun rejectsRootRequiredParametersInProotModeAcrossAll22Manifests() {
         val index = repository.loadIndex()
-        assertEquals(20, index.modules.size)
+        assertEquals(22, index.modules.size)
 
         var rootParamsChecked = 0
         val tcpdumpRootParamsChecked = mutableSetOf<String>()
@@ -190,6 +190,10 @@ class FullCatalogInjectionMatrixTest {
             payloads.addAll(HYDRA_FORM_INJECTION_PAYLOADS)
         }
 
+        if (format == InputFormat.CVE_ID) {
+            payloads.addAll(CVE_ID_INJECTION_PAYLOADS)
+        }
+
         return payloads
     }
 
@@ -232,6 +236,7 @@ class FullCatalogInjectionMatrixTest {
                     InputFormat.HTTP_HEADER -> "Host: FUZZ.example.com"
                     InputFormat.MAC_ADDRESS -> "AA:BB:CC:DD:EE:FF"
                     InputFormat.HYDRA_FORM -> "/login:user=^USER^&pass=^PASS^:F=Invalid"
+                    InputFormat.CVE_ID -> "CVE-2021-44228"
                     InputFormat.INTEGER -> "10"
                     InputFormat.GENERIC -> "sample"
                 }
@@ -319,6 +324,14 @@ class FullCatalogInjectionMatrixTest {
             "/login:user=a\r\nb",
             "-l admin",
             "no_colon_or_slash",
+        )
+
+        val CVE_ID_INJECTION_PAYLOADS: List<String> = listOf(
+            "CVE-2021",
+            "2021-44228",
+            "CVE-2021-44228;id",
+            "CVE-2021-12345678",
+            "-CVE-2021-44228",
         )
 
         fun resolveAssetsDir(): File {

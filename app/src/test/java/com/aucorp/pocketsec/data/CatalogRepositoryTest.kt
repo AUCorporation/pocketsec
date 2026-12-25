@@ -34,15 +34,15 @@ class CatalogRepositoryTest {
     }
 
     @Test
-    fun loadsAll20MvpManifestsGuidesAndBuildsEveryPresetSafely() {
+    fun loadsAll22MvpManifestsGuidesAndBuildsEveryPresetSafely() {
         val index = repository.loadIndex()
         assertEquals(1, index.schemaVersion)
-        assertEquals("Expected all 20 modules in index.json", 20, index.modules.size)
+        assertEquals("Expected all 22 modules in index.json", 22, index.modules.size)
 
         var totalPresetsValidated = 0
         var toolCount = 0
         var resourceCount = 0
-        val loadedById = LinkedHashMap<String, ToolManifest>(20)
+        val loadedById = LinkedHashMap<String, ToolManifest>(22)
         for (entry in index.modules) {
             val manifest = repository.loadManifest(entry.id)
             loadedById[manifest.id] = manifest
@@ -120,12 +120,12 @@ class CatalogRepositoryTest {
             }
         }
 
-        assertEquals("Expected 19 executable tools in catalog", 19, toolCount)
+        assertEquals("Expected 21 executable tools in catalog", 21, toolCount)
         assertEquals("Expected 1 non-executable resource pack in catalog", 1, resourceCount)
-        assertTrue("Expected >= 40 total presets validated across 19 tools", totalPresetsValidated >= 40)
+        assertTrue("Expected >= 44 total presets validated across 21 tools", totalPresetsValidated >= 44)
 
         // Verify legal.license_notes and module-level resource_impact deserialization on new modules.
-        for (id in listOf("nikto", "aircrack-ng", "sslscan")) {
+        for (id in listOf("nikto", "aircrack-ng", "sslscan", "searchsploit")) {
             val notes = loadedById.getValue(id).legal.licenseNotes
             assertTrue("Expected non-blank legal.license_notes on '$id'", !notes.isNullOrBlank())
         }
@@ -136,14 +136,21 @@ class CatalogRepositoryTest {
                 loadedById.getValue(id).resourceImpact,
             )
         }
+        for (id in listOf("sslscan", "subfinder", "searchsploit")) {
+            assertEquals(
+                "Expected ResourceImpact.NORMAL on '$id'",
+                ResourceImpact.NORMAL,
+                loadedById.getValue(id).resourceImpact,
+            )
+        }
     }
 
     @Test
-    fun loadAllManifestsReturnsAll20WithValidLegalMetadata() {
+    fun loadAllManifestsReturnsAll22WithValidLegalMetadata() {
         val index = repository.loadIndex()
         val manifests = repository.loadAllManifests()
 
-        assertEquals(20, manifests.size)
+        assertEquals(22, manifests.size)
         assertEquals(index.modules.map { it.id }, manifests.map { it.id })
 
         for (manifest in manifests) {
@@ -241,6 +248,7 @@ class CatalogRepositoryTest {
                     InputFormat.HTTP_HEADER -> "Host: FUZZ.example.com"
                     InputFormat.MAC_ADDRESS -> "AA:BB:CC:DD:EE:FF"
                     InputFormat.HYDRA_FORM -> "/login:user=^USER^&pass=^PASS^:F=Invalid"
+                    InputFormat.CVE_ID -> "CVE-2021-44228"
                     InputFormat.INTEGER -> 10
                     InputFormat.GENERIC -> "sample"
                 }

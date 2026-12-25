@@ -2,9 +2,11 @@ package com.aucorp.pocketsec.data.packages
 
 import com.aucorp.pocketsec.core.ExecutionConfig
 import com.aucorp.pocketsec.core.ExecutionMode
+import com.aucorp.pocketsec.core.bootstrap.ChecksumMismatchException
 import com.aucorp.pocketsec.core.bootstrap.DownloadProgress
 import com.aucorp.pocketsec.core.bootstrap.HttpsDownloader
 import com.aucorp.pocketsec.core.bootstrap.Sha256Verifier
+import com.aucorp.pocketsec.core.bootstrap.TarSecurityException
 import com.aucorp.pocketsec.core.execution.ExecutionBackend
 import com.aucorp.pocketsec.core.execution.ExecutionEvent
 import com.aucorp.pocketsec.core.execution.ProcessInvocation
@@ -39,6 +41,8 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.util.zip.GZIPOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class ModulePackageManagerTest {
 
@@ -814,6 +818,292 @@ class ModulePackageManagerTest {
             totalRootfsBytes,
             breakdown.alpineRootfsBytes + breakdown.installedModulesBytes + breakdown.wordlistsBytes,
         )
+    }
+
+    @Test
+    fun subfinderZipInstallsBinaryAndPreservesLicenseTracksStorageAndCleansUpOnUninstall() = runTest {
+        val rootfsDir = tempFolder.newFolder("rootfs-subfinder")
+        val cacheDir = tempFolder.newFolder("cache-subfinder")
+        val logsDir = tempFolder.newFolder("logs-subfinder")
+        val storeFile = File(tempFolder.root, "installed_subfinder.json")
+
+        val binaryBytes = "#!/bin/sh\necho subfinder\n".toByteArray(Charsets.UTF_8)
+        val licenseBytes = "MIT License\nCopyright (c) ProjectDiscovery\n".toByteArray(Charsets.UTF_8)
+        val zipBytes = buildZipArchive(
+            mapOf(
+                "subfinder" to binaryBytes,
+                "LICENSE.md" to licenseBytes,
+                "README.md" to "ignored\n".toByteArray(Charsets.UTF_8),
+            )
+        )
+        val sha256 = Sha256Verifier.computeSha256(ByteArrayInputStream(zipBytes))
+
+        val manifest = ToolManifest(
+            id = "subfinder",
+            name = "Subfinder",
+            category = ModuleCategory.NETWORK,
+            binary = "subfinder",
+            installSource = InstallSource.STATIC_BINARY,
+            artifacts = ModuleArtifacts(
+                arm64V8a = ArtifactSpec(
+                    url = "https://example.org/subfinder.zip",
+                    sha256 = sha256,
+                    archiveFormat = ArchiveFormat.ZIP,
+                    entryPath = "subfinder",
+                    licenseEntryPath = "LICENSE.md",
+                ),
+            ),
+            estimatedSizeMb = 29.0,
+            guidePath = "guides/subfinder.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+
+        val store = InstalledModulesStore(storeFile)
+        val manager = ModulePackageManager(
+            rootfsDir = rootfsDir,
+            cacheDir = cacheDir,
+            executionBackend = RecordingBackend(),
+            downloader = FakeDownloader(mapOf("https://example.org/subfinder.zip" to zipBytes)),
+            installedStore = store,
+            deviceAbi = "arm64-v8a",
+        )
+
+        val record = manager.install(manifest)
+        val installedBin = File(rootfsDir, "usr/local/bin/subfinder")
+        val installedLicense = File(rootfsDir, "usr/local/share/pocketsec/licenses/subfinder/LICENSE")
+        assertTrue(installedBin.isFile && installedBin.canExecute())
+        assertTrue("MIT LICENSE must be preserved alongside static binary", installedLicense.isFile)
+        assertEquals(licenseBytes.toString(Charsets.UTF_8), installedLicense.readText(Charsets.UTF_8))
+
+        val expectedSize = (binaryBytes.size + licenseBytes.size).toLong()
+        assertEquals(expectedSize, manager.calculateModuleDiskUsageBytes("subfinder"))
+        val breakdown = StorageUsageCalculator.calculateBreakdown(
+            rootfsDir = rootfsDir,
+            logsDir = logsDir,
+            installedModules = listOf(record),
+            manifestsById = mapOf("subfinder" to manifest),
+        )
+        assertEquals(expectedSize, breakdown.perModuleBytes["subfinder"])
+        assertEquals(expectedSize, breakdown.installedModulesBytes)
+
+        manager.uninstall(manifest)
+        assertFalse(installedBin.exists())
+        assertFalse(File(rootfsDir, "usr/local/share/pocketsec/licenses/subfinder").exists())
+        assertFalse(manager.isInstalled("subfinder"))
+    }
+
+    @Test
+    fun staticBinaryZipRejectsZipSlipAndSha256MismatchDeletesTempArtifact() = runTest {
+        val rootfsDir = tempFolder.newFolder("rootfs-zipslip")
+        val cacheDir = tempFolder.newFolder("cache-zipslip")
+        val storeFile = File(tempFolder.root, "installed_zipslip.json")
+
+        val maliciousZip = buildZipArchive(
+            mapOf("../../evil.sh" to "pwned".toByteArray(Charsets.UTF_8))
+        )
+        val zipSha = Sha256Verifier.computeSha256(ByteArrayInputStream(maliciousZip))
+
+        val zipSlipManifest = ToolManifest(
+            id = "subfinder",
+            name = "Subfinder",
+            category = ModuleCategory.NETWORK,
+            binary = "subfinder",
+            installSource = InstallSource.STATIC_BINARY,
+            artifacts = ModuleArtifacts(
+                arm64V8a = ArtifactSpec(
+                    url = "https://example.org/evil.zip",
+                    sha256 = zipSha,
+                    archiveFormat = ArchiveFormat.ZIP,
+                    entryPath = "subfinder",
+                ),
+            ),
+            estimatedSizeMb = 1.0,
+            guidePath = "guides/subfinder.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+
+        val manager = ModulePackageManager(
+            rootfsDir = rootfsDir,
+            cacheDir = cacheDir,
+            executionBackend = RecordingBackend(),
+            downloader = FakeDownloader(mapOf("https://example.org/evil.zip" to maliciousZip)),
+            installedStore = InstalledModulesStore(storeFile),
+            deviceAbi = "arm64-v8a",
+        )
+
+        var threwZipSlip = false
+        try {
+            manager.install(zipSlipManifest)
+        } catch (_: TarSecurityException) {
+            threwZipSlip = true
+        }
+        assertTrue("Zip-Slip traversal entry must fail with TarSecurityException", threwZipSlip)
+        assertFalse(File(rootfsDir, "usr/local/bin/subfinder").exists())
+
+        // Defense-in-depth SHA-256 mismatch check even if downloader skips verification.
+        val unverifiedDownloader = object : HttpsDownloader {
+            override suspend fun downloadVerified(
+                url: String,
+                destinationFile: File,
+                expectedSha256: String,
+                maxBytes: Long,
+                onProgress: (DownloadProgress) -> Unit,
+            ): File {
+                destinationFile.parentFile?.mkdirs()
+                destinationFile.writeBytes("corrupted-zip".toByteArray(Charsets.UTF_8))
+                return destinationFile
+            }
+        }
+        val badShaManager = ModulePackageManager(
+            rootfsDir = rootfsDir,
+            cacheDir = cacheDir,
+            executionBackend = RecordingBackend(),
+            downloader = unverifiedDownloader,
+            installedStore = InstalledModulesStore(storeFile),
+            deviceAbi = "arm64-v8a",
+        )
+        val badShaManifest = zipSlipManifest.copy(
+            artifacts = ModuleArtifacts(
+                arm64V8a = ArtifactSpec(
+                    url = "https://example.org/corrupt.zip",
+                    sha256 = "0".repeat(64),
+                    archiveFormat = ArchiveFormat.ZIP,
+                    entryPath = "subfinder",
+                ),
+            ),
+        )
+        var threwChecksum = false
+        try {
+            badShaManager.install(badShaManifest)
+        } catch (_: ChecksumMismatchException) {
+            threwChecksum = true
+        }
+        assertTrue("Corrupted static binary must fail with ChecksumMismatchException", threwChecksum)
+        assertTrue(
+            "Temporary pkg_work subdirectories must be cleaned up on failure",
+            File(cacheDir, "pkg_work").listFiles().isNullOrEmpty(),
+        )
+    }
+
+    @Test
+    fun searchsploitPythonDatasetInstallsAccountsStorageReconcilesAndPreservesPythonOnUninstall() = runTest {
+        val rootfsDir = tempFolder.newFolder("rootfs-searchsploit")
+        val cacheDir = tempFolder.newFolder("cache-searchsploit")
+        val logsDir = tempFolder.newFolder("logs-searchsploit")
+        val storeFile = File(tempFolder.root, "installed_searchsploit.json")
+
+        // Simulate bootstrapped rootfs with shared python3 already present.
+        File(rootfsDir, ".pocketsec-alpine-version").writeText("3.21.10:arm64-v8a\n")
+        val pythonBin = File(rootfsDir, "usr/bin/python3").apply {
+            parentFile?.mkdirs()
+            writeBytes(ByteArray(20_000) { 0x44 })
+        }
+
+        val csvBytes = "id,file,description,platform,type,verified,codes\n50592,a.txt,Log4Shell,java,webapps,1,CVE-2021-44228\n".toByteArray(Charsets.UTF_8)
+        val licenseBytes = "GNU GENERAL PUBLIC LICENSE\nVersion 2\n".toByteArray(Charsets.UTF_8)
+        val csvSha = Sha256Verifier.computeSha256(ByteArrayInputStream(csvBytes))
+        val licSha = Sha256Verifier.computeSha256(ByteArrayInputStream(licenseBytes))
+
+        val manifest = ToolManifest(
+            id = "searchsploit",
+            name = "SearchSploit (Lite)",
+            category = ModuleCategory.WEB,
+            binary = "pocketsec-searchsploit",
+            installSource = InstallSource.PYTHON_DATASET,
+            packages = listOf("python3"),
+            artifacts = ModuleArtifacts(
+                noarch = ArtifactSpec(
+                    url = "https://example.org/files_exploits.csv",
+                    sha256 = csvSha,
+                    archiveFormat = ArchiveFormat.RAW,
+                    entryPath = "files_exploits.csv",
+                ),
+                license = ArtifactSpec(
+                    url = "https://example.org/LICENSE.md",
+                    sha256 = licSha,
+                    archiveFormat = ArchiveFormat.RAW,
+                    entryPath = "LICENSE.md",
+                ),
+            ),
+            estimatedSizeMb = 11.0,
+            guidePath = "guides/searchsploit.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+
+        val backend = RecordingBackend()
+        val store = InstalledModulesStore(storeFile)
+        val manager = ModulePackageManager(
+            rootfsDir = rootfsDir,
+            cacheDir = cacheDir,
+            executionBackend = backend,
+            downloader = FakeDownloader(
+                mapOf(
+                    "https://example.org/files_exploits.csv" to csvBytes,
+                    "https://example.org/LICENSE.md" to licenseBytes,
+                )
+            ),
+            installedStore = store,
+            deviceAbi = "arm64-v8a",
+        )
+
+        val record = manager.install(manifest)
+        // Since usr/bin/python3 already existed, apk add python3 should not have been invoked.
+        assertTrue(backend.executedCommands.isEmpty())
+
+        val scriptFile = File(rootfsDir, "usr/local/bin/pocketsec-searchsploit")
+        val csvFile = File(rootfsDir, "usr/local/share/pocketsec/searchsploit/files_exploits.csv")
+        val licenseFile = File(rootfsDir, "usr/local/share/pocketsec/searchsploit/LICENSE.md")
+        assertTrue(scriptFile.isFile && scriptFile.canExecute())
+        assertTrue(csvFile.isFile)
+        assertTrue(licenseFile.isFile)
+
+        // Storage accounting counts script + CSV + LICENSE only, never shared python3.
+        val expectedModuleBytes = scriptFile.length() + csvFile.length() + licenseFile.length()
+        val breakdown = StorageUsageCalculator.calculateBreakdown(
+            rootfsDir = rootfsDir,
+            logsDir = logsDir,
+            installedModules = listOf(record),
+            manifestsById = mapOf("searchsploit" to manifest),
+        )
+        assertEquals(expectedModuleBytes, breakdown.perModuleBytes["searchsploit"])
+        assertEquals(expectedModuleBytes, breakdown.installedModulesBytes)
+        assertTrue("Shared python3 must stay in alpineRootfsBytes", breakdown.alpineRootfsBytes >= pythonBin.length())
+        assertEquals(
+            StorageUsageCalculator.calculateSizeBytes(rootfsDir),
+            breakdown.alpineRootfsBytes + breakdown.installedModulesBytes + breakdown.wordlistsBytes,
+        )
+
+        // Reconcile keeps valid searchsploit, but removes it if dataset CSV disappears.
+        assertTrue(manager.reconcileInstalledModules(mapOf("searchsploit" to manifest)).isEmpty())
+        assertTrue(manager.isInstalled("searchsploit"))
+
+        assertTrue(csvFile.delete() && licenseFile.delete())
+        val removed = manager.reconcileInstalledModules(mapOf("searchsploit" to manifest))
+        assertEquals(setOf("searchsploit"), removed)
+        assertFalse(manager.isInstalled("searchsploit"))
+
+        // Reinstall and verify uninstall removes runner + dataset while keeping shared python3 intact.
+        manager.install(manifest)
+        manager.uninstall(manifest)
+        assertFalse(scriptFile.exists())
+        assertFalse(File(rootfsDir, "usr/local/share/pocketsec/searchsploit").exists())
+        assertTrue("Shared python3 must remain intact after uninstalling searchsploit", pythonBin.isFile)
+        assertTrue("Uninstalling python_dataset must never run apk del python3", backend.executedCommands.isEmpty())
+    }
+
+    private fun buildZipArchive(entries: Map<String, ByteArray>): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            for ((name, bytes) in entries) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+        }
+        return out.toByteArray()
     }
 
     private class RecordingBackend : ExecutionBackend {

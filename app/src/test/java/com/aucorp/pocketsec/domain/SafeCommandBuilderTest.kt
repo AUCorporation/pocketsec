@@ -1659,6 +1659,130 @@ class SafeCommandBuilderTest {
         }
     }
 
+    @Test
+    fun subfinderSupportsDomainOrDomainListAndEnforcesMutualExclusion() {
+        val subfinderManifest = repository.loadManifest("subfinder")
+        val passivePreset = subfinderManifest.presets.first { it.id == "passive_subdomain_discovery" }
+
+        val argv = SafeCommandBuilder.buildFromPreset(
+            manifest = subfinderManifest,
+            preset = passivePreset,
+            overrides = mapOf("domain" to "example.com"),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(
+            listOf("subfinder", "-d", "example.com", "-nc", "-timeout", "30", "-max-time", "5", "-t", "10"),
+            argv,
+        )
+
+        val listArgv = SafeCommandBuilder.build(
+            manifest = subfinderManifest,
+            values = mapOf(
+                "domain_list" to "/work/domains.txt",
+                "silent" to true,
+                "no_color" to true,
+            ),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(listOf("subfinder", "-dL", "/work/domains.txt", "-silent", "-nc"), listArgv)
+
+        // Combining -d and -dL must throw ConflictingParametersException
+        assertThrows(CommandBuildException.ConflictingParametersException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = subfinderManifest,
+                values = mapOf("domain" to "example.com", "domain_list" to "/work/domains.txt"),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+
+        // Omitting both -d and -dL must throw MissingRequiredParameterException
+        assertThrows(CommandBuildException.MissingRequiredParameterException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = subfinderManifest,
+                values = mapOf("no_color" to true),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+    }
+
+    @Test
+    fun searchsploitBuildsQueryCveAndEdbIdCommandsAndNormalizesCveId() {
+        val searchsploitManifest = repository.loadManifest("searchsploit")
+        assertEquals(InstallSource.PYTHON_DATASET, searchsploitManifest.installSource)
+
+        val queryPreset = searchsploitManifest.presets.first { it.id == "search_service_version" }
+        assertEquals(
+            listOf("pocketsec-searchsploit", "--query", "openssh 7", "--limit", "30", "--www"),
+            SafeCommandBuilder.buildFromPreset(
+                manifest = searchsploitManifest,
+                preset = queryPreset,
+                overrides = emptyMap(),
+                executionMode = ExecutionMode.PROOT,
+            ),
+        )
+
+        // Lowercase CVE input must be normalized to uppercase CVE-YYYY-NNNN.
+        val cvePreset = searchsploitManifest.presets.first { it.id == "lookup_by_cve" }
+        assertEquals(
+            listOf("pocketsec-searchsploit", "--cve", "CVE-2021-44228", "--limit", "30", "--www"),
+            SafeCommandBuilder.buildFromPreset(
+                manifest = searchsploitManifest,
+                preset = cvePreset,
+                overrides = mapOf("cve" to "cve-2021-44228"),
+                executionMode = ExecutionMode.PROOT,
+            ),
+        )
+
+        // Exact EDB ID lookup
+        assertEquals(
+            listOf("pocketsec-searchsploit", "--edb-id", "50383"),
+            SafeCommandBuilder.build(
+                manifest = searchsploitManifest,
+                values = mapOf("edb_id" to 50383),
+                executionMode = ExecutionMode.PROOT,
+            ),
+        )
+
+        // Conflicts: edb_id conflicts with query and cve
+        assertThrows(CommandBuildException.ConflictingParametersException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = searchsploitManifest,
+                values = mapOf("edb_id" to 50383, "query" to "openssh"),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+        assertThrows(CommandBuildException.ConflictingParametersException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = searchsploitManifest,
+                values = mapOf("edb_id" to 50383, "cve" to "CVE-2021-44228"),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+
+        // Omitting query, cve, and edb_id must fail with MissingRequiredParameterException
+        assertThrows(CommandBuildException.MissingRequiredParameterException::class.java) {
+            SafeCommandBuilder.build(
+                manifest = searchsploitManifest,
+                values = mapOf("limit" to 10, "show_urls" to true),
+                executionMode = ExecutionMode.PROOT,
+            )
+        }
+
+        // Malformed CVE IDs must fail with InvalidInputException
+        for (badCve in listOf("CVE-2021", "2021-44228", "CVE-2021-44228;id", "CVE-2021-12345678")) {
+            assertThrows(
+                "Expected invalid CVE '$badCve' to be rejected",
+                CommandBuildException.InvalidInputException::class.java,
+            ) {
+                SafeCommandBuilder.build(
+                    manifest = searchsploitManifest,
+                    values = mapOf("cve" to badCve),
+                    executionMode = ExecutionMode.PROOT,
+                )
+            }
+        }
+    }
+
     private class FileAssetReader(private val rootDir: File) : AssetReader {
         override fun readText(assetPath: String): String {
             return File(rootDir, assetPath).readText(Charsets.UTF_8)
