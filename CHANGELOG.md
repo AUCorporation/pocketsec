@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Non-Executable Resource Pack Support (`module_type: "resource"`):**
+  - Extended `schemas/module.schema.json`, `scripts/validate_catalog.py`, `ToolManifest`, `CatalogIndexEntry`, and `SafeCommandBuilder` with backward-compatible `module_type` (`"tool"` default, `"resource"` for non-executable data/wordlist packs), rejecting accidental CLI execution of resource packs and allowing `binary` omission with empty `parameters`/`presets`.
+  - Converted `ctf-mini-wordlists` to `"module_type": "resource"`, removing the artificial `ls` launcher parameters/presets and rewriting `guides/ctf-mini-wordlists.md` for Saved Wordlists drawer usage.
+  - Updated `My Tools` to show executable tools only, added `Wordlist Pack` / `Resource` badges in `Store`, and replaced the `Run` view for resource packs in `ToolDetailScreen` with a read-only 2-tab view (**Included Wordlists** + **Quick Guide**).
+- **Collapsible Saved Wordlists Pack Drawers:**
+  - Updated `DynamicManifestForm`'s **Saved Wordlists** picker so user-imported `Custom` wordlists always appear directly at the top with delete actions, while bundled packs appear below as collapsed-by-default Material 3 drawers showing file counts, a collapsed-selection badge, and clean elided wordlist names (`common.txt`, `vulns/apache.txt`).
+
+### Fixed
+- **Bundled Wordlist Filtering & Build Artifact Pruning:**
+  - Updated `WorkspaceFileRepository` to strictly exclude documentation, license, and source/build directories/files (`docs/`, `src/`, `FAQ.txt`, `TODO.txt`, `LICENSE.txt`, `README.txt`, `Makefile*`, `*.c`, etc.) at scan time (immediately cleaning existing installs without reinstalling), detect `wordlists/` subdirectories inside packs like `dirb-2.22`, strip noisy path prefixes into clean `displayName` values, and sort root-level lists alphabetically ahead of subfolders.
+  - Updated `ModulePackageManager.installWordlistPack` to prune C source and autotools build artifacts inside staging while preserving `wordlists/` and `LICENSE*`/`COPYING*` files on disk for GPL-2.0 compliance.
+
 ## [0.1.6] - 2026-12-25
 
 ### Added

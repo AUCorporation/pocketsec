@@ -55,6 +55,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aucorp.pocketsec.R
@@ -71,6 +72,7 @@ import com.aucorp.pocketsec.data.files.WorkspaceFileRepository
 import com.aucorp.pocketsec.domain.CommandBuildException
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
 import com.aucorp.pocketsec.domain.model.FilePickerMode
+import com.aucorp.pocketsec.domain.model.ModuleType
 import com.aucorp.pocketsec.domain.model.OutputTip
 import com.aucorp.pocketsec.domain.model.OutputTipLevel
 import com.aucorp.pocketsec.domain.model.ToolManifest
@@ -118,6 +120,18 @@ fun ToolDetailScreen(
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBack)
+
+    if (manifest.moduleType == ModuleType.RESOURCE) {
+        ResourcePackDetailScreen(
+            manifest = manifest,
+            guideMarkdown = guideMarkdown,
+            workspaceFileRepository = workspaceFileRepository,
+            snackbarHostState = snackbarHostState,
+            onBack = onBack,
+            modifier = modifier,
+        )
+        return
+    }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -681,56 +695,7 @@ fun ToolDetailScreen(
                             LightweightMarkdownView(blocks = parsedGuideBlocks)
                         }
                         item(key = "guide_legal_footer") {
-                            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.tool_legal_header),
-                                            style = MaterialTheme.typography.titleSmall,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Surface(
-                                            shape = MaterialTheme.shapes.extraSmall,
-                                            color = MaterialTheme.colorScheme.secondaryContainer,
-                                        ) {
-                                            Text(
-                                                text = manifest.legal.licenseSpdx,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = manifest.legal.upstreamUrl,
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            fontFamily = FontFamily.Monospace,
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    if (!manifest.legal.attribution.isNullOrBlank()) {
-                                        Text(
-                                            text = manifest.legal.attribution,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    Text(
-                                        text = stringResource(R.string.tool_legal_runtime_note),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
+                            ToolLegalFooterCard(manifest = manifest)
                         }
                     }
                 }
@@ -803,5 +768,243 @@ private fun OutputTipCard(tip: OutputTip) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+/**
+ * Read-only 2-tab detail view (`Included Wordlists`, `Quick Guide`) for [ModuleType.RESOURCE]
+ * packs. Renders zero execution controls, command previews, or Output Tips tabs.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ResourcePackDetailScreen(
+    manifest: ToolManifest,
+    guideMarkdown: String,
+    workspaceFileRepository: WorkspaceFileRepository,
+    snackbarHostState: SnackbarHostState,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var selectedTabIndex by remember(manifest.id) { mutableIntStateOf(0) }
+    val allWordlists by workspaceFileRepository.wordlists.collectAsStateWithLifecycle()
+    val packWordlists = remember(allWordlists, manifest.id) {
+        allWordlists.filter { !it.isCustom && it.packId == manifest.id }
+    }
+    val parsedGuideBlocks = remember(guideMarkdown) {
+        LightweightMarkdownParser.parse(guideMarkdown)
+    }
+
+    LaunchedEffect(manifest.id) {
+        try {
+            workspaceFileRepository.refreshWordlists()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            // Keep previously loaded snapshot on transient storage error.
+        }
+    }
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = { Text(text = manifest.name) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back),
+                        )
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            PrimaryTabRow(selectedTabIndex = selectedTabIndex) {
+                Tab(
+                    selected = selectedTabIndex == 0,
+                    onClick = { selectedTabIndex = 0 },
+                    text = { Text(text = stringResource(R.string.resource_tab_wordlists)) },
+                )
+                Tab(
+                    selected = selectedTabIndex == 1,
+                    onClick = { selectedTabIndex = 1 },
+                    text = { Text(text = stringResource(R.string.tool_tab_guide)) },
+                )
+            }
+
+            when (selectedTabIndex) {
+                0 -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        item(key = "resource_hint") {
+                            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.resource_wordlists_hint),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    if (packWordlists.isNotEmpty()) {
+                                        Text(
+                                            text = stringResource(
+                                                R.string.resource_wordlists_count,
+                                                packWordlists.size,
+                                            ),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (packWordlists.isEmpty()) {
+                            item(key = "resource_empty") {
+                                Text(
+                                    text = stringResource(R.string.resource_wordlists_empty),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 8.dp),
+                                )
+                            }
+                        } else {
+                            items(
+                                items = packWordlists,
+                                key = { it.containerPath },
+                            ) { wordlist ->
+                                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = wordlist.displayName,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontFamily = FontFamily.Monospace,
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 12.dp),
+                                        )
+                                        Text(
+                                            text = formatResourceFileSize(context, wordlist.sizeBytes),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        item(key = "guide_header") {
+                            Text(
+                                text = stringResource(R.string.guide_content_title),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                        }
+                        item(key = "guide_body") {
+                            LightweightMarkdownView(blocks = parsedGuideBlocks)
+                        }
+                        item(key = "guide_legal_footer") {
+                            ToolLegalFooterCard(manifest = manifest)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolLegalFooterCard(manifest: ToolManifest) {
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.tool_legal_header),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(
+                    shape = MaterialTheme.shapes.extraSmall,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                ) {
+                    Text(
+                        text = manifest.legal.licenseSpdx,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            Text(
+                text = manifest.legal.upstreamUrl,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (!manifest.legal.attribution.isNullOrBlank()) {
+                Text(
+                    text = manifest.legal.attribution,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = stringResource(R.string.tool_legal_runtime_note),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private fun formatResourceFileSize(context: android.content.Context, bytes: Long): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1.0) {
+        String.format(Locale.US, context.getString(R.string.format_size_mb), mb)
+    } else {
+        val kb = bytes / 1024.0
+        String.format(Locale.US, context.getString(R.string.format_size_kb), kb)
     }
 }

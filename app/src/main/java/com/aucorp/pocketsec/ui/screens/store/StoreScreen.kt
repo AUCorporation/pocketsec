@@ -32,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -41,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import com.aucorp.pocketsec.R
 import com.aucorp.pocketsec.core.bootstrap.BootstrapState
 import com.aucorp.pocketsec.domain.ModuleCategory
+import com.aucorp.pocketsec.domain.model.ModuleType
 import com.aucorp.pocketsec.ui.components.HighImpactBadge
 import com.aucorp.pocketsec.ui.components.RootBadge
 
@@ -278,10 +280,28 @@ private fun StoreModuleCard(
                 )
             }
 
+            val isResource = item.entry.moduleType == ModuleType.RESOURCE
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (isResource) {
+                    Surface(
+                        shape = MaterialTheme.shapes.extraSmall,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ) {
+                        Text(
+                            text = if (item.entry.category == ModuleCategory.WORDLIST) {
+                                stringResource(R.string.badge_wordlist_pack)
+                            } else {
+                                stringResource(R.string.badge_resource_pack)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
                 if (item.entry.requiresRootAny) {
                     RootBadge(rootEnabled = rootModeEnabled)
                 }
@@ -320,7 +340,13 @@ private fun StoreModuleCard(
                         onClick = onOpen,
                         enabled = !isBusy,
                     ) {
-                        Text(text = stringResource(R.string.action_open))
+                        Text(
+                            text = if (isResource) {
+                                stringResource(R.string.action_view)
+                            } else {
+                                stringResource(R.string.action_open)
+                            }
+                        )
                     }
                     OutlinedButton(
                         onClick = onUninstall,
@@ -345,7 +371,13 @@ private fun StoreModuleCard(
                         onClick = onOpen,
                         enabled = !isBusy,
                     ) {
-                        Text(text = stringResource(R.string.action_open))
+                        Text(
+                            text = if (isResource) {
+                                stringResource(R.string.action_view)
+                            } else {
+                                stringResource(R.string.action_open)
+                            }
+                        )
                     }
                 }
             }

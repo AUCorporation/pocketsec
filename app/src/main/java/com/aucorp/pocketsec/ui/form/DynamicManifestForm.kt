@@ -16,6 +16,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -30,6 +32,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -39,10 +45,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aucorp.pocketsec.R
 import com.aucorp.pocketsec.core.ExecutionMode
 import com.aucorp.pocketsec.data.files.ManagedWordlist
+import com.aucorp.pocketsec.data.files.WorkspaceFileRepository
 import com.aucorp.pocketsec.domain.model.FilePickerMode
 import com.aucorp.pocketsec.domain.model.ParameterType
 import com.aucorp.pocketsec.domain.model.ResourceImpact
@@ -354,6 +362,14 @@ private fun SavedWordlistsCard(
     onDelete: (ManagedWordlist) -> Unit,
 ) {
     val context = LocalContext.current
+    val customWordlists = remember(wordlists) {
+        WorkspaceFileRepository.filterCustomWordlists(wordlists)
+    }
+    val packGroups = remember(wordlists) {
+        WorkspaceFileRepository.groupBundledWordlists(wordlists)
+    }
+    var expandedPackIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -382,101 +398,212 @@ private fun SavedWordlistsCard(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             } else {
-                wordlists.forEachIndexed { index, wordlist ->
-                    val isSelected = selectedGuestPath == wordlist.guestPath
-                    val rowBg = if (isSelected) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                    } else {
-                        MaterialTheme.colorScheme.surface.copy(alpha = 0f)
+                // Top Section: Custom / User-imported wordlists (always directly visible)
+                customWordlists.forEachIndexed { index, wordlist ->
+                    WordlistRow(
+                        context = context,
+                        wordlist = wordlist,
+                        isSelected = selectedGuestPath == wordlist.containerPath,
+                        enabled = enabled,
+                        showCustomBadge = true,
+                        onSelect = { onSelect(wordlist.containerPath) },
+                        onDelete = { onDelete(wordlist) },
+                    )
+                    if (index < customWordlists.lastIndex) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp))
                     }
-                    Surface(
-                        color = rowBg,
+                }
+
+                if (customWordlists.isNotEmpty() && packGroups.isNotEmpty()) {
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                }
+
+                // Bottom Section: Collapsible Bundled Pack drawers (collapsed by default)
+                packGroups.forEachIndexed { groupIndex, group ->
+                    val isExpanded = group.packId in expandedPackIds
+                    val containsSelected = group.wordlists.any { it.containerPath == selectedGuestPath }
+                    val fileCountText = if (group.wordlists.size == 1) {
+                        stringResource(R.string.form_wordlist_pack_count_single)
+                    } else {
+                        stringResource(R.string.form_wordlist_pack_count, group.wordlists.size)
+                    }
+
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .then(
-                                if (enabled) {
-                                    Modifier.clickable { onSelect(wordlist.guestPath) }
+                            .clickable {
+                                expandedPackIds = if (isExpanded) {
+                                    expandedPackIds - group.packId
                                 } else {
-                                    Modifier
+                                    expandedPackIds + group.packId
                                 }
-                            ),
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = group.packName,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = fileCountText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (containsSelected && !isExpanded) {
+                            Surface(
+                                shape = MaterialTheme.shapes.extraSmall,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ) {
                                 Text(
-                                    text = wordlist.name,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontFamily = FontFamily.Monospace,
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
+                                    text = stringResource(R.string.form_wordlist_selected_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = formatWordlistSize(context, wordlist.sizeBytes),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Surface(
-                                        shape = MaterialTheme.shapes.extraSmall,
-                                        color = if (wordlist.isUserImported) {
-                                            MaterialTheme.colorScheme.secondaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceVariant
-                                        },
-                                        contentColor = if (wordlist.isUserImported) {
-                                            MaterialTheme.colorScheme.onSecondaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    ) {
-                                        Text(
-                                            text = if (wordlist.isUserImported) {
-                                                stringResource(R.string.form_wordlist_custom_badge)
-                                            } else {
-                                                stringResource(R.string.form_wordlist_bundled_badge)
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                                        )
-                                    }
-                                }
                             }
-                            if (wordlist.isDeletable) {
-                                IconButton(
-                                    onClick = { onDelete(wordlist) },
-                                    enabled = enabled,
-                                    modifier = Modifier.size(32.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Delete,
-                                        contentDescription = stringResource(R.string.form_wordlist_delete_cd),
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
+                        }
+                        Icon(
+                            imageVector = if (isExpanded) {
+                                Icons.Outlined.KeyboardArrowUp
+                            } else {
+                                Icons.Outlined.KeyboardArrowDown
+                            },
+                            contentDescription = if (isExpanded) {
+                                stringResource(R.string.form_wordlist_drawer_collapse_cd)
+                            } else {
+                                stringResource(R.string.form_wordlist_drawer_expand_cd)
+                            },
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+
+                    if (isExpanded) {
+                        group.wordlists.forEachIndexed { index, wordlist ->
+                            WordlistRow(
+                                context = context,
+                                wordlist = wordlist,
+                                isSelected = selectedGuestPath == wordlist.containerPath,
+                                enabled = enabled,
+                                showCustomBadge = false,
+                                onSelect = { onSelect(wordlist.containerPath) },
+                                onDelete = null,
+                            )
+                            if (index < group.wordlists.lastIndex) {
+                                HorizontalDivider(modifier = Modifier.padding(start = 24.dp, end = 12.dp))
                             }
                         }
                     }
-                    if (index < wordlists.lastIndex) {
+
+                    if (groupIndex < packGroups.lastIndex) {
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp))
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WordlistRow(
+    context: android.content.Context,
+    wordlist: ManagedWordlist,
+    isSelected: Boolean,
+    enabled: Boolean,
+    showCustomBadge: Boolean,
+    onSelect: () -> Unit,
+    onDelete: (() -> Unit)?,
+) {
+    val rowBg = if (isSelected) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+    } else {
+        MaterialTheme.colorScheme.surface.copy(alpha = 0f)
+    }
+    Surface(
+        color = rowBg,
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (enabled) {
+                    Modifier.clickable(onClick = onSelect)
+                } else {
+                    Modifier
+                }
+            ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = if (showCustomBadge) 12.dp else 20.dp,
+                    end = if (onDelete != null) 4.dp else 12.dp,
+                    top = 6.dp,
+                    bottom = 6.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Outlined.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = wordlist.displayName,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = formatWordlistSize(context, wordlist.sizeBytes),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (showCustomBadge) {
+                        Surface(
+                            shape = MaterialTheme.shapes.extraSmall,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.form_wordlist_custom_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            if (onDelete != null && wordlist.isDeletable) {
+                IconButton(
+                    onClick = onDelete,
+                    enabled = enabled,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Delete,
+                        contentDescription = stringResource(R.string.form_wordlist_delete_cd),
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             }
         }

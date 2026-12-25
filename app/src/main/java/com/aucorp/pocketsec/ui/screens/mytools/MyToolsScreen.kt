@@ -48,6 +48,7 @@ fun MyToolsScreen(
         items = items,
         selectedCategory = null,
         installedOnly = true,
+        excludeResources = true,
     )
 
     if (installedItems.isEmpty()) {

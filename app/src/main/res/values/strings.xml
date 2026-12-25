@@ -13,6 +13,7 @@
     <string name="action_cancel">Cancel</string>
     <string name="action_enable">Enable</string>
     <string name="action_open">Open</string>
+    <string name="action_view">View</string>
     <string name="action_install">Install</string>
     <string name="action_uninstall">Uninstall</string>
     <string name="action_run">Run</string>
@@ -29,6 +30,8 @@
     <string name="badge_root">ROOT</string>
     <string name="badge_high">HIGH</string>
     <string name="badge_low_ram">Low-RAM Mode</string>
+    <string name="badge_wordlist_pack">Wordlist Pack</string>
+    <string name="badge_resource_pack">Resource</string>
     <string name="format_size_mb">%.1f MB</string>
     <string name="format_size_kb">%.1f KB</string>
     <string name="format_ram_gb">%.1f GB</string>
@@ -145,6 +148,10 @@
     <string name="tool_tab_run">Run</string>
     <string name="tool_tab_guide">Quick Guide</string>
     <string name="tool_tab_tips">Output Tips</string>
+    <string name="resource_tab_wordlists">Included Wordlists</string>
+    <string name="resource_wordlists_hint">Available automatically inside the Saved Wordlists drawer when configuring tools such as ffuf and John the Ripper.</string>
+    <string name="resource_wordlists_empty">No wordlists found yet. Install this pack from Store to browse its included files.</string>
+    <string name="resource_wordlists_count">%1$d wordlist file(s) included</string>
     <string name="form_preview_label">Live Command Preview</string>
     <string name="form_root_required_snackbar">This option requires root access.</string>
     <string name="form_low_ram_advisory">Low-RAM device (≤ 4 GB): this option may slow down your device or increase battery drain.</string>
@@ -156,6 +163,11 @@
     <string name="form_saved_wordlists_empty">No saved wordlists yet. Tap Pick File or install CTF Mini Wordlists from Store.</string>
     <string name="form_wordlist_custom_badge">Custom</string>
     <string name="form_wordlist_bundled_badge">Bundled</string>
+    <string name="form_wordlist_selected_badge">Selected</string>
+    <string name="form_wordlist_pack_count">%1$d files</string>
+    <string name="form_wordlist_pack_count_single">1 file</string>
+    <string name="form_wordlist_drawer_expand_cd">Expand wordlist pack</string>
+    <string name="form_wordlist_drawer_collapse_cd">Collapse wordlist pack</string>
     <string name="form_wordlist_delete_cd">Delete wordlist</string>
     <string name="form_wordlist_deleted_snackbar">Deleted wordlist: %1$s</string>
     <string name="form_file_imported_snackbar">Imported %1$s (%2$s)</string>

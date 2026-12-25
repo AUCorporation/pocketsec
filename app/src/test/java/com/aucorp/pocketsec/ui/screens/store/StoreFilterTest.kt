@@ -1,7 +1,10 @@
 package com.aucorp.pocketsec.ui.screens.store
 
+import com.aucorp.pocketsec.data.files.ManagedWordlist
+import com.aucorp.pocketsec.data.files.WorkspaceFileRepository
 import com.aucorp.pocketsec.domain.ModuleCategory
 import com.aucorp.pocketsec.domain.model.CatalogIndexEntry
+import com.aucorp.pocketsec.domain.model.ModuleType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -96,5 +99,97 @@ class StoreFilterTest {
             listOf("nmap"),
             StoreFilter.filter(items, selectedCategory = null, query = "nMaP").map { it.entry.id },
         )
+    }
+
+    @Test
+    fun myToolsExcludesInstalledResourcePacksWhileKeepingInstalledTools() {
+        val withResource = items + StoreModuleItem(
+            entry = CatalogIndexEntry(
+                id = "ctf-mini-wordlists",
+                name = "CTF Mini Wordlists",
+                category = ModuleCategory.WORDLIST,
+                moduleType = ModuleType.RESOURCE,
+                description = "Compact bundled wordlist pack",
+                estimatedSizeMb = 2.0,
+                requiresRootAny = false,
+                manifestPath = "catalog/ctf-mini-wordlists.json",
+            ),
+            isInstalled = true,
+        )
+
+        val myTools = StoreFilter.filter(
+            items = withResource,
+            selectedCategory = null,
+            installedOnly = true,
+            excludeResources = true,
+        )
+        assertEquals(listOf("nmap", "sqlmap"), myTools.map { it.entry.id })
+    }
+
+    @Test
+    fun storeFilterIncludesResourcePacksUnderAllAndWordlistCategory() {
+        val withResource = items + StoreModuleItem(
+            entry = CatalogIndexEntry(
+                id = "ctf-mini-wordlists",
+                name = "CTF Mini Wordlists",
+                category = ModuleCategory.WORDLIST,
+                moduleType = ModuleType.RESOURCE,
+                description = "Compact bundled wordlist pack",
+                estimatedSizeMb = 2.0,
+                requiresRootAny = false,
+                manifestPath = "catalog/ctf-mini-wordlists.json",
+            ),
+            isInstalled = false,
+        )
+
+        val allItems = StoreFilter.filter(withResource, selectedCategory = null)
+        assertEquals(4, allItems.size)
+        assertTrue(allItems.any { it.entry.id == "ctf-mini-wordlists" })
+
+        val wordlistOnly = StoreFilter.filter(withResource, selectedCategory = ModuleCategory.WORDLIST)
+        assertEquals(listOf("ctf-mini-wordlists"), wordlistOnly.map { it.entry.id })
+    }
+
+    @Test
+    fun savedWordlistsGroupingSeparatesCustomAndGroupsBundledPacks() {
+        val wordlists = listOf(
+            ManagedWordlist(
+                name = "my-custom.txt",
+                guestPath = "/work/wordlists/user/my-custom.txt",
+                sizeBytes = 1024L,
+                isDeletable = true,
+                isUserImported = true,
+            ),
+            ManagedWordlist(
+                name = "common.txt",
+                guestPath = "/usr/share/wordlists/ctf-mini-wordlists/common.txt",
+                sizeBytes = 4096L,
+                isDeletable = false,
+                isUserImported = false,
+                packId = "ctf-mini-wordlists",
+                packName = "CTF Mini Wordlists",
+            ),
+            ManagedWordlist(
+                name = "sub/extra.txt",
+                guestPath = "/usr/share/wordlists/ctf-mini-wordlists/sub/extra.txt",
+                sizeBytes = 2048L,
+                isDeletable = false,
+                isUserImported = false,
+                packId = "ctf-mini-wordlists",
+                packName = "CTF Mini Wordlists",
+            ),
+        )
+
+        val custom = WorkspaceFileRepository.filterCustomWordlists(wordlists)
+        assertEquals(listOf("my-custom.txt"), custom.map { it.displayName })
+
+        val groups = WorkspaceFileRepository.groupBundledWordlists(wordlists)
+        assertEquals(1, groups.size)
+        assertEquals("ctf-mini-wordlists", groups[0].packId)
+        assertEquals("CTF Mini Wordlists", groups[0].packName)
+        assertEquals(listOf("common.txt", "sub/extra.txt"), groups[0].wordlists.map { it.displayName })
+
+        val selectedPath = "/usr/share/wordlists/ctf-mini-wordlists/sub/extra.txt"
+        assertTrue(groups[0].wordlists.any { it.containerPath == selectedPath })
     }
 }

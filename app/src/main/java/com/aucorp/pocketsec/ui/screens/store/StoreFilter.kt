@@ -2,6 +2,7 @@ package com.aucorp.pocketsec.ui.screens.store
 
 import com.aucorp.pocketsec.domain.ModuleCategory
 import com.aucorp.pocketsec.domain.model.CatalogIndexEntry
+import com.aucorp.pocketsec.domain.model.ModuleType
 
 /**
  * UI-ready catalog entry pairing manifest index metadata with local install state.
@@ -22,10 +23,12 @@ object StoreFilter {
         selectedCategory: ModuleCategory?,
         installedOnly: Boolean = false,
         query: String = "",
+        excludeResources: Boolean = false,
     ): List<StoreModuleItem> {
         val normalizedQuery = query.trim().lowercase()
 
         return items.filter { item ->
+            if (excludeResources && item.entry.moduleType == ModuleType.RESOURCE) return@filter false
             if (installedOnly && !item.isInstalled) return@filter false
             if (selectedCategory != null && item.entry.category != selectedCategory) {
                 return@filter false
