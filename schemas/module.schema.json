@@ -157,6 +157,12 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 240
+        },
+        "license_notes": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Optional supplementary license or dataset usage notice (e.g., Nikto database terms)."
         }
       }
     },
@@ -212,6 +218,7 @@
               "ip_or_host",
               "port_range",
               "url",
+              "http_header",
               "file_path",
               "wordlist_path",
               "network_interface",
@@ -262,6 +269,14 @@
               "pattern": "^[a-z0-9_]+$"
             },
             "description": "Parameter is required unless at least one referenced parameter ID is active."
+          },
+          "requires_params": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]+$"
+            },
+            "description": "Parameter may only be active when all referenced parameter IDs are also active."
           },
           "placeholder": {
             "type": "string"

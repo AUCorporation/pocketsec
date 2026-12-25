@@ -35,13 +35,23 @@
   "parameters": [
     {
       "id": "url",
-      "label": "Target URL (with FUZZ)",
+      "label": "Target URL",
       "flag": "-u",
       "type": "text",
       "input_format": "url",
       "required": true,
       "placeholder": "http://10.10.10.10/FUZZ",
-      "description": "Target HTTP/HTTPS URL containing the FUZZ keyword where wordlist entries are injected."
+      "description": "Target HTTP/HTTPS URL. Place FUZZ here for path/query fuzzing, or inside Custom HTTP Header (-H) for VHost discovery."
+    },
+    {
+      "id": "custom_header",
+      "label": "Custom HTTP Header",
+      "flag": "-H",
+      "type": "text",
+      "input_format": "http_header",
+      "required": false,
+      "placeholder": "Host: FUZZ.example.com",
+      "description": "Optional HTTP header in 'Header-Name: value' format (e.g., 'Host: FUZZ.example.com' for VHost discovery or 'Authorization: Bearer ...')."
     },
     {
       "id": "wordlist",
@@ -128,6 +138,17 @@
         "wordlist": "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/small.txt",
         "threads": 15,
         "recursion": true
+      }
+    },
+    {
+      "id": "vhost_discovery",
+      "title": "VHost Discovery",
+      "description": "Fuzz virtual hosts via the Host header. Pair with Filter Response Size (-fs) to hide the default vhost response.",
+      "values": {
+        "url": "https://example.com",
+        "custom_header": "Host: FUZZ.example.com",
+        "wordlist": "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt",
+        "threads": 20
       }
     }
   ],

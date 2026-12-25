@@ -10,6 +10,7 @@ Netcat (`nc`, OpenBSD variant) is a versatile TCP/UDP networking utility often c
 - **`-p <source_port>` (Source Port, Optional):** Selects the local outgoing source port for client connections. Conflicts with `-l`, and binding source ports below `1024` requires **ROOT** privileges (use `1024–65535` in non-root proot mode).
 - **`-v` (Verbose):** Reports connection results and socket errors clearly.
 - **`-u` (UDP Mode):** Switches transport from TCP to UDP.
+- **`-4` (Force IPv4):** Restricts lookups and connections to IPv4 only. Useful on IPv4-only mobile or cellular networks to prevent IPv6 (`AAAA`) fallback `Network unreachable` errors.
 - **`-w <sec>` (Timeout):** Sets how many seconds Netcat waits for a connect or idle transfer before giving up.
 
 ## Common CTF Scenarios

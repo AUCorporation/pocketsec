@@ -7,8 +7,9 @@ Tap **Pick File** on Hash File to import an auto-cleaned temporary copy under `/
 
 ## Key Flags
 - **`--wordlist=<path>` (Wordlist):** Dictionary file of candidate passwords. John requires `=` between the flag and path (conflicts with `--incremental` and `--show`).
-- **`--incremental` (Brute-Force):** Exhaustive character-by-character cracking (**high resource impact** on phone CPU and battery; conflicts with `--wordlist` and `--show`).
-- **`--show` (Show Cracked):** Prints passwords already cracked and stored in John's pot file (conflicts with `--wordlist` and `--incremental`; may be combined with `--format=<name>`).
+- **`--rules` (Wordlist Mangling Rules):** Enables John's default word mangling rules (capitalization, leetspeak, number suffixes) on the selected wordlist (**high resource impact**; requires `--wordlist` and conflicts with `--incremental` and `--show`).
+- **`--incremental` (Brute-Force):** Exhaustive character-by-character cracking (**high resource impact** on phone CPU and battery; conflicts with `--wordlist`, `--rules`, and `--show`).
+- **`--show` (Show Cracked):** Prints passwords already cracked and stored in John's pot file (conflicts with `--wordlist`, `--rules`, and `--incremental`; may be combined with `--format=<name>`).
 - **`--format=<name>` (Hash Format):** Forces a specific hash format such as `raw-md5`, `raw-sha256`, or `bcrypt` using `=` syntax.
 
 ## Common CTF Scenarios
@@ -20,6 +21,12 @@ Tests a hash file against the bundled `common.txt` wordlist.
 
 ```sh
 john --wordlist=/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt /work/hashes.txt
+```
+
+To try common password mutations (e.g., `Password1`, `p@ssword`), enable **Wordlist Mangling Rules** (`--rules`):
+
+```sh
+john --wordlist=/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt --rules /work/hashes.txt
 ```
 
 ### 2. Show Cracked Hashes

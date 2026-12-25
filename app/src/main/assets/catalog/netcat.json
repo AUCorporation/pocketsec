@@ -98,6 +98,14 @@
       "description": "Uses UDP instead of the default TCP protocol."
     },
     {
+      "id": "force_ipv4",
+      "label": "Force IPv4",
+      "flag": "-4",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Use IPv4 only to avoid IPv6 (AAAA) fallback 'Network unreachable' errors on IPv4-only mobile networks."
+    },
+    {
       "id": "timeout",
       "label": "Timeout (seconds)",
       "flag": "-w",

@@ -173,12 +173,17 @@ def validate_legal_block(rel_manifest: Path, legal: object, errors: list[str]) -
         if has_forbidden_legal_placeholder(url):
             errors.append(f"{rel_manifest}: legal.{url_field} contains forbidden placeholder '{url}'")
 
-    attribution = legal.get("attribution")
-    if attribution is not None:
-        if not isinstance(attribution, str) or not attribution.strip():
-            errors.append(f"{rel_manifest}: legal.attribution must be a non-empty string when provided")
-        elif has_forbidden_legal_placeholder(attribution):
-            errors.append(f"{rel_manifest}: legal.attribution contains forbidden placeholder '{attribution}'")
+    for text_field in ("attribution", "license_notes"):
+        val = legal.get(text_field)
+        if val is not None:
+            if not isinstance(val, str) or not val.strip():
+                errors.append(
+                    f"{rel_manifest}: legal.{text_field} must be a non-empty string when provided"
+                )
+            elif has_forbidden_legal_placeholder(val):
+                errors.append(
+                    f"{rel_manifest}: legal.{text_field} contains forbidden placeholder '{val}'"
+                )
 
 
 def main() -> int:
@@ -401,6 +406,22 @@ def main() -> int:
                             errors.append(
                                 f"{rel_manifest}: parameter '{pid}' references unknown required_unless id '{ref_id}'"
                             )
+                req_params = param.get("requires_params") or []
+                if req_params:
+                    own_conflicts = set(param.get("conflicts_with", []) or [])
+                    for ref_id in req_params:
+                        if ref_id == pid:
+                            errors.append(
+                                f"{rel_manifest}: parameter '{pid}' requires_params cannot reference itself"
+                            )
+                        elif ref_id not in param_map:
+                            errors.append(
+                                f"{rel_manifest}: parameter '{pid}' references unknown requires_params id '{ref_id}'"
+                            )
+                        elif ref_id in own_conflicts:
+                            errors.append(
+                                f"{rel_manifest}: parameter '{pid}' cannot both require and conflict with '{ref_id}'"
+                            )
                 for conflict_id in param.get("conflicts_with", []) or []:
                     if conflict_id == pid:
                         errors.append(f"{rel_manifest}: parameter '{pid}' conflicts with itself")
@@ -481,6 +502,11 @@ def main() -> int:
                         if conflict_id in enabled_keys:
                             errors.append(
                                 f"{rel_manifest}: preset '{preset_id}' enables conflicting parameters '{key}' and '{conflict_id}'"
+                            )
+                    for req_id in param_map[key].get("requires_params", []) or []:
+                        if req_id not in enabled_keys:
+                            errors.append(
+                                f"{rel_manifest}: preset '{preset_id}' enables '{key}' without required parameter '{req_id}'"
                             )
 
         output_tips = data.get("output_tips", []) or []

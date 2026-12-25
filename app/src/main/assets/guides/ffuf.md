@@ -6,11 +6,12 @@ ffuf (Fuzz Faster U Fool) is a fast web fuzzer written in Go. It replaces the `F
 Tap **Pick File** on the Wordlist field to import and reuse a custom wordlist from **Saved Wordlists** (`/work/wordlists/user/`), or use the bundled lists under `/usr/share/wordlists/`.
 
 ## Key Flags
-- **`-u <url>` (Target URL):** Target HTTP/HTTPS URL containing `FUZZ` where wordlist entries are substituted.
+- **`-u <url>` (Target URL):** Target HTTP/HTTPS URL. Place `FUZZ` in the URL for path/query fuzzing, or in `-H` for virtual host discovery.
+- **`-H <header>` (Custom HTTP Header):** Sends an extra header in `Header-Name: value` format—such as `Host: FUZZ.example.com` for VHost fuzzing or `Authorization: Bearer ...` for authenticated scans.
 - **`-w <path>` (Wordlist):** Path to a wordlist inside `/usr/share/wordlists/` or `/work/`.
 - **`-t <num>` (Threads):** Number of concurrent requests. Keep at `10-40` on low-RAM Android devices.
 - **`-mc <codes>` (Match Codes):** Comma-separated HTTP status codes to display.
-- **`-fs <size>` (Filter Size):** Hides noisy responses matching a fixed byte size (such as soft 404 pages).
+- **`-fs <size>` (Filter Size):** Hides noisy responses matching a fixed byte size (such as soft 404 pages or the default virtual host response).
 - **`-recursion` (Recursive Fuzzing):** Automatically scans inside discovered directories (**high resource impact**).
 
 ## Common CTF Scenarios
@@ -40,6 +41,15 @@ Uses the smaller `small.txt` list to recursively explore discovered folders whil
 
 ```sh
 ffuf -u http://10.10.10.10/FUZZ -w /usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/small.txt -t 15 -recursion
+```
+
+### 4. VHost Discovery
+Matches preset: **VHost Discovery** (`-u https://example.com -H "Host: FUZZ.example.com" -w common.txt -t 20`)
+
+Discovers hidden virtual hosts by fuzzing the `Host` header instead of the URL path. Run it once to note the default virtual host's `Size:` value, then re-run with `-fs <bytes>` to filter out the default response and reveal real subdomains.
+
+```sh
+ffuf -u https://example.com -H "Host: FUZZ.example.com" -w /usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt -t 20 -fs 4242
 ```
 
 ## Reading the Output

@@ -60,6 +60,23 @@
       "description": "Dictionary file to test candidate passwords from."
     },
     {
+      "id": "enable_rules",
+      "label": "Wordlist Mangling Rules",
+      "flag": "--rules",
+      "type": "toggle",
+      "requires_root": false,
+      "resource_impact": "high",
+      "warning_text": "Wordlist mangling rules multiply candidate passwords significantly, increasing CPU load, device heat, and battery drain.",
+      "requires_params": [
+        "wordlist"
+      ],
+      "conflicts_with": [
+        "incremental",
+        "show_cracked"
+      ],
+      "description": "Applies John's built-in word mangling rules (capitalization, leetspeak, number suffixes) to the selected wordlist."
+    },
+    {
       "id": "incremental",
       "label": "Incremental Brute-Force",
       "flag": "--incremental",
@@ -68,6 +85,7 @@
       "resource_impact": "high",
       "conflicts_with": [
         "wordlist",
+        "enable_rules",
         "show_cracked"
       ],
       "warning_text": "Incremental mode uses sustained high CPU, drains battery rapidly, and heats up mobile devices.",
@@ -81,6 +99,7 @@
       "requires_root": false,
       "conflicts_with": [
         "wordlist",
+        "enable_rules",
         "incremental"
       ],
       "description": "Displays passwords that have already been cracked and saved in the pot file."
