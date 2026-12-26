@@ -156,7 +156,11 @@ def parse_elf_metadata(
         errors.append(f"{apk_name}: '{entry_name}' has unexpected endianness ei_data={ei_data} (expected little-endian 1)")
         return None
 
-    expected_class, expected_machine = EXPECTED_ABI_ELF[abi]
+    # Optional 32-bit PRoot compat loader is always 32-bit ARM even when packaged under lib/arm64-v8a/.
+    if lib_name == "libproot_loader32.so":
+        expected_class, expected_machine = EXPECTED_ABI_ELF["armeabi-v7a"]
+    else:
+        expected_class, expected_machine = EXPECTED_ABI_ELF[abi]
     if ei_class == 2:
         (
             _e_type,
@@ -234,8 +238,9 @@ def parse_elf_metadata(
         errors.append(f"{apk_name}: '{entry_name}' has zero PT_LOAD segments")
         return None
 
-    # Enforce Android 15+ 16 KB page alignment on all arm64-v8a libraries and on libpocketsec_pty.so across all ABIs.
-    require_16kb = abi == "arm64-v8a" or lib_name == "libpocketsec_pty.so"
+    # Enforce Android 15+ 16 KB page alignment on all 64-bit arm64-v8a libraries (excluding optional
+    # 32-bit compat libproot_loader32.so) and on libpocketsec_pty.so across all ABIs.
+    require_16kb = (abi == "arm64-v8a" and lib_name != "libproot_loader32.so") or lib_name == "libpocketsec_pty.so"
     if require_16kb:
         bad_aligns = [hex(a) for a in pt_load_aligns if a < MIN_16KB_ALIGN]
         if bad_aligns:
