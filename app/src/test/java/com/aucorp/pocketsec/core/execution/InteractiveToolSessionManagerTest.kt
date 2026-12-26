@@ -234,8 +234,195 @@ class InteractiveToolSessionManagerTest {
             // Idempotent second terminate() must succeed cleanly without errors.
             manager.terminate()
             assertFalse(manager.state.value.isRunning)
+            assertTrue(
+                manager.state.value.lines.any {
+                    it.stream == StreamType.SYSTEM && it.text == "[PocketSec] Session terminated (exit code 137)."
+                }
+            )
         } finally {
             manager.terminate()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun buildEffectiveEnvironmentMatchesProcessRunnerForClearAndInheritedModes() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val manager = InteractiveToolSessionManager(
+            scope = scope,
+            backendProvider = { RecordingBackend() },
+            rootfsDir = tempFolder.newFolder("rootfs-env"),
+            outputArchiver = OutputArchiver(tempFolder.newFolder("logs-env")),
+            ptyBridge = FakePtyProcessBridge(FakePtyProcessHandle(pid = 1234)),
+            ioDispatcher = Dispatchers.IO,
+        )
+        try {
+            val simulatedHostEnv = mapOf(
+                "PATH" to "/system/bin",
+                "LD_PRELOAD" to "/evil/preload.so",
+                "PROOT_TMP_DIR" to "/stale/proot",
+                "PROOT_NO_SECCOMP" to "1",
+                "ANDROID_ROOT" to "/system",
+            )
+
+            // Proot mode (clearEnvironment = true): strictly uses invocation.environment only.
+            val prootEnv = manager.buildEffectiveEnvironment(
+                invocation = ProcessInvocation(
+                    command = listOf("/lib/libproot.so"),
+                    environment = mapOf("HOME" to "/root", "TERM" to "xterm", "PROOT_TMP_DIR" to "/app/cache/proot_tmp"),
+                    clearEnvironment = true,
+                ),
+                hostEnv = simulatedHostEnv,
+            )
+            assertEquals(
+                mapOf("HOME" to "/root", "TERM" to "xterm", "PROOT_TMP_DIR" to "/app/cache/proot_tmp"),
+                prootEnv,
+            )
+
+            // Root mode (clearEnvironment = false): preserves host env while scrubbing LD_PRELOAD and stale PROOT_*.
+            val rootEnv = manager.buildEffectiveEnvironment(
+                invocation = ProcessInvocation(
+                    command = listOf("/system/bin/su", "0"),
+                    environment = mapOf("CUSTOM" to "ok"),
+                    clearEnvironment = false,
+                ),
+                hostEnv = simulatedHostEnv,
+            )
+            assertEquals("/system/bin", rootEnv["PATH"])
+            assertEquals("/system", rootEnv["ANDROID_ROOT"])
+            assertEquals("ok", rootEnv["CUSTOM"])
+            assertFalse("LD_PRELOAD must be scrubbed", "LD_PRELOAD" in rootEnv)
+            assertFalse("Stale PROOT_TMP_DIR must be scrubbed", "PROOT_TMP_DIR" in rootEnv)
+            assertFalse("Stale PROOT_NO_SECCOMP must be scrubbed", "PROOT_NO_SECCOMP" in rootEnv)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun zeroOutputSigsegvAndNonZeroExitAppendDiagnosticsAndSaveLog() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val rootfsDir = tempFolder.newFolder("rootfs-diag")
+        val logsDir = tempFolder.newFolder("logs-diag")
+        val archiver = OutputArchiver(logsDir)
+
+        // 1. Zero-output SIGSEGV (exitCode = 139) appends signal diagnostic on STDERR and saves log cleanly.
+        val sigsegvHandle = FakePtyProcessHandle(pid = 5101)
+        val sigsegvManager = InteractiveToolSessionManager(
+            scope = scope,
+            backendProvider = { RecordingBackend() },
+            rootfsDir = rootfsDir,
+            outputArchiver = archiver,
+            ptyBridge = FakePtyProcessBridge(sigsegvHandle),
+            ioDispatcher = Dispatchers.IO,
+            flushIntervalMs = 20L,
+        )
+        try {
+            sigsegvManager.start(
+                manifest = sshManifest(),
+                argv = listOf("ssh", "10.10.10.10"),
+                displayCommand = "ssh 10.10.10.10",
+            )
+            awaitCondition("SIGSEGV session did not start") { sigsegvManager.state.value.isRunning }
+
+            sigsegvHandle.completeNormally(exitCode = 139)
+            awaitCondition("SIGSEGV session did not finish") {
+                !sigsegvManager.state.value.isRunning && sigsegvManager.state.value.exitCode == 139
+            }
+
+            val expectedSigLine = "[PocketSec] Process terminated by signal 11 (SIGSEGV, exit code 139)."
+            assertTrue(
+                "Expected SIGSEGV diagnostic line in state.lines: ${sigsegvManager.state.value.lines}",
+                sigsegvManager.state.value.lines.any { it.stream == StreamType.STDERR && it.text == expectedSigLine },
+            )
+            assertTrue(sigsegvManager.hasSessionForTool("ssh"))
+            val sigLogFile = sigsegvManager.saveLog()
+            assertTrue(sigLogFile.isFile)
+            assertTrue(sigLogFile.readText(Charsets.UTF_8).contains(expectedSigLine))
+        } finally {
+            sigsegvManager.terminate()
+        }
+
+        // 2. Zero-output non-zero exit (exitCode = 255) appends clear no-output exit diagnostic and saves log cleanly.
+        val exit255Handle = FakePtyProcessHandle(pid = 5102)
+        val exit255Manager = InteractiveToolSessionManager(
+            scope = scope,
+            backendProvider = { RecordingBackend() },
+            rootfsDir = rootfsDir,
+            outputArchiver = archiver,
+            ptyBridge = FakePtyProcessBridge(exit255Handle),
+            ioDispatcher = Dispatchers.IO,
+            flushIntervalMs = 20L,
+        )
+        try {
+            exit255Manager.start(
+                manifest = sshManifest(),
+                argv = listOf("ssh", "10.10.10.10"),
+                displayCommand = "ssh 10.10.10.10",
+            )
+            awaitCondition("Exit-255 session did not start") { exit255Manager.state.value.isRunning }
+
+            exit255Handle.completeNormally(exitCode = 255)
+            awaitCondition("Exit-255 session did not finish") {
+                !exit255Manager.state.value.isRunning && exit255Manager.state.value.exitCode == 255
+            }
+
+            val expectedExit255Line = "[PocketSec] Process exited with code 255 (no output captured)."
+            assertTrue(
+                "Expected exit-255 diagnostic line in state.lines: ${exit255Manager.state.value.lines}",
+                exit255Manager.state.value.lines.any { it.stream == StreamType.SYSTEM && it.text == expectedExit255Line },
+            )
+            val exit255LogFile = exit255Manager.saveLog()
+            assertTrue(exit255LogFile.isFile)
+            assertTrue(exit255LogFile.readText(Charsets.UTF_8).contains(expectedExit255Line))
+        } finally {
+            exit255Manager.terminate()
+        }
+
+        // 3. Child execve failure reported via IOException from ptyBridge.spawn populates lines, errorMessage, and saveLog().
+        val failingBridge = object : PtyProcessBridge {
+            override fun spawn(
+                executablePath: String,
+                argv: List<String>,
+                environment: Map<String, String>,
+                workingDirectory: File?,
+                rows: Int,
+                cols: Int,
+            ): PtyProcessHandle {
+                throw IOException("PTY child failed at 'execve': Permission denied (errno=13)")
+            }
+        }
+        val spawnFailManager = InteractiveToolSessionManager(
+            scope = scope,
+            backendProvider = { RecordingBackend() },
+            rootfsDir = rootfsDir,
+            outputArchiver = archiver,
+            ptyBridge = failingBridge,
+            ioDispatcher = Dispatchers.IO,
+            flushIntervalMs = 20L,
+        )
+        try {
+            spawnFailManager.start(
+                manifest = sshManifest(),
+                argv = listOf("ssh", "10.10.10.10"),
+                displayCommand = "ssh 10.10.10.10",
+            )
+            awaitCondition("Spawn failure errorMessage did not populate") {
+                !spawnFailManager.state.value.isRunning &&
+                    spawnFailManager.state.value.errorMessage?.contains("PTY child failed at 'execve'") == true
+            }
+
+            assertTrue(
+                spawnFailManager.state.value.lines.any {
+                    it.stream == StreamType.SYSTEM && it.text.contains("PTY child failed at 'execve'")
+                }
+            )
+            assertTrue(spawnFailManager.hasSessionForTool("ssh"))
+            val failLogFile = spawnFailManager.saveLog()
+            assertTrue(failLogFile.isFile)
+            assertTrue(failLogFile.readText(Charsets.UTF_8).contains("PTY child failed at 'execve'"))
+        } finally {
+            spawnFailManager.terminate()
             scope.cancel()
         }
     }

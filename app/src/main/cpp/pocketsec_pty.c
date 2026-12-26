@@ -34,6 +34,18 @@
 #define POCKETSEC_IO_CHUNK 4096
 #define POCKETSEC_MAX_FALLBACK_FD 4096
 
+#define POCKETSEC_STEP_SETSID     1
+#define POCKETSEC_STEP_OPEN_SLAVE 2
+#define POCKETSEC_STEP_TIOCSCTTY  3
+#define POCKETSEC_STEP_DUP2       4
+#define POCKETSEC_STEP_CHDIR      5
+#define POCKETSEC_STEP_EXECVE     6
+
+struct pocketsec_child_error {
+    int32_t step;
+    int32_t err_num;
+};
+
 struct pocketsec_dirent64 {
     uint64_t d_ino;
     int64_t d_off;
@@ -176,8 +188,61 @@ static int parse_nonneg_fd(const char *name, int *out_fd) {
     return 0;
 }
 
+/*
+ * Direct SYS_close syscall for forked child processes only.
+ * Bypasses Bionic fdsan so inherited ART/Binder-owned fds never trigger SIGABRT/SIGSEGV.
+ */
+static void raw_close_fd(int fd) {
+    if (fd >= 0) {
+        (void)syscall(SYS_close, fd);
+    }
+}
+
+static const char *child_step_name(int32_t step) {
+    switch (step) {
+        case POCKETSEC_STEP_SETSID:
+            return "setsid";
+        case POCKETSEC_STEP_OPEN_SLAVE:
+            return "open_slave";
+        case POCKETSEC_STEP_TIOCSCTTY:
+            return "tiocsctty";
+        case POCKETSEC_STEP_DUP2:
+            return "dup2";
+        case POCKETSEC_STEP_CHDIR:
+            return "chdir";
+        case POCKETSEC_STEP_EXECVE:
+            return "execve";
+        default:
+            return "unknown";
+    }
+}
+
+static void report_child_error(int err_fd, int32_t step, int err_num) {
+    if (err_fd < 0) {
+        return;
+    }
+    struct pocketsec_child_error payload;
+    payload.step = step;
+    payload.err_num = (int32_t)err_num;
+    const uint8_t *ptr = (const uint8_t *)&payload;
+    size_t total = 0;
+    while (total < sizeof(payload)) {
+        ssize_t n = write(err_fd, ptr + total, sizeof(payload) - total);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            break;
+        }
+        if (n == 0) {
+            break;
+        }
+        total += (size_t)n;
+    }
+}
+
 /* Async-signal-safe helper executed only inside the forked child before execve(). */
-static void close_inherited_fds_from(int min_fd) {
+static void close_inherited_fds_from(int min_fd, int keep_fd) {
     int dir_fd = open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dir_fd >= 0) {
         char buf[4096];
@@ -200,13 +265,13 @@ static void close_inherited_fds_from(int min_fd) {
                 }
                 const char *d_name = buf + pos + offsetof(struct pocketsec_dirent64, d_name);
                 int fd = -1;
-                if (parse_nonneg_fd(d_name, &fd) == 0 && fd >= min_fd && fd != dir_fd) {
-                    close(fd);
+                if (parse_nonneg_fd(d_name, &fd) == 0 && fd >= min_fd && fd != dir_fd && fd != keep_fd) {
+                    raw_close_fd(fd);
                 }
                 pos += (long)reclen;
             }
         }
-        close(dir_fd);
+        raw_close_fd(dir_fd);
         return;
     }
 
@@ -220,7 +285,9 @@ static void close_inherited_fds_from(int min_fd) {
         }
     }
     for (int fd = min_fd; fd < max_fd; ++fd) {
-        close(fd);
+        if (fd != keep_fd) {
+            raw_close_fd(fd);
+        }
     }
 }
 
@@ -336,11 +403,26 @@ Java_com_aucorp_pocketsec_core_execution_NativePtyBridge_nativeSpawnPty(
         return NULL;
     }
 
+    int err_pipe[2] = { -1, -1 };
+    if (pipe2(err_pipe, O_CLOEXEC) != 0) {
+        int saved = errno;
+        close(master_fd);
+        close(wakeup_fd);
+        free(c_exec);
+        free(c_cwd);
+        free_string_array(c_argv);
+        free_string_array(c_envp);
+        throw_io_exception(env, "pipe2() failed", saved);
+        return NULL;
+    }
+
     pid_t pid = fork();
     if (pid < 0) {
         int saved = errno;
         close(master_fd);
         close(wakeup_fd);
+        close(err_pipe[0]);
+        close(err_pipe[1]);
         free(c_exec);
         free(c_cwd);
         free_string_array(c_argv);
@@ -350,16 +432,33 @@ Java_com_aucorp_pocketsec_core_execution_NativePtyBridge_nativeSpawnPty(
     }
 
     if (pid == 0) {
-        /* Child process: async-signal-safe operations only. */
-        close(master_fd);
-        close(wakeup_fd);
+        /* Child process: async-signal-safe operations only, raw SYS_close to bypass Bionic fdsan. */
+        raw_close_fd(master_fd);
+        raw_close_fd(wakeup_fd);
+        raw_close_fd(err_pipe[0]);
+
+        int err_pipe_wr = err_pipe[1];
+        if (err_pipe_wr <= STDERR_FILENO) {
+            int moved = fcntl(err_pipe_wr, F_DUPFD_CLOEXEC, 3);
+            if (moved >= 3) {
+                raw_close_fd(err_pipe_wr);
+                err_pipe_wr = moved;
+            }
+        }
+
+        stack_t ss;
+        memset(&ss, 0, sizeof(ss));
+        ss.ss_flags = SS_DISABLE;
+        (void)sigaltstack(&ss, NULL);
 
         sigset_t empty_set;
         sigemptyset(&empty_set);
         sigprocmask(SIG_SETMASK, &empty_set, NULL);
 
         static const int reset_sigs[] = {
-            SIGINT, SIGQUIT, SIGTERM, SIGPIPE, SIGCHLD, SIGTSTP, SIGTTIN, SIGTTOU
+            SIGABRT, SIGALRM, SIGBUS, SIGCHLD, SIGCONT, SIGFPE, SIGHUP, SIGILL,
+            SIGINT, SIGPIPE, SIGQUIT, SIGSEGV, SIGSYS, SIGTERM, SIGTRAP, SIGTSTP,
+            SIGTTIN, SIGTTOU, SIGUSR1, SIGUSR2, SIGXCPU, SIGXFSZ
         };
         struct sigaction sa;
         memset(&sa, 0, sizeof(sa));
@@ -370,40 +469,94 @@ Java_com_aucorp_pocketsec_core_execution_NativePtyBridge_nativeSpawnPty(
         }
 
         if (setsid() < 0) {
+            report_child_error(err_pipe_wr, POCKETSEC_STEP_SETSID, errno);
             _exit(127);
         }
 
         int slave_fd = open(slave_name, O_RDWR);
         if (slave_fd < 0) {
+            report_child_error(err_pipe_wr, POCKETSEC_STEP_OPEN_SLAVE, errno);
             _exit(127);
         }
 
         (void)ioctl(slave_fd, TIOCSCTTY, 0);
 
-        while (dup2(slave_fd, STDIN_FILENO) < 0 && errno == EINTR) {}
-        while (dup2(slave_fd, STDOUT_FILENO) < 0 && errno == EINTR) {}
-        while (dup2(slave_fd, STDERR_FILENO) < 0 && errno == EINTR) {}
+        int dup_rc;
+        do {
+            dup_rc = dup2(slave_fd, STDIN_FILENO);
+        } while (dup_rc < 0 && errno == EINTR);
+        if (dup_rc < 0) {
+            report_child_error(err_pipe_wr, POCKETSEC_STEP_DUP2, errno);
+            _exit(127);
+        }
+        do {
+            dup_rc = dup2(slave_fd, STDOUT_FILENO);
+        } while (dup_rc < 0 && errno == EINTR);
+        if (dup_rc < 0) {
+            report_child_error(err_pipe_wr, POCKETSEC_STEP_DUP2, errno);
+            _exit(127);
+        }
+        do {
+            dup_rc = dup2(slave_fd, STDERR_FILENO);
+        } while (dup_rc < 0 && errno == EINTR);
+        if (dup_rc < 0) {
+            report_child_error(err_pipe_wr, POCKETSEC_STEP_DUP2, errno);
+            _exit(127);
+        }
         if (slave_fd > STDERR_FILENO) {
-            close(slave_fd);
+            raw_close_fd(slave_fd);
         }
 
-        close_inherited_fds_from(3);
+        close_inherited_fds_from(3, err_pipe_wr);
 
         if (c_cwd != NULL && c_cwd[0] != '\0') {
             if (chdir(c_cwd) != 0) {
+                report_child_error(err_pipe_wr, POCKETSEC_STEP_CHDIR, errno);
                 _exit(127);
             }
         }
 
         execve(c_exec, c_argv, c_envp);
+        report_child_error(err_pipe_wr, POCKETSEC_STEP_EXECVE, errno);
         _exit(127);
     }
 
-    /* Parent process: free pre-fork C buffers and return [masterFd, childPid, wakeupFd]. */
+    /* Parent process: close write end, wait for O_CLOEXEC EOF or child error payload. */
+    close(err_pipe[1]);
+
+    struct pocketsec_child_error child_err;
+    memset(&child_err, 0, sizeof(child_err));
+    uint8_t *err_ptr = (uint8_t *)&child_err;
+    size_t err_bytes = 0;
+    while (err_bytes < sizeof(child_err)) {
+        ssize_t n = read(err_pipe[0], err_ptr + err_bytes, sizeof(child_err) - err_bytes);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            break;
+        }
+        if (n == 0) {
+            break;
+        }
+        err_bytes += (size_t)n;
+    }
+    close(err_pipe[0]);
+
     free(c_exec);
     free(c_cwd);
     free_string_array(c_argv);
     free_string_array(c_envp);
+
+    if (err_bytes == sizeof(child_err)) {
+        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+        close(master_fd);
+        close(wakeup_fd);
+        char prefix[128];
+        snprintf(prefix, sizeof(prefix), "PTY child failed at '%s'", child_step_name(child_err.step));
+        throw_io_exception(env, prefix, (int)child_err.err_num);
+        return NULL;
+    }
 
     jintArray result = (*env)->NewIntArray(env, 3);
     if (result == NULL) {

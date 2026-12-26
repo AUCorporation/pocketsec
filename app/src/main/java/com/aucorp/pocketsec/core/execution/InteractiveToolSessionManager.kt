@@ -80,6 +80,7 @@ class InteractiveToolSessionManager(
         val stopRequested: AtomicBoolean = AtomicBoolean(false),
         val terminationStarted: AtomicBoolean = AtomicBoolean(false),
         val reaped: AtomicBoolean = AtomicBoolean(false),
+        val exitLogged: AtomicBoolean = AtomicBoolean(false),
     )
 
     private val logStore = RingBufferLogStore(maxLines = maxLines)
@@ -301,6 +302,15 @@ class InteractiveToolSessionManager(
     }
 
     /**
+     * Returns true when this manager currently holds an active or completed session for [toolId].
+     */
+    fun hasSessionForTool(toolId: String): Boolean {
+        val current = _state.value
+        return current.toolId == toolId &&
+            (current.isRunning || current.lines.isNotEmpty() || current.exitCode != null || current.errorMessage != null)
+    }
+
+    /**
      * Archives the bounded session output as a `.txt` log inside app-private storage.
      */
     suspend fun saveLog(): File = withContext(ioDispatcher) {
@@ -445,11 +455,13 @@ class InteractiveToolSessionManager(
                                 handle.waitFor(noHang = false)
                             }
                             session.reaped.set(true)
+                            val normalizedCode = code.takeIf { c -> c >= 0 }
                             if (activeSession === session) {
+                                appendExitDiagnosticOnce(session, normalizedCode)
                                 _state.update {
                                     it.copy(
                                         isRunning = false,
-                                        exitCode = code.takeIf { c -> c >= 0 },
+                                        exitCode = normalizedCode,
                                         isEchoDisabled = false,
                                     )
                                 }
@@ -460,15 +472,17 @@ class InteractiveToolSessionManager(
                         cancelHandle?.dispose()
                         withContext(NonCancellable + ioDispatcher) {
                             flusherJob.cancel()
+                            var finalCode: Int? = null
                             if (!session.reaped.get()) {
-                                val code = terminateHandleSafely(session)
-                                if (activeSession === session && code != null && _state.value.exitCode == null) {
-                                    _state.update { it.copy(exitCode = code) }
+                                finalCode = terminateHandleSafely(session)
+                                if (activeSession === session && finalCode != null && _state.value.exitCode == null) {
+                                    _state.update { it.copy(exitCode = finalCode) }
                                 }
                             } else {
                                 runCatching { handle.closeMaster() }
                             }
                             if (activeSession === session) {
+                                appendExitDiagnosticOnce(session, _state.value.exitCode ?: finalCode)
                                 activeSession = null
                                 _state.update {
                                     it.copy(
@@ -511,6 +525,7 @@ class InteractiveToolSessionManager(
         if (session != null) {
             session.stopRequested.set(true)
             exitCode = terminateHandleSafely(session)
+            appendExitDiagnosticOnce(session, _state.value.exitCode ?: exitCode)
         }
         if (job != null) {
             job.cancel()
@@ -664,10 +679,13 @@ class InteractiveToolSessionManager(
         }
     }
 
-    private fun buildEffectiveEnvironment(invocation: ProcessInvocation): Map<String, String> {
+    internal fun buildEffectiveEnvironment(
+        invocation: ProcessInvocation,
+        hostEnv: Map<String, String> = System.getenv(),
+    ): Map<String, String> {
         val env = LinkedHashMap<String, String>()
         if (!invocation.clearEnvironment) {
-            for ((key, value) in System.getenv()) {
+            for ((key, value) in hostEnv) {
                 if (key == "LD_PRELOAD" && key !in invocation.environment) continue
                 if (key.startsWith("PROOT_") && key !in invocation.environment) continue
                 env[key] = value
@@ -675,6 +693,59 @@ class InteractiveToolSessionManager(
         }
         env.putAll(invocation.environment)
         return env
+    }
+
+    private fun appendExitDiagnosticOnce(session: ActiveSession, code: Int?) {
+        if (!session.exitLogged.compareAndSet(false, true)) return
+        if (session.stopRequested.get()) {
+            val suffix = if (code != null) " (exit code $code)" else ""
+            appendSystemLine("[PocketSec] Session terminated$suffix.")
+            return
+        }
+        if (code == null) return
+        when {
+            code in 129..192 -> {
+                val sig = code - 128
+                val sigName = signalName(sig)
+                logStore.append(
+                    LogLine(
+                        timestampMs = System.currentTimeMillis(),
+                        stream = StreamType.STDERR,
+                        text = "[PocketSec] Process terminated by signal $sig ($sigName, exit code $code).",
+                    )
+                )
+                dirty.set(true)
+            }
+
+            code == 0 -> {
+                appendSystemLine("[PocketSec] Process exited with code 0.")
+            }
+
+            else -> {
+                val message = if (logStore.snapshot().isEmpty()) {
+                    "[PocketSec] Process exited with code $code (no output captured)."
+                } else {
+                    "[PocketSec] Process exited with code $code."
+                }
+                appendSystemLine(message)
+            }
+        }
+    }
+
+    private fun signalName(sig: Int): String = when (sig) {
+        1 -> "SIGHUP"
+        2 -> "SIGINT"
+        3 -> "SIGQUIT"
+        4 -> "SIGILL"
+        6 -> "SIGABRT"
+        7 -> "SIGBUS"
+        8 -> "SIGFPE"
+        9 -> "SIGKILL"
+        11 -> "SIGSEGV"
+        13 -> "SIGPIPE"
+        15 -> "SIGTERM"
+        31 -> "SIGSYS"
+        else -> "SIG$sig"
     }
 
     private fun appendSystemLine(text: String) {
