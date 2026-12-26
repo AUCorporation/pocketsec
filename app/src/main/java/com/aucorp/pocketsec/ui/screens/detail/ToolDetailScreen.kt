@@ -176,7 +176,7 @@ fun ToolDetailScreen(
         AlertDialog(
             onDismissRequest = { showTerminateDialog = false },
             title = { Text(text = stringResource(R.string.interactive_terminate_title)) },
-            text = { Text(text = stringResource(R.string.interactive_terminate_body)) },
+            text = { Text(text = stringResource(R.string.interactive_detail_terminate_body)) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -935,7 +935,7 @@ private fun ResourcePackDetailScreen(
             TopAppBar(
                 title = { Text(text = manifest.name) },
                 navigationIcon = {
-                    IconButton(onClick = ::requestBack) {
+                    IconButton(onClick = onBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                             contentDescription = stringResource(R.string.action_back),

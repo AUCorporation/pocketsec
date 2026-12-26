@@ -482,7 +482,10 @@ class InteractiveToolSessionManager(
                                 runCatching { handle.closeMaster() }
                             }
                             if (activeSession === session) {
-                                appendExitDiagnosticOnce(session, _state.value.exitCode ?: finalCode)
+                                val resolvedCode = _state.value.exitCode ?: finalCode
+                                if (resolvedCode != null || session.reaped.get()) {
+                                    appendExitDiagnosticOnce(session, resolvedCode)
+                                }
                                 activeSession = null
                                 _state.update {
                                     it.copy(
@@ -525,7 +528,9 @@ class InteractiveToolSessionManager(
         if (session != null) {
             session.stopRequested.set(true)
             exitCode = terminateHandleSafely(session)
-            appendExitDiagnosticOnce(session, _state.value.exitCode ?: exitCode)
+            if (exitCode != null) {
+                _state.update { state -> state.copy(exitCode = state.exitCode ?: exitCode) }
+            }
         }
         if (job != null) {
             job.cancel()
@@ -534,13 +539,17 @@ class InteractiveToolSessionManager(
                 runCatching { job.join() }
             }
         }
+        val resolvedExitCode = _state.value.exitCode ?: exitCode
+        if (session != null) {
+            appendExitDiagnosticOnce(session, resolvedExitCode)
+        }
         activeSession = null
         sessionJob = null
         _state.update { state ->
             state.copy(
                 isRunning = false,
                 isEchoDisabled = false,
-                exitCode = state.exitCode ?: exitCode,
+                exitCode = resolvedExitCode,
             )
         }
         flushSnapshot()

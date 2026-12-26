@@ -99,6 +99,7 @@
     <string name="interactive_status_exited">Exited (%1$d)</string>
     <string name="interactive_terminate_title">Terminate active session?</string>
     <string name="interactive_terminate_body">Terminate the running session, detach back to the tool screen while keeping it active, or stay here.</string>
+    <string name="interactive_detail_terminate_body">An interactive session is still running. Terminate it and leave this tool?</string>
     <string name="interactive_terminate_confirm">Terminate &amp; Exit</string>
     <string name="interactive_session_detach">Detach</string>
     <string name="interactive_terminate_stay">Stay</string>
