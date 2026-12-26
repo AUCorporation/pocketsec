@@ -93,6 +93,20 @@
     <string name="terminal_key_up">↑</string>
     <string name="terminal_key_down">↓</string>
 
+    <!-- Interactive Tool Session (PTY) -->
+    <string name="interactive_session_title">%1$s Session</string>
+    <string name="interactive_status_exited">Exited (%1$d)</string>
+    <string name="interactive_terminate_title">Terminate active session?</string>
+    <string name="interactive_terminate_body">This will terminate the running session and return to the tool screen.</string>
+    <string name="interactive_terminate_confirm">Terminate &amp; Exit</string>
+    <string name="interactive_terminate_stay">Stay</string>
+    <string name="interactive_password_mode_hint">Hidden input mode active (excluded from history &amp; logs)</string>
+    <string name="interactive_toggle_mask_cd">Toggle hidden input</string>
+    <string name="interactive_input_placeholder">Send input…</string>
+    <string name="interactive_input_ended_placeholder">Session ended</string>
+    <string name="interactive_empty_output">Interactive session ready. Prompts and output will appear here.</string>
+    <string name="interactive_key_tilde_dot">~.</string>
+
     <!-- Logs & System Screen -->
     <string name="system_section_appearance">Appearance</string>
     <string name="system_theme_label">Theme</string>

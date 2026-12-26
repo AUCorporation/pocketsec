@@ -83,6 +83,7 @@ import com.aucorp.pocketsec.ui.form.FormEffect
 import com.aucorp.pocketsec.ui.form.ToolFormStateReducer
 import com.aucorp.pocketsec.ui.markdown.LightweightMarkdownParser
 import com.aucorp.pocketsec.ui.markdown.LightweightMarkdownView
+import com.aucorp.pocketsec.ui.screens.terminal.InteractiveSessionUiPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -118,6 +119,7 @@ fun ToolDetailScreen(
     onLogSaved: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onLaunchInteractiveSession: ((manifest: ToolManifest, argv: List<String>, displayCommand: String) -> Unit)? = null,
 ) {
     BackHandler(onBack = onBack)
 
@@ -264,6 +266,15 @@ fun ToolDetailScreen(
                     exception.message ?: context.getString(R.string.form_runtime_required)
                 )
             }
+            return
+        }
+
+        if (InteractiveSessionUiPolicy.shouldLaunchInteractiveSession(manifest) &&
+            onLaunchInteractiveSession != null
+        ) {
+            val displayCommand = (formState.preview as? CommandPreview.Ready)?.displayCommand
+                ?: validatedArgv.joinToString(separator = " ")
+            onLaunchInteractiveSession(manifest, validatedArgv, displayCommand)
             return
         }
 

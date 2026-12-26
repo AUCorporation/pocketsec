@@ -52,6 +52,7 @@ import com.aucorp.pocketsec.ui.screens.mytools.MyToolsScreen
 import com.aucorp.pocketsec.ui.screens.store.StoreModuleItem
 import com.aucorp.pocketsec.ui.screens.store.StoreScreen
 import com.aucorp.pocketsec.ui.screens.system.LogsAndSystemScreen
+import com.aucorp.pocketsec.ui.screens.terminal.InteractiveToolSessionScreen
 import com.aucorp.pocketsec.ui.screens.terminal.TerminalScreen
 import com.aucorp.pocketsec.ui.theme.PocketSecTheme
 import kotlinx.coroutines.CancellationException
@@ -84,6 +85,7 @@ fun PocketSecAppRoot(container: AppContainer) {
         PocketSecTab.entries.firstOrNull { it.name == selectedTabName } ?: PocketSecTab.MY_TOOLS
     }
     var openedToolId by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeInteractiveToolName by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedCategory by remember { mutableStateOf<ModuleCategory?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var showRootConfirmDialog by remember { mutableStateOf(false) }
@@ -266,8 +268,17 @@ fun PocketSecAppRoot(container: AppContainer) {
             )
         }
 
+        val currentInteractiveToolName = activeInteractiveToolName
         val currentToolId = openedToolId
-        if (currentToolId != null) {
+        if (currentInteractiveToolName != null) {
+            InteractiveToolSessionScreen(
+                toolName = currentInteractiveToolName,
+                sessionManager = container.interactiveToolSessionManager,
+                snackbarHostState = snackbarHostState,
+                onLogSaved = { container.refreshLogsAndStorage() },
+                onExit = { activeInteractiveToolName = null },
+            )
+        } else if (currentToolId != null) {
             var loadedDetail by remember(currentToolId) {
                 mutableStateOf<Pair<ToolManifest, String>?>(null)
             }
@@ -305,6 +316,14 @@ fun PocketSecAppRoot(container: AppContainer) {
                         onLockedRootRowClick = { _ -> showRootRequiredSnackbar() },
                         onLogSaved = { container.refreshLogsAndStorage() },
                         onBack = { openedToolId = null },
+                        onLaunchInteractiveSession = { manifest, argv, displayCommand ->
+                            container.interactiveToolSessionManager.start(
+                                manifest = manifest,
+                                argv = argv,
+                                displayCommand = displayCommand,
+                            )
+                            activeInteractiveToolName = manifest.name
+                        },
                     )
                 }
                 loadError != null -> {

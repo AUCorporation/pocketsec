@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Interactive POSIX PTY Session Engine & Dedicated `InteractiveToolSessionScreen` (`ssh`):**
+  - Added backward-compatible `execution_mode` (`"standard"` default, `"interactive"` allowed strictly on `module_type == "tool"`) across `schemas/module.schema.json`, `scripts/validate_catalog.py`, and `ToolManifest` (`ToolExecutionMode`), enabling `"execution_mode": "interactive"` on `ssh.json` while keeping all other 21 modules on standard execution.
+  - Added a minimal first-party MIT C/JNI POSIX PTY helper (`app/src/main/cpp/pocketsec_pty.c` → `libpocketsec_pty.so`, allowlisted in `scripts/verify_apk_proot.py` and preserved in `proguard-rules.pro`) using `/dev/ptmx`, `setsid`, `TIOCSCTTY`, `TIOCSWINSZ`, direct `execve` (zero `sh -c`), `termios` `ECHO` detection, and process-group `SIGTERM`→`SIGKILL` cleanup, wired into `InteractiveToolSessionManager` with `TerminalLineProcessor` live incomplete-prompt emission (`yes/no` fingerprint and `password:` prompts).
+  - Updated `ProotExecutionBackend` and `RootChrootExecutionBackend` for `interactivePty = true` (`TERM=xterm`, symlink-safe writable `0700` `rootfs/root` for OpenSSH `~/.ssh/known_hosts`, and optional `/dev/pts` bind-mount in `ROOT` chroot mode) while keeping `TERM=dumb` + `NO_COLOR=1` for all standard tools.
+  - Added dedicated Material 3 `InteractiveToolSessionScreen` launched directly from `ToolDetailScreen` **Run** (without switching to the Alpine Terminal tab), featuring a top-left Back/Terminate button and `BackHandler` confirmation dialog when running, Stop/Clear/Save Log actions, quick-key strip (`^C`, `^D`, `TAB`, `ESC`, `~.`, `|`, `-`, `/`, `↑`, `↓`), `imePadding()`, and automatic `ECHO`-off + manual masked password mode excluded from history and saved logs; added an **Interactive Session Commands** section to `guides/ssh.md`.
+
 ### Fixed
 - **Nikto (`nikto`) DNS Lookup & HTTPS/TLS Support:**
   - Removed `-nolookup` (`no_lookup`) from both Nikto presets (`quick_web_audit` and `https_header_misconfig`), changed its default to `false`, and updated both `nikto.json` and `guides/nikto.md` to warn that `-nolookup` disables all DNS resolution and aborts on domain names (`+ ERROR: -nolookup set, but given name`).
