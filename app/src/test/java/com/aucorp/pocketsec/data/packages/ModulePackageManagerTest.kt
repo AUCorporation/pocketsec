@@ -1170,8 +1170,7 @@ class ModulePackageManagerTest {
             D:perl
             F:usr/bin
             R:nikto.pl
-
-            """.trimIndent(),
+            """.trimIndent() + "\n",
             Charsets.UTF_8,
         )
         store.put(InstalledModuleRecord("exiftool", InstallSource.ALPINE_APK, listOf(exiftoolBin.absolutePath), 2L))
@@ -1189,13 +1188,12 @@ class ModulePackageManagerTest {
 
         // 4. Once both nikto and perl-net-ssleay exist in apkDb, reconcile keeps nikto and full uninstall removes both without touching perl/exiftool.
         apkDbFile.appendText(
-            """
+            "\n" + """
             P:perl-net-ssleay
             D:perl
             F:usr/lib/perl5/vendor_perl/Net
             R:SSLeay.pm
-
-            """.trimIndent(),
+            """.trimIndent() + "\n",
             Charsets.UTF_8,
         )
         manager.install(niktoManifest)

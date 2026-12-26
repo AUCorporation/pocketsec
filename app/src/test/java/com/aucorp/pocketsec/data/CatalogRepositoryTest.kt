@@ -104,11 +104,15 @@ class CatalogRepositoryTest {
             )
 
             for (preset in manifest.presets) {
-                val presetRequiresRoot = preset.values.keys.any { paramId ->
+                val activePresetKeys = preset.values.filterValues { value ->
+                    val boolVal = value.booleanOrNull
+                    if (boolVal != null) boolVal else value.content.isNotBlank()
+                }.keys
+                val presetRequiresRoot = activePresetKeys.any { paramId ->
                     manifest.parameters.firstOrNull { it.id == paramId }?.requiresRoot == true
                 }
                 val mode = if (presetRequiresRoot) ExecutionMode.ROOT else ExecutionMode.PROOT
-                val overrides = buildRequiredOverrides(manifest, preset.values.keys)
+                val overrides = buildRequiredOverrides(manifest, activePresetKeys)
 
                 val argv = SafeCommandBuilder.buildFromPreset(
                     manifest = manifest,
