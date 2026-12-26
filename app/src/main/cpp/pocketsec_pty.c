@@ -11,12 +11,14 @@
 #include <fcntl.h>
 #include <jni.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/eventfd.h>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -322,10 +324,23 @@ Java_com_aucorp_pocketsec_core_execution_NativePtyBridge_nativeSpawnPty(
     ws.ws_col = (unsigned short)clamp_int((int)cols, POCKETSEC_MIN_COLS, POCKETSEC_MAX_COLS);
     (void)ioctl(master_fd, TIOCSWINSZ, &ws);
 
+    int wakeup_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (wakeup_fd < 0) {
+        int saved = errno;
+        close(master_fd);
+        free(c_exec);
+        free(c_cwd);
+        free_string_array(c_argv);
+        free_string_array(c_envp);
+        throw_io_exception(env, "eventfd() failed", saved);
+        return NULL;
+    }
+
     pid_t pid = fork();
     if (pid < 0) {
         int saved = errno;
         close(master_fd);
+        close(wakeup_fd);
         free(c_exec);
         free(c_cwd);
         free_string_array(c_argv);
@@ -337,6 +352,7 @@ Java_com_aucorp_pocketsec_core_execution_NativePtyBridge_nativeSpawnPty(
     if (pid == 0) {
         /* Child process: async-signal-safe operations only. */
         close(master_fd);
+        close(wakeup_fd);
 
         sigset_t empty_set;
         sigemptyset(&empty_set);
@@ -383,24 +399,28 @@ Java_com_aucorp_pocketsec_core_execution_NativePtyBridge_nativeSpawnPty(
         _exit(127);
     }
 
-    /* Parent process: free pre-fork C buffers and return [masterFd, childPid]. */
+    /* Parent process: free pre-fork C buffers and return [masterFd, childPid, wakeupFd]. */
     free(c_exec);
     free(c_cwd);
     free_string_array(c_argv);
     free_string_array(c_envp);
 
-    jintArray result = (*env)->NewIntArray(env, 2);
+    jintArray result = (*env)->NewIntArray(env, 3);
     if (result == NULL) {
-        kill(-pid, SIGKILL);
+        if (kill(-pid, SIGKILL) != 0 && errno == ESRCH) {
+            kill(pid, SIGKILL);
+        }
         while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
         close(master_fd);
+        close(wakeup_fd);
         return NULL;
     }
 
-    jint pair[2];
-    pair[0] = (jint)master_fd;
-    pair[1] = (jint)pid;
-    (*env)->SetIntArrayRegion(env, result, 0, 2, pair);
+    jint triple[3];
+    triple[0] = (jint)master_fd;
+    triple[1] = (jint)pid;
+    triple[2] = (jint)wakeup_fd;
+    (*env)->SetIntArrayRegion(env, result, 0, 3, triple);
     return result;
 }
 
@@ -409,13 +429,14 @@ Java_com_aucorp_pocketsec_core_execution_NativePtyBridge_nativeRead(
     JNIEnv *env,
     jclass clazz,
     jint fd,
+    jint wakeupFd,
     jbyteArray buffer,
     jint offset,
     jint length
 ) {
     (void)clazz;
 
-    if (fd < 0) {
+    if (fd < 0 || wakeupFd < 0) {
         return -1;
     }
     if (buffer == NULL || offset < 0 || length < 0) {
@@ -428,6 +449,37 @@ Java_com_aucorp_pocketsec_core_execution_NativePtyBridge_nativeRead(
         return -1;
     }
     if (length == 0) {
+        return 0;
+    }
+
+    struct pollfd fds[2];
+    fds[0].fd = (int)fd;
+    fds[0].events = POLLIN;
+    fds[0].revents = 0;
+    fds[1].fd = (int)wakeupFd;
+    fds[1].events = POLLIN;
+    fds[1].revents = 0;
+
+    int poll_rc;
+    do {
+        poll_rc = poll(fds, 2, -1);
+    } while (poll_rc < 0 && errno == EINTR);
+
+    if (poll_rc < 0) {
+        if (errno == EBADF) {
+            return -1;
+        }
+        throw_io_exception(env, "PTY poll failed", errno);
+        return -1;
+    }
+
+    if ((fds[1].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) != 0) {
+        return -1;
+    }
+    if ((fds[0].revents & POLLIN) == 0) {
+        if ((fds[0].revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
+            return -1;
+        }
         return 0;
     }
 
@@ -451,6 +503,26 @@ Java_com_aucorp_pocketsec_core_execution_NativePtyBridge_nativeRead(
 
     (*env)->SetByteArrayRegion(env, buffer, offset, (jsize)n, tmp);
     return (jint)n;
+}
+
+JNIEXPORT void JNICALL
+Java_com_aucorp_pocketsec_core_execution_NativePtyBridge_nativeWakeup(
+    JNIEnv *env,
+    jclass clazz,
+    jint wakeupFd
+) {
+    (void)env;
+    (void)clazz;
+
+    if (wakeupFd < 0) {
+        return;
+    }
+    uint64_t one = 1;
+    ssize_t n;
+    do {
+        n = write((int)wakeupFd, &one, sizeof(one));
+    } while (n < 0 && errno == EINTR);
+    (void)n;
 }
 
 JNIEXPORT jint JNICALL
@@ -566,7 +638,13 @@ Java_com_aucorp_pocketsec_core_execution_NativePtyBridge_nativeSignalProcessGrou
     if (pid <= 1) {
         return -1;
     }
-    return (kill(-(pid_t)pid, (int)sig) == 0) ? 0 : -1;
+    if (kill(-(pid_t)pid, (int)sig) == 0) {
+        return 0;
+    }
+    if (errno == ESRCH && kill((pid_t)pid, (int)sig) == 0) {
+        return 0;
+    }
+    return -1;
 }
 
 JNIEXPORT jint JNICALL

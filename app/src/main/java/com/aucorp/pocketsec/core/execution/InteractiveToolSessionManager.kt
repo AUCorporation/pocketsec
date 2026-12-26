@@ -8,6 +8,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -86,6 +87,9 @@ class InteractiveToolSessionManager(
     private val historyLock = Any()
     private val dirty = AtomicBoolean(false)
     private val sessionCounter = AtomicLong(0L)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val writeDispatcher: CoroutineDispatcher = ioDispatcher.limitedParallelism(1)
 
     private val commandHistory = ArrayDeque<String>(MAX_HISTORY_SIZE)
     private var historyCursor: Int = -1
@@ -168,7 +172,7 @@ class InteractiveToolSessionManager(
         }
 
         val payload = "$cleaned\r".toByteArray(Charsets.UTF_8)
-        scope.launch(ioDispatcher) {
+        scope.launch(writeDispatcher) {
             val session = activeSession
             if (session == null || session.stopRequested.get()) {
                 appendSystemLine("Interactive session is not running.")
@@ -213,7 +217,7 @@ class InteractiveToolSessionManager(
     fun sendRawBytes(bytes: ByteArray) {
         if (bytes.isEmpty()) return
         val copy = bytes.copyOf()
-        scope.launch(ioDispatcher) {
+        scope.launch(writeDispatcher) {
             val session = activeSession
             if (session == null || session.stopRequested.get()) {
                 return@launch

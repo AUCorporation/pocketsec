@@ -3,6 +3,7 @@ package com.aucorp.pocketsec.core.execution
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantReadWriteLock
 
 /**
  * Android JNI-backed [PtyProcessBridge] backed by first-party `libpocketsec_pty.so`.
@@ -87,22 +88,27 @@ object NativePtyBridge : PtyProcessBridge {
             rows = rows,
             cols = cols,
         )
-        if (spawned.size != 2 || spawned[0] < 0 || spawned[1] <= 1) {
-            throw IOException("Native PTY spawn returned invalid descriptor/pid pair.")
+        if (spawned.size != 3 || spawned[0] < 0 || spawned[1] <= 1 || spawned[2] < 0) {
+            if (spawned.isNotEmpty() && spawned[0] >= 0) nativeCloseFd(spawned[0])
+            if (spawned.size >= 3 && spawned[2] >= 0) nativeCloseFd(spawned[2])
+            throw IOException("Native PTY spawn returned invalid descriptor/pid tuple.")
         }
 
         return NativePtyProcessHandle(
             masterFd = spawned[0],
             pid = spawned[1],
+            wakeupFd = spawned[2],
         )
     }
 
     private class NativePtyProcessHandle(
         private val masterFd: Int,
         override val pid: Int,
+        private val wakeupFd: Int,
     ) : PtyProcessHandle {
 
         private val closed = AtomicBoolean(false)
+        private val fdLock = ReentrantReadWriteLock()
         private val waitLock = Any()
 
         @Volatile
@@ -110,26 +116,46 @@ object NativePtyBridge : PtyProcessBridge {
 
         @Throws(IOException::class)
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-            if (closed.get()) return -1
-            return nativeRead(masterFd, buffer, offset, length)
+            fdLock.readLock().lock()
+            try {
+                if (closed.get()) return -1
+                return nativeRead(masterFd, wakeupFd, buffer, offset, length)
+            } finally {
+                fdLock.readLock().unlock()
+            }
         }
 
         @Throws(IOException::class)
         override fun write(buffer: ByteArray, offset: Int, length: Int): Int {
-            if (closed.get()) {
-                throw IOException("PTY master descriptor is closed.")
+            fdLock.readLock().lock()
+            try {
+                if (closed.get()) {
+                    throw IOException("PTY master descriptor is closed.")
+                }
+                return nativeWrite(masterFd, buffer, offset, length)
+            } finally {
+                fdLock.readLock().unlock()
             }
-            return nativeWrite(masterFd, buffer, offset, length)
         }
 
         override fun isEchoDisabled(): Boolean {
-            if (closed.get()) return false
-            return nativeIsEchoDisabled(masterFd)
+            fdLock.readLock().lock()
+            try {
+                if (closed.get()) return false
+                return nativeIsEchoDisabled(masterFd)
+            } finally {
+                fdLock.readLock().unlock()
+            }
         }
 
         override fun setWindowSize(rows: Int, cols: Int): Boolean {
-            if (closed.get()) return false
-            return nativeSetWindowSize(masterFd, rows, cols)
+            fdLock.readLock().lock()
+            try {
+                if (closed.get()) return false
+                return nativeSetWindowSize(masterFd, rows, cols)
+            } finally {
+                fdLock.readLock().unlock()
+            }
         }
 
         override fun signalProcessGroup(signal: Int): Boolean {
@@ -150,8 +176,15 @@ object NativePtyBridge : PtyProcessBridge {
         }
 
         override fun closeMaster() {
-            if (closed.compareAndSet(false, true)) {
+            if (!closed.compareAndSet(false, true)) return
+            // Wake any reader blocked in poll() before acquiring writeLock while wakeupFd is still open.
+            nativeWakeup(wakeupFd)
+            fdLock.writeLock().lock()
+            try {
                 nativeCloseFd(masterFd)
+                nativeCloseFd(wakeupFd)
+            } finally {
+                fdLock.writeLock().unlock()
             }
         }
     }
@@ -169,10 +202,14 @@ object NativePtyBridge : PtyProcessBridge {
     @JvmStatic
     private external fun nativeRead(
         fd: Int,
+        wakeupFd: Int,
         buffer: ByteArray,
         offset: Int,
         length: Int,
     ): Int
+
+    @JvmStatic
+    private external fun nativeWakeup(wakeupFd: Int)
 
     @JvmStatic
     private external fun nativeWrite(
