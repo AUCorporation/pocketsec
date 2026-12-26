@@ -96,6 +96,60 @@ class ExecutionBackendsTest {
     }
 
     @Test
+    fun prootBackendStandardApkInstallSetsExactProotEnvironmentIncludingOptionalLoader32() {
+        val nativeLibDir = tempFolder.newFolder("nativeLibs-apk")
+        val cacheDir = tempFolder.newFolder("cache-apk")
+        val rootfsDir = tempFolder.newFolder("rootfs-apk")
+
+        val libProot = File(nativeLibDir, ProotExecutionBackend.PROOT_BINARY_NAME).apply {
+            writeText("#!/bin/sh\n")
+            setExecutable(true, true)
+        }
+        val libLoader = File(nativeLibDir, ProotExecutionBackend.PROOT_LOADER_NAME).apply {
+            writeText("loader")
+        }
+
+        val backend = ProotExecutionBackend(
+            nativeLibraryDir = nativeLibDir,
+            cacheDir = cacheDir,
+            defaultRootfsDir = rootfsDir,
+        )
+        val config = ExecutionConfig(
+            mode = ExecutionMode.PROOT,
+            workingDirectory = ExecutionConfig.DEFAULT_WORKING_DIRECTORY,
+            rootfsPath = rootfsDir.absolutePath,
+            interactivePty = false,
+        )
+
+        val withoutLoader32 = backend.buildInvocation(
+            command = listOf("apk", "add", "--no-cache", "--", "nmap"),
+            config = config,
+        )
+        val expectedTmp = File(cacheDir, ProotExecutionBackend.PROOT_TMP_DIR_NAME)
+        assertTrue(expectedTmp.isDirectory)
+        assertTrue(File(rootfsDir, "root").isDirectory)
+        assertTrue(withoutLoader32.clearEnvironment)
+        assertEquals(libProot.absolutePath, withoutLoader32.command.first())
+        assertEquals(listOf("apk", "add", "--no-cache", "--", "nmap"), withoutLoader32.command.takeLast(5))
+        assertEquals(expectedTmp.absolutePath, withoutLoader32.environment["PROOT_TMP_DIR"])
+        assertEquals(nativeLibDir.absolutePath, withoutLoader32.environment["LD_LIBRARY_PATH"])
+        assertEquals(libLoader.absolutePath, withoutLoader32.environment["PROOT_LOADER"])
+        assertFalse("PROOT_LOADER_32 must be omitted when libproot_loader32.so is absent", "PROOT_LOADER_32" in withoutLoader32.environment)
+        assertEquals("/root", withoutLoader32.environment["HOME"])
+        assertEquals("dumb", withoutLoader32.environment["TERM"])
+        assertEquals("1", withoutLoader32.environment["NO_COLOR"])
+
+        val libLoader32 = File(nativeLibDir, ProotExecutionBackend.PROOT_LOADER_32_NAME).apply {
+            writeText("loader32")
+        }
+        val withLoader32 = backend.buildInvocation(
+            command = listOf("apk", "add", "--no-cache", "--", "nmap"),
+            config = config,
+        )
+        assertEquals(libLoader32.absolutePath, withLoader32.environment["PROOT_LOADER_32"])
+    }
+
+    @Test
     fun prootBackendThrowsClearExceptionWhenLibprootIsMissing() {
         val emptyNativeLibDir = tempFolder.newFolder("emptyNativeLibs")
         val cacheDir = tempFolder.newFolder("cache2")

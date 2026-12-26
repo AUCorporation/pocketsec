@@ -695,11 +695,53 @@ class ModulePackageManager(
             }
         }
         if (exitCode != 0) {
-            val tail = logStore.snapshot().takeLast(10).joinToString(" | ", transform = LogLine::text)
+            val tail = logStore.snapshot()
+                .takeLast(10)
+                .map { it.text.trim() }
+                .filter { it.isNotEmpty() }
+                .joinToString(" | ")
             throw PackageOperationException(
-                "Failed to $operationDescription (exit $exitCode): $tail"
+                formatProcessFailureMessage(operationDescription, exitCode, tail)
             )
         }
+    }
+
+    internal fun formatProcessFailureMessage(
+        description: String,
+        exitCode: Int,
+        tail: String,
+    ): String {
+        val trimmedTail = tail.trim()
+        if (exitCode in 129..192) {
+            val sig = exitCode - 128
+            val sigName = posixSignalName(sig)
+            return if (trimmedTail.isEmpty()) {
+                "Failed to $description (exit $exitCode: terminated by signal $sig ($sigName))"
+            } else {
+                "Failed to $description (exit $exitCode: terminated by signal $sig ($sigName)): $trimmedTail"
+            }
+        }
+        return if (trimmedTail.isEmpty()) {
+            "Failed to $description (exit $exitCode: no output captured)"
+        } else {
+            "Failed to $description (exit $exitCode): $trimmedTail"
+        }
+    }
+
+    private fun posixSignalName(sig: Int): String = when (sig) {
+        1 -> "SIGHUP"
+        2 -> "SIGINT"
+        3 -> "SIGQUIT"
+        4 -> "SIGILL"
+        6 -> "SIGABRT"
+        7 -> "SIGBUS"
+        8 -> "SIGFPE"
+        9 -> "SIGKILL"
+        11 -> "SIGSEGV"
+        13 -> "SIGPIPE"
+        15 -> "SIGTERM"
+        31 -> "SIGSYS"
+        else -> "SIG$sig"
     }
 
     private fun resolveArtifactForAbi(manifest: ToolManifest): ArtifactSpec {

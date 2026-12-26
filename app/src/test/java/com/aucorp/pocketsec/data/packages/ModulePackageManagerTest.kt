@@ -9,10 +9,12 @@ import com.aucorp.pocketsec.core.bootstrap.Sha256Verifier
 import com.aucorp.pocketsec.core.bootstrap.TarSecurityException
 import com.aucorp.pocketsec.core.execution.ExecutionBackend
 import com.aucorp.pocketsec.core.execution.ExecutionEvent
+import com.aucorp.pocketsec.core.execution.LogLine
 import com.aucorp.pocketsec.core.execution.ProcessInvocation
 import com.aucorp.pocketsec.core.execution.ProotExecutionBackend
 import com.aucorp.pocketsec.core.execution.RingBufferLogStore
 import com.aucorp.pocketsec.core.execution.RootChrootExecutionBackend
+import com.aucorp.pocketsec.core.execution.StreamType
 import com.aucorp.pocketsec.domain.ModuleCategory
 import com.aucorp.pocketsec.domain.model.ArchiveFormat
 import com.aucorp.pocketsec.domain.model.ArtifactSpec
@@ -1207,6 +1209,109 @@ class ModulePackageManagerTest {
         assertFalse(manager.isInstalled("nikto"))
         assertTrue("Shared perl must remain untouched", perlBin.isFile)
         assertTrue("ExifTool must remain installed after nikto uninstall", manager.isInstalled("exiftool") && exiftoolBin.isFile)
+    }
+
+    @Test
+    fun apkFailureFormatsSignalDeathsAndEmptyOutputWithoutTrailingColon() = runTest {
+        val rootfsDir = tempFolder.newFolder("rootfs-apk-fail")
+        val cacheDir = tempFolder.newFolder("cache-apk-fail")
+        val store = InstalledModulesStore(File(tempFolder.root, "installed-apk-fail.json"))
+        val nmapManifest = ToolManifest(
+            id = "nmap",
+            name = "Nmap",
+            category = ModuleCategory.NETWORK,
+            binary = "nmap",
+            installSource = InstallSource.ALPINE_APK,
+            packages = listOf("nmap"),
+            estimatedSizeMb = 10.0,
+            guidePath = "guides/nmap.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+
+        fun managerReturning(exitCode: Int, outputLines: List<String>): ModulePackageManager {
+            val failingBackend = object : ExecutionBackend {
+                override val mode: ExecutionMode = ExecutionMode.PROOT
+                override fun isAvailable(): Boolean = true
+                override fun buildInvocation(command: List<String>, config: ExecutionConfig): ProcessInvocation =
+                    ProcessInvocation(command)
+
+                override fun execute(
+                    command: List<String>,
+                    config: ExecutionConfig,
+                    logStore: RingBufferLogStore?,
+                ): Flow<ExecutionEvent> {
+                    for (line in outputLines) {
+                        logStore?.append(LogLine(1L, StreamType.STDERR, line))
+                    }
+                    return flowOf(ExecutionEvent.Exited(exitCode))
+                }
+
+                override fun cancelAll() = Unit
+            }
+            return ModulePackageManager(
+                rootfsDir = rootfsDir,
+                cacheDir = cacheDir,
+                executionBackend = failingBackend,
+                downloader = FakeDownloader(emptyMap()),
+                installedStore = store,
+                deviceAbi = "arm64-v8a",
+            )
+        }
+
+        // 1. Signal exit (139 = SIGSEGV) with empty output: clear signal description, NO trailing ": ".
+        val sigsegvError = try {
+            managerReturning(139, emptyList()).install(nmapManifest)
+            null
+        } catch (e: PackageOperationException) {
+            e
+        }
+        assertTrue("Expected PackageOperationException on exit 139", sigsegvError != null)
+        assertEquals(
+            "Failed to apk install for 'nmap' (exit 139: terminated by signal 11 (SIGSEGV))",
+            sigsegvError!!.message,
+        )
+        assertFalse(sigsegvError.message!!.endsWith(": "))
+
+        // 2. Signal exit (134 = SIGABRT) with output appends detail cleanly.
+        val sigabrtError = try {
+            managerReturning(134, listOf("fatal allocator check")).install(nmapManifest)
+            null
+        } catch (e: PackageOperationException) {
+            e
+        }
+        assertTrue("Expected PackageOperationException on exit 134", sigabrtError != null)
+        assertEquals(
+            "Failed to apk install for 'nmap' (exit 134: terminated by signal 6 (SIGABRT)): fatal allocator check",
+            sigabrtError!!.message,
+        )
+
+        // 3. Non-signal exit (1) with empty output reports "no output captured", NO trailing ": ".
+        val emptyExit1Error = try {
+            managerReturning(1, emptyList()).install(nmapManifest)
+            null
+        } catch (e: PackageOperationException) {
+            e
+        }
+        assertTrue("Expected PackageOperationException on exit 1 (empty)", emptyExit1Error != null)
+        assertEquals(
+            "Failed to apk install for 'nmap' (exit 1: no output captured)",
+            emptyExit1Error!!.message,
+        )
+        assertFalse(emptyExit1Error.message!!.endsWith(": "))
+
+        // 4. Non-signal exit (1) with non-empty output preserves "(exit 1): <detail>".
+        val detailExit1Error = try {
+            managerReturning(1, listOf("ERROR: unsatisfiable constraints")).install(nmapManifest)
+            null
+        } catch (e: PackageOperationException) {
+            e
+        }
+        assertTrue("Expected PackageOperationException on exit 1 (with output)", detailExit1Error != null)
+        assertEquals(
+            "Failed to apk install for 'nmap' (exit 1): ERROR: unsatisfiable constraints",
+            detailExit1Error!!.message,
+        )
     }
 
     private fun buildZipArchive(entries: Map<String, ByteArray>): ByteArray {

@@ -31,6 +31,9 @@ class ProotExecutionBackend(
     private val prootLoader: File
         get() = File(nativeLibraryDir, PROOT_LOADER_NAME)
 
+    private val prootLoader32: File
+        get() = File(nativeLibraryDir, PROOT_LOADER_32_NAME)
+
     private val prootTmpDir: File
         get() = File(cacheDir, PROOT_TMP_DIR_NAME)
 
@@ -80,6 +83,10 @@ class ProotExecutionBackend(
         val loader = prootLoader
         if (loader.isFile) {
             env["PROOT_LOADER"] = loader.absolutePath
+        }
+        val loader32 = prootLoader32
+        if (loader32.isFile) {
+            env["PROOT_LOADER_32"] = loader32.absolutePath
         }
 
         val argv = buildList(11 + command.size) {
@@ -186,6 +193,7 @@ class ProotExecutionBackend(
     companion object {
         const val PROOT_BINARY_NAME: String = "libproot.so"
         const val PROOT_LOADER_NAME: String = "libproot_loader.so"
+        const val PROOT_LOADER_32_NAME: String = "libproot_loader32.so"
         const val PROOT_TMP_DIR_NAME: String = "proot_tmp"
         const val DEFAULT_CONTAINER_PATH: String =
             "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
