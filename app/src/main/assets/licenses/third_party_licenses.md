@@ -6,7 +6,7 @@ This document lists all third-party native binaries redistributed inside the Poc
 
 ## 1. Bundled Native Binaries (Redistributed Inside the APK)
 
-To support Android 10+ W^X execution without root privileges, PocketSec bundles three SHA-256 verified native ELF components provisioned from official Termux packages via `scripts/fetch_proot_binaries.sh` into `app/src/main/jniLibs/<abi>/` (`arm64-v8a` and `armeabi-v7a`).
+To support Android 10+ W^X execution without root privileges, PocketSec bundles three SHA-256 verified third-party native ELF components provisioned from official Termux packages via `scripts/fetch_proot_binaries.sh` into `app/src/main/jniLibs/<abi>/` (`arm64-v8a` and `armeabi-v7a`), plus PocketSec's own first-party POSIX PTY JNI helper (`libpocketsec_pty.so`, compiled from `app/src/main/cpp/pocketsec_pty.c` under PocketSec's MIT License).
 
 ### PRoot (`libproot.so`, `libproot_loader.so`, and optional `libproot_loader32.so` if provisioned)
 

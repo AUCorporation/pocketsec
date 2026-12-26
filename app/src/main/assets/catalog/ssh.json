@@ -4,6 +4,7 @@
   "description": "OpenSSH client for secure remote logins and lab box access.",
   "category": "network",
   "binary": "ssh",
+  "execution_mode": "interactive",
   "install_source": "alpine_apk",
   "packages": [
     "openssh-client-default"
