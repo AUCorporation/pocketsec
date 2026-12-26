@@ -1,20 +1,40 @@
 #!/usr/bin/env python3
-"""Verify that a built PocketSec APK packages real proot ELF binaries with Android 10+ W^X compliance."""
+"""Verify PocketSec APK W^X packaging, ELF integrity, 16 KB alignment, DT_NEEDED, JNI/R8 parity, SHA-256 parity, and license assets."""
 
 from __future__ import annotations
 
 import glob
 import hashlib
 import os
+import re
 import shutil
+import struct
 import subprocess
 import sys
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_JNI_LIBS_DIR = ROOT_DIR / "app" / "src" / "main" / "jniLibs"
+GRADLE_BUILD_FILE = ROOT_DIR / "app" / "build.gradle.kts"
+PROGUARD_RULES_FILE = ROOT_DIR / "app" / "proguard-rules.pro"
+NATIVE_PTY_BRIDGE_KT = (
+    ROOT_DIR
+    / "app"
+    / "src"
+    / "main"
+    / "java"
+    / "com"
+    / "aucorp"
+    / "pocketsec"
+    / "core"
+    / "execution"
+    / "NativePtyBridge.kt"
+)
+JNI_CLASS_DESCRIPTOR = "Lcom/aucorp/pocketsec/core/execution/NativePtyBridge;"
+JNI_SYMBOL_PREFIX = "Java_com_aucorp_pocketsec_core_execution_NativePtyBridge_"
 
 PREBUILT_PROOT_LIBS_PER_ABI = (
     "libproot.so",
@@ -36,6 +56,16 @@ OPTIONAL_ALLOWED_LIBS_PER_ABI = OPTIONAL_PREBUILT_PROOT_LIBS_PER_ABI + (
 ALLOWED_LIBS_PER_ABI = frozenset(REQUIRED_LIBS_PER_ABI) | frozenset(OPTIONAL_ALLOWED_LIBS_PER_ABI)
 REQUIRED_ABIS = ("arm64-v8a", "armeabi-v7a")
 ALLOWED_ABIS = frozenset(REQUIRED_ABIS)
+
+# Expected (EI_CLASS, e_machine) per Android ABI
+EXPECTED_ABI_ELF = {
+    "arm64-v8a": (2, 183),   # ELFCLASS64, EM_AARCH64
+    "armeabi-v7a": (1, 40),  # ELFCLASS32, EM_ARM
+}
+# Android Bionic system libraries always provided by the OS (strictly excludes libc++_shared.so)
+ANDROID_SYSTEM_LIBS = frozenset({"libc.so", "libdl.so", "libm.so", "liblog.so"})
+MIN_16KB_ALIGN = 0x4000
+
 REQUIRED_LICENSE_ASSETS = (
     "assets/licenses/third_party_licenses.md",
     "assets/licenses/GPL-2.0.txt",
@@ -45,7 +75,25 @@ REQUIRED_LICENSE_ASSETS = (
 )
 MIN_LICENSE_ASSET_BYTES = 100
 ELF_MAGIC = b"\x7fELF"
+DEX_MAGIC_PREFIX = b"dex\n"
 MIN_ELF_BYTES = 4096
+
+PT_LOAD = 1
+SHT_DYNAMIC = 6
+SHT_DYNSYM = 11
+DT_NULL = 0
+DT_NEEDED = 1
+STB_GLOBAL = 1
+STV_DEFAULT = 0
+
+
+@dataclass
+class ElfMetadata:
+    ei_class: int
+    e_machine: int
+    pt_load_aligns: list[int]
+    dt_needed: list[str]
+    exported_global_symbols: set[str]
 
 
 def find_aapt2() -> str | None:
@@ -89,13 +137,192 @@ def verify_extract_native_libs(apk_path: Path, errors: list[str]) -> None:
         print(f"Verified android:extractNativeLibs=true in {apk_path.name} via aapt2.")
 
 
+def parse_elf_metadata(
+    data: bytes,
+    apk_name: str,
+    entry_name: str,
+    abi: str,
+    lib_name: str,
+    errors: list[str],
+) -> ElfMetadata | None:
+    file_size = len(data)
+    if file_size < 64 or data[:4] != ELF_MAGIC:
+        errors.append(f"{apk_name}: '{entry_name}' is not a valid ELF binary (magic={data[:4]!r})")
+        return None
+
+    ei_class = data[4]
+    ei_data = data[5]
+    if ei_data != 1:
+        errors.append(f"{apk_name}: '{entry_name}' has unexpected endianness ei_data={ei_data} (expected little-endian 1)")
+        return None
+
+    expected_class, expected_machine = EXPECTED_ABI_ELF[abi]
+    if ei_class == 2:
+        (
+            _e_type,
+            e_machine,
+            _e_version,
+            _e_entry,
+            e_phoff,
+            e_shoff,
+            _e_flags,
+            _e_ehsize,
+            e_phentsize,
+            e_phnum,
+            e_shentsize,
+            e_shnum,
+            _e_shstrndx,
+        ) = struct.unpack_from("<HHIQQQIHHHHHH", data, 16)
+        min_phentsize = 56
+        min_shentsize = 64
+    elif ei_class == 1:
+        (
+            _e_type,
+            e_machine,
+            _e_version,
+            _e_entry,
+            e_phoff,
+            e_shoff,
+            _e_flags,
+            _e_ehsize,
+            e_phentsize,
+            e_phnum,
+            e_shentsize,
+            e_shnum,
+            _e_shstrndx,
+        ) = struct.unpack_from("<HHIIIIIHHHHHH", data, 16)
+        min_phentsize = 32
+        min_shentsize = 40
+    else:
+        errors.append(f"{apk_name}: '{entry_name}' has invalid ELF class {ei_class}")
+        return None
+
+    if ei_class != expected_class or e_machine != expected_machine:
+        errors.append(
+            f"{apk_name}: '{entry_name}' ABI mismatch: got (class={ei_class}, machine={e_machine}), "
+            f"expected ({expected_class}, {expected_machine}) for {abi}"
+        )
+        return None
+
+    if e_phnum == 0 or e_phentsize < min_phentsize or e_phoff + e_phnum * e_phentsize > file_size:
+        errors.append(
+            f"{apk_name}: '{entry_name}' has invalid/out-of-bounds ELF program header table "
+            f"(phoff={e_phoff}, phnum={e_phnum}, phentsize={e_phentsize}, size={file_size})"
+        )
+        return None
+
+    pt_load_aligns: list[int] = []
+    for idx in range(e_phnum):
+        off = e_phoff + idx * e_phentsize
+        if ei_class == 2:
+            p_type, _p_flags, p_offset, _p_vaddr, _p_paddr, p_filesz, p_memsz, p_align = struct.unpack_from(
+                "<IIQQQQQQ", data, off
+            )
+        else:
+            p_type, p_offset, _p_vaddr, _p_paddr, p_filesz, p_memsz, _p_flags, p_align = struct.unpack_from(
+                "<IIIIIIII", data, off
+            )
+        if p_type == PT_LOAD:
+            if p_filesz > p_memsz or p_offset + p_filesz > file_size:
+                errors.append(
+                    f"{apk_name}: '{entry_name}' has corrupted PT_LOAD[{idx}] "
+                    f"(offset={p_offset}, filesz={p_filesz}, memsz={p_memsz}, file_size={file_size})"
+                )
+            pt_load_aligns.append(p_align)
+
+    if not pt_load_aligns:
+        errors.append(f"{apk_name}: '{entry_name}' has zero PT_LOAD segments")
+        return None
+
+    # Enforce Android 15+ 16 KB page alignment on all arm64-v8a libraries and on libpocketsec_pty.so across all ABIs.
+    require_16kb = abi == "arm64-v8a" or lib_name == "libpocketsec_pty.so"
+    if require_16kb:
+        bad_aligns = [hex(a) for a in pt_load_aligns if a < MIN_16KB_ALIGN]
+        if bad_aligns:
+            errors.append(
+                f"{apk_name}: '{entry_name}' fails 16 KB (0x4000) PT_LOAD alignment requirement: "
+                f"aligns={[hex(a) for a in pt_load_aligns]}"
+            )
+
+    dt_needed: list[str] = []
+    exported_global_symbols: set[str] = set()
+
+    if e_shnum > 0:
+        if e_shentsize < min_shentsize or e_shoff + e_shnum * e_shentsize > file_size:
+            errors.append(
+                f"{apk_name}: '{entry_name}' has invalid/out-of-bounds ELF section header table "
+                f"(shoff={e_shoff}, shnum={e_shnum}, shentsize={e_shentsize}, size={file_size})"
+            )
+            return None
+
+        shdrs: list[tuple[int, ...]] = []
+        for idx in range(e_shnum):
+            off = e_shoff + idx * e_shentsize
+            if ei_class == 2:
+                shdrs.append(struct.unpack_from("<IIQQQQIIQQ", data, off))
+            else:
+                shdrs.append(struct.unpack_from("<IIIIIIIIII", data, off))
+
+        for sh in shdrs:
+            sh_type, sh_offset, sh_size, sh_link, sh_entsize = sh[1], sh[4], sh[5], sh[6], sh[9]
+            if sh_type not in (SHT_DYNAMIC, SHT_DYNSYM):
+                continue
+            if sh_link >= len(shdrs):
+                errors.append(f"{apk_name}: '{entry_name}' has out-of-range sh_link={sh_link}")
+                continue
+            str_sh = shdrs[sh_link]
+            str_off, str_size = str_sh[4], str_sh[5]
+            if sh_offset + sh_size > file_size or str_off + str_size > file_size:
+                errors.append(f"{apk_name}: '{entry_name}' has out-of-bounds dynamic/dynsym/strtab section")
+                continue
+            strtab = data[str_off : str_off + str_size]
+
+            if sh_type == SHT_DYNAMIC:
+                step = 16 if ei_class == 2 else 8
+                fmt = "<qQ" if ei_class == 2 else "<iI"
+                for pos in range(sh_offset, sh_offset + sh_size - step + 1, step):
+                    d_tag, d_val = struct.unpack_from(fmt, data, pos)
+                    if d_tag == DT_NULL:
+                        break
+                    if d_tag == DT_NEEDED and d_val < len(strtab):
+                        end = strtab.find(b"\x00", d_val)
+                        if end != -1:
+                            dt_needed.append(strtab[d_val:end].decode("utf-8", errors="replace"))
+            elif sh_type == SHT_DYNSYM:
+                min_sym_size = 24 if ei_class == 2 else 16
+                if sh_entsize < min_sym_size:
+                    errors.append(f"{apk_name}: '{entry_name}' has invalid SHT_DYNSYM entsize={sh_entsize}")
+                    continue
+                for pos in range(sh_offset, sh_offset + sh_size - sh_entsize + 1, sh_entsize):
+                    if ei_class == 2:
+                        st_name, st_info, st_other, st_shndx, _st_val, _st_size = struct.unpack_from("<IBBHQQ", data, pos)
+                    else:
+                        st_name, _st_val, _st_size, st_info, st_other, st_shndx = struct.unpack_from("<IIIBBH", data, pos)
+                    bind = st_info >> 4
+                    vis = st_other & 0x3
+                    if bind == STB_GLOBAL and vis == STV_DEFAULT and st_shndx != 0 and st_name < len(strtab):
+                        end = strtab.find(b"\x00", st_name)
+                        if end != -1:
+                            exported_global_symbols.add(strtab[st_name:end].decode("utf-8", errors="replace"))
+
+    return ElfMetadata(
+        ei_class=ei_class,
+        e_machine=e_machine,
+        pt_load_aligns=pt_load_aligns,
+        dt_needed=dt_needed,
+        exported_global_symbols=exported_global_symbols,
+    )
+
+
 def verify_elf_entry(
     zf: zipfile.ZipFile,
     apk_name: str,
     entry_name: str,
+    abi: str,
+    lib_name: str,
     info: zipfile.ZipInfo,
     errors: list[str],
-) -> None:
+) -> ElfMetadata | None:
     if info.file_size < MIN_ELF_BYTES:
         errors.append(
             f"{apk_name}: '{entry_name}' is unexpectedly small ({info.file_size} bytes)"
@@ -104,11 +331,177 @@ def verify_elf_entry(
         errors.append(
             f"{apk_name}: '{entry_name}' compress_type={info.compress_type} (expected ZIP_DEFLATED from useLegacyPackaging=true)"
         )
-    with zf.open(info, "r") as handle:
-        header = handle.read(4)
-    if header != ELF_MAGIC:
+    data = zf.read(info)
+    return parse_elf_metadata(data, apk_name, entry_name, abi, lib_name, errors)
+
+
+def verify_dt_needed_integrity(
+    apk_name: str,
+    elf_by_abi: dict[str, dict[str, ElfMetadata]],
+    errors: list[str],
+) -> None:
+    for abi, libs in sorted(elf_by_abi.items()):
+        packaged_names = set(libs.keys())
+        for lib_name, meta in sorted(libs.items()):
+            entry_name = f"lib/{abi}/{lib_name}"
+            for dep in meta.dt_needed:
+                if lib_name == "libpocketsec_pty.so":
+                    if dep not in ANDROID_SYSTEM_LIBS:
+                        errors.append(
+                            f"{apk_name}: '{entry_name}' has disallowed DT_NEEDED '{dep}' "
+                            f"(allowed Bionic system libs only: {sorted(ANDROID_SYSTEM_LIBS)})"
+                        )
+                else:
+                    if dep not in ANDROID_SYSTEM_LIBS and dep not in packaged_names:
+                        errors.append(
+                            f"{apk_name}: '{entry_name}' depends on unbundled DT_NEEDED '{dep}' "
+                            f"(not an Android system lib and missing from lib/{abi}/)"
+                        )
+
+
+def extract_native_pty_methods(errors: list[str]) -> list[str]:
+    if not NATIVE_PTY_BRIDGE_KT.is_file():
+        errors.append(f"Missing expected JNI bridge source file: {NATIVE_PTY_BRIDGE_KT}")
+        return []
+    src = NATIVE_PTY_BRIDGE_KT.read_text(encoding="utf-8")
+    methods = re.findall(r"\bexternal\s+fun\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", src)
+    if not methods:
+        errors.append(f"No external fun declarations found in {NATIVE_PTY_BRIDGE_KT}")
+    return methods
+
+
+def extract_dex_strings(zf: zipfile.ZipFile, apk_name: str, errors: list[str]) -> set[str]:
+    dex_entries = [
+        info for info in zf.infolist() if re.fullmatch(r"classes\d*\.dex", info.filename)
+    ]
+    if not dex_entries:
+        errors.append(f"{apk_name}: no classes*.dex entries found in APK")
+        return set()
+
+    strings: set[str] = set()
+    for info in dex_entries:
+        data = zf.read(info)
+        if len(data) < 112 or not data.startswith(DEX_MAGIC_PREFIX):
+            errors.append(f"{apk_name}: '{info.filename}' is not a valid DEX file")
+            continue
+        str_ids_size, str_ids_off = struct.unpack_from("<II", data, 56)
+        if str_ids_off + str_ids_size * 4 > len(data):
+            errors.append(f"{apk_name}: '{info.filename}' has out-of-bounds string_ids table")
+            continue
+        for idx in range(str_ids_size):
+            (str_data_off,) = struct.unpack_from("<I", data, str_ids_off + idx * 4)
+            pos = str_data_off
+            if pos >= len(data):
+                continue
+            # Skip ULEB128 utf16_size prefix
+            while pos < len(data) and (data[pos] & 0x80):
+                pos += 1
+            pos += 1
+            if pos >= len(data):
+                continue
+            end = data.find(b"\x00", pos)
+            if end != -1:
+                strings.add(data[pos:end].decode("utf-8", errors="replace"))
+    return strings
+
+
+def verify_jni_and_r8_parity(
+    zf: zipfile.ZipFile,
+    apk_name: str,
+    elf_by_abi: dict[str, dict[str, ElfMetadata]],
+    errors: list[str],
+) -> int:
+    methods = extract_native_pty_methods(errors)
+    if not methods:
+        return 0
+
+    # 1. Verify every declared external fun is exported as a GLOBAL/DEFAULT symbol in libpocketsec_pty.so for all ABIs.
+    for abi in REQUIRED_ABIS:
+        pty_meta = elf_by_abi.get(abi, {}).get("libpocketsec_pty.so")
+        if pty_meta is None:
+            continue
+        missing_syms = [
+            f"{JNI_SYMBOL_PREFIX}{m}"
+            for m in methods
+            if f"{JNI_SYMBOL_PREFIX}{m}" not in pty_meta.exported_global_symbols
+        ]
+        if missing_syms:
+            errors.append(
+                f"{apk_name}: lib/{abi}/libpocketsec_pty.so missing exported JNI symbol(s): {missing_syms}"
+            )
+
+    # 2. Verify proguard-rules.pro explicitly keeps NativePtyBridge and native methods.
+    if not PROGUARD_RULES_FILE.is_file():
+        errors.append(f"Missing ProGuard rules file: {PROGUARD_RULES_FILE}")
+    else:
+        pg_lines = [
+            line.strip()
+            for line in PROGUARD_RULES_FILE.read_text(encoding="utf-8").splitlines()
+            if not line.strip().startswith("#")
+        ]
+        pg_text = "\n".join(pg_lines)
+        if "-keep class com.aucorp.pocketsec.core.execution.NativePtyBridge" not in pg_text:
+            errors.append(
+                f"{PROGUARD_RULES_FILE.name}: missing '-keep class com.aucorp.pocketsec.core.execution.NativePtyBridge' rule"
+            )
+        if "native <methods>;" not in pg_text:
+            errors.append(f"{PROGUARD_RULES_FILE.name}: missing 'native <methods>;' keep rule")
+
+    # 3. Verify compiled DEX string tables still contain NativePtyBridge and every external fun name verbatim (catches R8 obfuscation/stripping).
+    dex_strings = extract_dex_strings(zf, apk_name, errors)
+    if dex_strings:
+        if JNI_CLASS_DESCRIPTOR not in dex_strings:
+            errors.append(
+                f"{apk_name}: DEX missing '{JNI_CLASS_DESCRIPTOR}' (R8 may have obfuscated or stripped NativePtyBridge!)"
+            )
+        missing_dex_methods = [m for m in methods if m not in dex_strings]
+        if missing_dex_methods:
+            errors.append(
+                f"{apk_name}: DEX missing NativePtyBridge native method name(s) {missing_dex_methods} "
+                f"(R8 may have renamed or stripped JNI methods!)"
+            )
+
+    return len(methods)
+
+
+def verify_gradle_packaging_config(jni_libs_dir: Path, errors: list[str]) -> None:
+    if not GRADLE_BUILD_FILE.is_file():
+        errors.append(f"Missing Gradle build file: {GRADLE_BUILD_FILE}")
+        return
+
+    raw = GRADLE_BUILD_FILE.read_text(encoding="utf-8")
+    # Strip // line comments before checking directives
+    uncommented = "\n".join(re.sub(r"//.*$", "", line) for line in raw.splitlines())
+
+    if not re.search(r"\buseLegacyPackaging\s*=\s*true\b", uncommented):
         errors.append(
-            f"{apk_name}: '{entry_name}' is not a valid ELF binary (magic={header!r})"
+            f"{GRADLE_BUILD_FILE.name}: missing active 'useLegacyPackaging = true' under packaging.jniLibs"
+        )
+
+    keep_match = re.search(r"\bkeepDebugSymbols\s*\+=\s*setOf\s*\((.*?)\)", uncommented, flags=re.S)
+    if not keep_match:
+        errors.append(
+            f"{GRADLE_BUILD_FILE.name}: missing 'keepDebugSymbols += setOf(...)' protection for prebuilt jniLibs"
+        )
+        return
+
+    protected_patterns = set(re.findall(r'"([^"]+)"', keep_match.group(1)))
+
+    required_protected_libs = set(PREBUILT_PROOT_LIBS_PER_ABI) | set(OPTIONAL_PREBUILT_PROOT_LIBS_PER_ABI)
+    if jni_libs_dir.is_dir():
+        for abi in REQUIRED_ABIS:
+            abi_dir = jni_libs_dir / abi
+            if abi_dir.is_dir():
+                for so_file in abi_dir.glob("*.so"):
+                    required_protected_libs.add(so_file.name)
+
+    missing_protection = sorted(
+        lib for lib in required_protected_libs if f"**/{lib}" not in protected_patterns
+    )
+    if missing_protection:
+        errors.append(
+            f"{GRADLE_BUILD_FILE.name}: prebuilt jniLibs missing from packaging.jniLibs.keepDebugSymbols: "
+            f"{missing_protection}"
         )
 
 
@@ -143,7 +536,6 @@ def verify_prebuilt_sha256_parity(
                 continue
             info = entries.get(entry_name)
             if info is None:
-                # Missing entry already recorded by required-lib check (or optional mismatch).
                 errors.append(
                     f"{apk_name}: provisioned '{src_path}' is missing from APK entry '{entry_name}'"
                 )
@@ -169,6 +561,7 @@ def verify_apk(apk_path: Path, jni_libs_dir: Path = DEFAULT_JNI_LIBS_DIR) -> int
         return 1
 
     errors: list[str] = []
+    verify_gradle_packaging_config(jni_libs_dir, errors)
 
     with zipfile.ZipFile(apk_path, "r") as zf:
         entries = {info.filename: info for info in zf.infolist()}
@@ -179,9 +572,9 @@ def verify_apk(apk_path: Path, jni_libs_dir: Path = DEFAULT_JNI_LIBS_DIR) -> int
                 if entry_name not in entries:
                     errors.append(f"{apk_path.name}: missing required native binary '{entry_name}'")
 
-        # Enforce strict native-binary allowlist AND ELF/W^X validation for every file under lib/
-        # (including optional allowlisted libraries such as libproot_loader32.so when present).
+        # Enforce strict native-binary allowlist AND ELF/W^X/16 KB/DT_NEEDED validation for every file under lib/.
         discovered_libs = 0
+        elf_by_abi: dict[str, dict[str, ElfMetadata]] = {}
         for entry_name, info in sorted(entries.items()):
             if not entry_name.startswith("lib/") or info.is_dir():
                 continue
@@ -207,7 +600,12 @@ def verify_apk(apk_path: Path, jni_libs_dir: Path = DEFAULT_JNI_LIBS_DIR) -> int
                     f"and add it to ALLOWED_LIBS_PER_ABI before bundling."
                 )
                 continue
-            verify_elf_entry(zf, apk_path.name, entry_name, info, errors)
+            meta = verify_elf_entry(zf, apk_path.name, entry_name, abi, lib_name, info, errors)
+            if meta is not None:
+                elf_by_abi.setdefault(abi, {})[lib_name] = meta
+
+        verify_dt_needed_integrity(apk_path.name, elf_by_abi, errors)
+        jni_method_count = verify_jni_and_r8_parity(zf, apk_path.name, elf_by_abi, errors)
 
         # Enforce byte-for-byte SHA-256 parity between provisioned jniLibs/ and packaged APK
         # for every prebuilt proot/talloc/shmem binary so llvm-strip regressions fail CI.
@@ -234,14 +632,15 @@ def verify_apk(apk_path: Path, jni_libs_dir: Path = DEFAULT_JNI_LIBS_DIR) -> int
     verify_extract_native_libs(apk_path, errors)
 
     if errors:
-        print(f"APK proot W^X verification FAILED for {apk_path}:", file=sys.stderr)
+        print(f"APK verification FAILED for {apk_path}:", file=sys.stderr)
         for err in errors:
             print(f"  - {err}", file=sys.stderr)
         return 1
 
     print(
-        f"APK proot W^X, native allowlist, byte-for-byte SHA-256 parity & license assets verification PASSED for {apk_path.name} "
+        f"APK proot W^X, ELF/16KB/DT_NEEDED, JNI/R8 parity, SHA-256 parity & license verification PASSED for {apk_path.name} "
         f"({len(REQUIRED_ABIS)} ABIs x {len(REQUIRED_LIBS_PER_ABI)} required ELF binaries; "
+        f"{jni_method_count} NativePtyBridge JNI exports + DEX symbols verified across {len(REQUIRED_ABIS)} ABIs; "
         f"{sha256_verified_count} prebuilt proot/talloc/shmem binaries SHA-256 matched; "
         f"{discovered_libs} total lib/ entries all allowlisted; "
         f"{len(REQUIRED_LICENSE_ASSETS)}/{len(REQUIRED_LICENSE_ASSETS)} assets/licenses/ files verified)."

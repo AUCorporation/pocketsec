@@ -6,13 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **CI Packaging/ELF/R8 Hardening & Native C/PTY `ASan+UBSan` Host Test Suite:**
+  - Hardened `scripts/verify_apk_proot.py` with pure-Python ELF32/ELF64 structural validation (`arm64-v8a`/`armeabi-v7a` class & machine verification, `PT_LOAD` bounds & 16 KB Android 15+ page alignment checks, `DT_NEEDED` allowlist & cross-library dependency validation forbidding `libc++_shared.so` or unbundled libraries), `NativePtyBridge` `.dynsym` JNI export + R8 `classes*.dex` symbol parity checks, `app/proguard-rules.pro` keep-rule verification, and `app/build.gradle.kts` `useLegacyPackaging`/`keepDebugSymbols` configuration guards.
+  - Refactored `app/src/main/cpp/pocketsec_pty.c` into a JNI-free POSIX core (`pocketsec_pty_core.h` / `pocketsec_pty_core.c`) with a thin JNI wrapper and added a standalone Linux host test suite (`app/src/main/cpp/tests/pocketsec_pty_host_test.c`) wired into `.github/workflows/android-ci.yml` and `.github/workflows/release.yml` under `gcc -Wall -Wextra -Werror -fsanitize=address,undefined` (covering inherited fd `SYS_close` cleanup, `SIGUSR1` `SIG_DFL` reset, `TIOCSWINSZ` clamping, `err_pipe` `EXECVE`/`CHDIR` `ENOENT` reporting, incomplete prompt round-trip, real `termios` `ECHO` toggling, `eventfd` + `poll` wakeup, and `SIGTERM` → `SIGKILL` process-group teardown).
+  - Hardened `AGENTS.md`, `agents/auditor-low.md`, and `agents/auditor-high.md` with permanent NDK/Packaging/R8, C/JNI `fork()` `fdsan`-safety, zero-silent-crash diagnostics, and high-risk pre-release device verification gates; marked `v0.2.1` and `v0.2.2` as `[BROKEN]` pre-releases.
+
 ### Fixed
 - **Prevent AGP `llvm-strip` Corruption of Prebuilt `proot`/`talloc` Binaries (`SIGSEGV` / `exit 139` Regression):**
   - Added `packaging.jniLibs.keepDebugSymbols` protection in `app/build.gradle.kts` for `libproot.so`, `libproot_loader.so`, `libproot_loader32.so`, `libtalloc.so`, and `libandroid-shmem.so` (while keeping `useLegacyPackaging = true` and CMake compilation of `libpocketsec_pty.so`), preventing AGP's NDK `llvm-strip` from rewriting `patchelf`-patched ELF binaries into `SIGSEGV` (`exit 139`) crashes during `apk` module installs and interactive `ssh` sessions.
   - Upgraded `scripts/verify_apk_proot.py` with mandatory byte-for-byte SHA-256 parity checks comparing every packaged `lib/<abi>/libproot*.so`, `libtalloc.so`, and `libandroid-shmem.so` entry against `app/src/main/jniLibs/<abi>/`, failing CI on any 1-byte packaging modification.
   - Updated `ProotExecutionBackend` to propagate optional `PROOT_LOADER_32` when `libproot_loader32.so` is present, and updated `ModulePackageManager.runInRootfsChecked` to format POSIX signal terminations (`129..192`, e.g., `terminated by signal 11 (SIGSEGV)`) and empty-output failures cleanly without trailing colons.
 
-## [0.2.2] - 2026-12-26
+## [0.2.2] - 2026-12-26 [BROKEN]
+
+> **⚠️ BROKEN RELEASE:** Prebuilt `proot`/`talloc` ELF binaries in this APK were corrupted by AGP `llvm-strip`, causing immediate `exit 139` (`SIGSEGV`) on tool install and execution; do not install (remain on `v0.2.0` or upgrade to `v0.2.3+`).
 
 ### Fixed
 - **POSIX PTY `SIGSEGV` (`Exited 139`) Fix & Failure Diagnostics:**
@@ -25,7 +33,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Added an **Open Terminal** button alongside **Run**/**Stop** and **Save Log** to attach to the existing live PTY session in `InteractiveToolSessionScreen` with preserved history, **Detach** / **Terminate & Exit** / **Stay** back-navigation options, and active-session exit confirmation on `ToolDetailScreen` to prevent orphan processes.
 - Bumped Android `versionCode` to `11` and `versionName` to `"0.2.2"`.
 
-## [0.2.1] - 2026-12-26
+## [0.2.1] - 2026-12-26 [BROKEN]
+
+> **⚠️ BROKEN RELEASE:** Prebuilt `proot`/`talloc` ELF binaries in this APK were corrupted by AGP `llvm-strip`, causing immediate `exit 139` (`SIGSEGV`) on tool install and execution; do not install (remain on `v0.2.0` or upgrade to `v0.2.3+`).
 
 ### Added
 - **First-Party POSIX PTY Engine & Interactive SSH Session:**
