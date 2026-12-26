@@ -80,6 +80,18 @@ android {
             // Required for Android 10+ W^X compliance so embedded proot binaries
             // are extracted to nativeLibraryDir with execute permissions.
             useLegacyPackaging = true
+            // Prevent AGP's llvm-strip (enabled alongside CMake/NDK) from stripping
+            // patchelf-rewritten prebuilt proot/talloc/shmem ELF binaries, which
+            // corrupts their ELF layout and causes SIGSEGV (exit 139) at runtime.
+            keepDebugSymbols += setOf(
+                "**/libproot.so",
+                "**/libproot_loader.so",
+                "**/libproot_loader32.so",
+                "**/libproot-loader.so",
+                "**/libproot-loader32.so",
+                "**/libtalloc.so",
+                "**/libandroid-shmem.so",
+            )
         }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"

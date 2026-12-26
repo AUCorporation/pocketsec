@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- **Prevent AGP `llvm-strip` Corruption of Prebuilt `proot`/`talloc` Binaries (`SIGSEGV` / `exit 139` Regression):**
+  - Added `packaging.jniLibs.keepDebugSymbols` protection in `app/build.gradle.kts` for `libproot.so`, `libproot_loader.so`, `libproot_loader32.so`, `libtalloc.so`, and `libandroid-shmem.so` (while keeping `useLegacyPackaging = true` and CMake compilation of `libpocketsec_pty.so`), preventing AGP's NDK `llvm-strip` from rewriting `patchelf`-patched ELF binaries into `SIGSEGV` (`exit 139`) crashes during `apk` module installs and interactive `ssh` sessions.
+  - Upgraded `scripts/verify_apk_proot.py` with mandatory byte-for-byte SHA-256 parity checks comparing every packaged `lib/<abi>/libproot*.so`, `libtalloc.so`, and `libandroid-shmem.so` entry against `app/src/main/jniLibs/<abi>/`, failing CI on any 1-byte packaging modification.
+  - Updated `ProotExecutionBackend` to propagate optional `PROOT_LOADER_32` when `libproot_loader32.so` is present, and updated `ModulePackageManager.runInRootfsChecked` to format POSIX signal terminations (`129..192`, e.g., `terminated by signal 11 (SIGSEGV)`) and empty-output failures cleanly without trailing colons.
+
 ## [0.2.2] - 2026-12-26
 
 ### Fixed

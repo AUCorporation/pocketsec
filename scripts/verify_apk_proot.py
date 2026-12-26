@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import glob
+import hashlib
 import os
 import shutil
 import subprocess
@@ -12,16 +13,23 @@ import zipfile
 from pathlib import Path
 
 
-REQUIRED_LIBS_PER_ABI = (
+ROOT_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_JNI_LIBS_DIR = ROOT_DIR / "app" / "src" / "main" / "jniLibs"
+
+PREBUILT_PROOT_LIBS_PER_ABI = (
     "libproot.so",
     "libproot_loader.so",
     "libtalloc.so",
     "libandroid-shmem.so",
-    "libpocketsec_pty.so",
 )
-OPTIONAL_ALLOWED_LIBS_PER_ABI = (
+OPTIONAL_PREBUILT_PROOT_LIBS_PER_ABI = (
     # Optional 32-bit PRoot loader (GPL-2.0-or-later) if provisioned
     "libproot_loader32.so",
+)
+REQUIRED_LIBS_PER_ABI = PREBUILT_PROOT_LIBS_PER_ABI + (
+    "libpocketsec_pty.so",
+)
+OPTIONAL_ALLOWED_LIBS_PER_ABI = OPTIONAL_PREBUILT_PROOT_LIBS_PER_ABI + (
     # AndroidX Graphics Path JNI helper (Apache-2.0, transitive dependency of Jetpack Compose UI)
     "libandroidx.graphics.path.so",
 )
@@ -104,7 +112,58 @@ def verify_elf_entry(
         )
 
 
-def verify_apk(apk_path: Path) -> int:
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def verify_prebuilt_sha256_parity(
+    zf: zipfile.ZipFile,
+    entries: dict[str, zipfile.ZipInfo],
+    apk_name: str,
+    jni_libs_dir: Path,
+    errors: list[str],
+) -> int:
+    verified_count = 0
+    for abi in REQUIRED_ABIS:
+        libs_to_check = list(PREBUILT_PROOT_LIBS_PER_ABI)
+        for opt_lib in OPTIONAL_PREBUILT_PROOT_LIBS_PER_ABI:
+            src_opt = jni_libs_dir / abi / opt_lib
+            apk_opt = f"lib/{abi}/{opt_lib}"
+            if src_opt.is_file() or apk_opt in entries:
+                libs_to_check.append(opt_lib)
+
+        for lib_name in libs_to_check:
+            entry_name = f"lib/{abi}/{lib_name}"
+            src_path = jni_libs_dir / abi / lib_name
+            if not src_path.is_file():
+                errors.append(
+                    f"{apk_name}: missing provisioned source binary '{src_path}' required for "
+                    f"byte-for-byte SHA-256 verification of '{entry_name}'"
+                )
+                continue
+            info = entries.get(entry_name)
+            if info is None:
+                # Missing entry already recorded by required-lib check (or optional mismatch).
+                errors.append(
+                    f"{apk_name}: provisioned '{src_path}' is missing from APK entry '{entry_name}'"
+                )
+                continue
+            src_bytes = src_path.read_bytes()
+            apk_bytes = zf.read(info)
+            src_sha = sha256_bytes(src_bytes)
+            apk_sha = sha256_bytes(apk_bytes)
+            if src_sha != apk_sha or len(src_bytes) != len(apk_bytes):
+                errors.append(
+                    f"{apk_name}: '{entry_name}' was modified during APK packaging (e.g. llvm-strip)! "
+                    f"expected size={len(src_bytes)} sha256={src_sha}, "
+                    f"actual size={len(apk_bytes)} sha256={apk_sha}"
+                )
+            else:
+                verified_count += 1
+    return verified_count
+
+
+def verify_apk(apk_path: Path, jni_libs_dir: Path = DEFAULT_JNI_LIBS_DIR) -> int:
     if not apk_path.is_file():
         print(f"ERROR: APK file not found: {apk_path}", file=sys.stderr)
         return 1
@@ -150,6 +209,16 @@ def verify_apk(apk_path: Path) -> int:
                 continue
             verify_elf_entry(zf, apk_path.name, entry_name, info, errors)
 
+        # Enforce byte-for-byte SHA-256 parity between provisioned jniLibs/ and packaged APK
+        # for every prebuilt proot/talloc/shmem binary so llvm-strip regressions fail CI.
+        sha256_verified_count = verify_prebuilt_sha256_parity(
+            zf=zf,
+            entries=entries,
+            apk_name=apk_path.name,
+            jni_libs_dir=jni_libs_dir,
+            errors=errors,
+        )
+
         # Verify offline license notices and full verbatim texts survive packaging / R8 shrinking.
         for license_asset in REQUIRED_LICENSE_ASSETS:
             lic_info = entries.get(license_asset)
@@ -171,8 +240,9 @@ def verify_apk(apk_path: Path) -> int:
         return 1
 
     print(
-        f"APK proot W^X, native allowlist & license assets verification PASSED for {apk_path.name} "
+        f"APK proot W^X, native allowlist, byte-for-byte SHA-256 parity & license assets verification PASSED for {apk_path.name} "
         f"({len(REQUIRED_ABIS)} ABIs x {len(REQUIRED_LIBS_PER_ABI)} required ELF binaries; "
+        f"{sha256_verified_count} prebuilt proot/talloc/shmem binaries SHA-256 matched; "
         f"{discovered_libs} total lib/ entries all allowlisted; "
         f"{len(REQUIRED_LICENSE_ASSETS)}/{len(REQUIRED_LICENSE_ASSETS)} assets/licenses/ files verified)."
     )
