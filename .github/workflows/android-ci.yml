@@ -39,6 +39,16 @@ jobs:
           python3 -m pip install --no-cache-dir "jsonschema>=4.23.0,<5"
           python3 scripts/validate_catalog.py
 
+      - name: Compile and run native C/PTY host tests with ASan + UBSan
+        run: |
+          gcc -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -pthread \
+            app/src/main/cpp/pocketsec_pty_core.c \
+            app/src/main/cpp/tests/pocketsec_pty_host_test.c \
+            -o "$RUNNER_TEMP/pocketsec_pty_host_test"
+          ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
+            UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
+            "$RUNNER_TEMP/pocketsec_pty_host_test"
+
       - name: Install patchelf and provision SHA-256 verified proot binaries
         run: |
           sudo apt-get update

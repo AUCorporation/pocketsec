@@ -4,6 +4,7 @@ project(pocketsec_pty LANGUAGES C)
 
 add_library(pocketsec_pty SHARED
     pocketsec_pty.c
+    pocketsec_pty_core.c
 )
 
 target_compile_options(pocketsec_pty PRIVATE
