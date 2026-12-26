@@ -14,6 +14,8 @@ import com.aucorp.pocketsec.domain.model.ParameterType
 import com.aucorp.pocketsec.domain.model.ResourceImpact
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.model.ToolParameter
+import com.aucorp.pocketsec.domain.model.ToolPreset
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -800,6 +802,168 @@ class ToolFormStateReducerTest {
         assertEquals(null, state.values["query"])
         assertEquals(null, state.values["cve"])
         assertEquals("50383", state.values["edb_id"])
+    }
+
+    @Test
+    fun niktoPresetsPreserveTargetResetOptionsAndOmitNoLookup() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val niktoManifest = repository.loadManifest("nikto")
+        val httpsPreset = niktoManifest.presets.first { it.id == "https_header_misconfig" }
+        val quickPreset = niktoManifest.presets.first { it.id == "quick_web_audit" }
+
+        var state = reducer.initialState(niktoManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        assertEquals(false, state.values["no_lookup"])
+        state = reducer.onTextChanged(state, "target", "testphp.vulnweb.com").state
+
+        // Apply https_header_misconfig: target preserved, port/force_ssl/tuning applied, no -nolookup.
+        state = reducer.onApplyPreset(state, httpsPreset).state
+        assertEquals("testphp.vulnweb.com", state.values["target"])
+        assertEquals("443", state.values["port"])
+        assertEquals(true, state.values["force_ssl"])
+        assertEquals("2", state.values["tuning"])
+        assertEquals(false, state.values["no_lookup"])
+        val httpsPreview = state.preview as CommandPreview.Ready
+        assertTrue(httpsPreview.displayCommand.startsWith("nikto.pl -h testphp.vulnweb.com"))
+        assertFalse("-nolookup" in httpsPreview.argv)
+
+        // Switch to quick_web_audit: target still preserved, port cleared, force_ssl reset, still no -nolookup.
+        state = reducer.onApplyPreset(state, quickPreset).state
+        assertEquals("testphp.vulnweb.com", state.values["target"])
+        assertEquals("123b", state.values["tuning"])
+        assertEquals(null, state.values["port"])
+        assertEquals(false, state.values["force_ssl"])
+        assertEquals(false, state.values["no_lookup"])
+        val quickPreview = state.preview as CommandPreview.Ready
+        assertTrue(quickPreview.displayCommand.startsWith("nikto.pl -h testphp.vulnweb.com"))
+        assertFalse("-nolookup" in quickPreview.argv)
+    }
+
+    @Test
+    fun listenAndRootConflictsClearPreservedTargetsSafelyOnPresetApply() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val netcatManifest = repository.loadManifest("netcat")
+        val listenerPreset = netcatManifest.presets.first { it.id == "listener_4444" }
+
+        // Real listener_4444 clears target via explicit empty string.
+        var ncState = reducer.initialState(netcatManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        ncState = reducer.onTextChanged(ncState, "target", "10.0.0.5").state
+        ncState = reducer.onApplyPreset(ncState, listenerPreset).state
+        assertEquals(null, ncState.values["target"])
+
+        // Synthetic listen_mode declaring conflicts_with = ["target"] clears preserved target even without "".
+        val syntheticManifest = netcatManifest.copy(
+            parameters = netcatManifest.parameters.map { param ->
+                if (param.id == "listen_mode") {
+                    param.copy(conflictsWith = param.conflictsWith + "target")
+                } else {
+                    param
+                }
+            }
+        )
+        val listenOnlyPreset = ToolPreset(
+            id = "listen_only",
+            title = "Listen Only",
+            values = mapOf(
+                "listen_mode" to JsonPrimitive(true),
+                "port" to JsonPrimitive(4444),
+            ),
+        )
+        var synthState = reducer.initialState(syntheticManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        synthState = reducer.onTextChanged(synthState, "target", "10.0.0.5").state
+        synthState = reducer.onApplyPreset(synthState, listenOnlyPreset).state
+        assertEquals(null, synthState.values["target"])
+        assertEquals(true, synthState.values["listen_mode"])
+
+        // tcpdump: live_capture_root in PROOT blocks interface_name and preserves read_file.
+        val tcpdumpManifest = repository.loadManifest("tcpdump")
+        val livePreset = tcpdumpManifest.presets.first { it.id == "live_capture_root" }
+        var tcpdumpProot = reducer.initialState(tcpdumpManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        tcpdumpProot = reducer.onTextChanged(tcpdumpProot, "read_file", "/work/capture.pcap").state
+        val blockedResult = reducer.onApplyPreset(tcpdumpProot, livePreset)
+        assertTrue(blockedResult.effects.any { it is FormEffect.ShowRootRequiredSnackbar })
+        assertEquals("/work/capture.pcap", blockedResult.state.values["read_file"])
+        assertEquals(null, blockedResult.state.values["interface_name"])
+
+        // tcpdump: live_capture_root in ROOT activates interface_name and clears conflicting read_file.
+        var tcpdumpRoot = reducer.initialState(tcpdumpManifest, ExecutionMode.ROOT, isLowRamDevice = false)
+        tcpdumpRoot = reducer.onTextChanged(tcpdumpRoot, "read_file", "/work/capture.pcap").state
+        val rootResult = reducer.onApplyPreset(tcpdumpRoot, livePreset)
+        assertTrue(rootResult.effects.isEmpty())
+        assertEquals("any", rootResult.state.values["interface_name"])
+        assertEquals(null, rootResult.state.values["read_file"])
+    }
+
+    @Test
+    fun primaryInputsPreservedAndOverriddenAcrossMultipleToolsAndStaleOptionsReset() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+
+        // ffuf: quick_dir_scan preserves url; vhost_discovery explicitly overrides url + custom_header.
+        val ffufManifest = repository.loadManifest("ffuf")
+        var ffufState = reducer.initialState(ffufManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        ffufState = reducer.onTextChanged(ffufState, "url", "https://target.lab/FUZZ").state
+        ffufState = reducer.onApplyPreset(ffufState, ffufManifest.presets.first { it.id == "quick_dir_scan" }).state
+        assertEquals("https://target.lab/FUZZ", ffufState.values["url"])
+        assertEquals("20", ffufState.values["threads"])
+        ffufState = reducer.onApplyPreset(ffufState, ffufManifest.presets.first { it.id == "vhost_discovery" }).state
+        assertEquals("https://example.com", ffufState.values["url"])
+        assertEquals("Host: FUZZ.example.com", ffufState.values["custom_header"])
+
+        // hydra: ssh_wordlist_audit preserves target and clears conflicting username_list via username.
+        val hydraManifest = repository.loadManifest("hydra")
+        var hydraState = reducer.initialState(hydraManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        hydraState = reducer.onTextChanged(hydraState, "target", "10.10.10.20").state
+        hydraState = reducer.onTextChanged(hydraState, "username_list", "/work/wordlists/user/users.txt").state
+        hydraState = reducer.onApplyPreset(hydraState, hydraManifest.presets.first { it.id == "ssh_wordlist_audit" }).state
+        assertEquals("10.10.10.20", hydraState.values["target"])
+        assertEquals("labuser", hydraState.values["username"])
+        assertEquals(null, hydraState.values["username_list"])
+
+        // aircrack-ng: wep_offline_audit preserves capture_file + wordlist; wpa_wordlist_audit overrides wordlist.
+        val aircrackManifest = repository.loadManifest("aircrack-ng")
+        var acState = reducer.initialState(aircrackManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        acState = reducer.onTextChanged(acState, "capture_file", "/work/handshakes/lab.cap").state
+        acState = reducer.onTextChanged(acState, "wordlist", "/work/wordlists/user/custom.txt").state
+        acState = reducer.onApplyPreset(acState, aircrackManifest.presets.first { it.id == "wep_offline_audit" }).state
+        assertEquals("/work/handshakes/lab.cap", acState.values["capture_file"])
+        assertEquals("/work/wordlists/user/custom.txt", acState.values["wordlist"])
+        acState = reducer.onApplyPreset(acState, aircrackManifest.presets.first { it.id == "wpa_wordlist_audit" }).state
+        assertEquals("/work/handshakes/lab.cap", acState.values["capture_file"])
+        assertEquals(
+            "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt",
+            acState.values["wordlist"],
+        )
+
+        // nmap: web_ports_only preserves target; ctf_quick_web preserves target and resets ports.
+        var nmapState = reducer.initialState(nmapManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        nmapState = reducer.onTextChanged(nmapState, "target", "10.10.10.10").state
+        nmapState = reducer.onApplyPreset(nmapState, nmapManifest.presets.first { it.id == "web_ports_only" }).state
+        assertEquals("10.10.10.10", nmapState.values["target"])
+        assertEquals("80,443,8080,8443", nmapState.values["ports"])
+        nmapState = reducer.onApplyPreset(nmapState, nmapManifest.presets.first { it.id == "ctf_quick_web" }).state
+        assertEquals("10.10.10.10", nmapState.values["target"])
+        assertEquals(null, nmapState.values["ports"])
+
+        // sslscan: target preserved across quick_tls_audit and certificate_and_sigs.
+        val sslscanManifest = repository.loadManifest("sslscan")
+        var sslState = reducer.initialState(sslscanManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        sslState = reducer.onTextChanged(sslState, "target", "example.com:8443").state
+        sslState = reducer.onApplyPreset(sslState, sslscanManifest.presets.first { it.id == "quick_tls_audit" }).state
+        assertEquals("example.com:8443", sslState.values["target"])
+        sslState = reducer.onApplyPreset(sslState, sslscanManifest.presets.first { it.id == "certificate_and_sigs" }).state
+        assertEquals("example.com:8443", sslState.values["target"])
+        assertEquals(true, sslState.values["show_certificate"])
+        assertEquals(true, sslState.values["show_sigs"])
+
+        // tcpdump: bpf_filter from pcap_http_ascii does NOT leak into pcap_summary while read_file IS preserved.
+        val tcpdumpManifest = repository.loadManifest("tcpdump")
+        var tcpState = reducer.initialState(tcpdumpManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        tcpState = reducer.onTextChanged(tcpState, "read_file", "/work/capture.pcap").state
+        tcpState = reducer.onApplyPreset(tcpState, tcpdumpManifest.presets.first { it.id == "pcap_http_ascii" }).state
+        assertEquals("/work/capture.pcap", tcpState.values["read_file"])
+        assertEquals("tcp port 80", tcpState.values["bpf_filter"])
+        tcpState = reducer.onApplyPreset(tcpState, tcpdumpManifest.presets.first { it.id == "pcap_summary" }).state
+        assertEquals("/work/capture.pcap", tcpState.values["read_file"])
+        assertEquals(null, tcpState.values["bpf_filter"])
     }
 
     private fun resolveAssetsDir(): File {

@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- **Nikto (`nikto`) DNS Lookup & HTTPS/TLS Support:**
+  - Removed `-nolookup` (`no_lookup`) from both Nikto presets (`quick_web_audit` and `https_header_misconfig`), changed its default to `false`, and updated both `nikto.json` and `guides/nikto.md` to warn that `-nolookup` disables all DNS resolution and aborts on domain names (`+ ERROR: -nolookup set, but given name`).
+  - Added Alpine's `perl-net-ssleay` (`Artistic-2.0`) to `nikto.json`'s `packages` list (and documented it in `legal.license_notes`) so `nikto.pl` supports HTTPS / `-ssl` scans out of the box.
+  - Updated `ModulePackageManager` to reconcile `alpine_apk` modules against all declared `manifest.packages` (automatically detecting missing `perl-net-ssleay` on `v0.2.0` upgrades) and filter `apk del` to installed packages on partial uninstalls without harming shared `perl`/`openssl` packages used by tools like `exiftool`; added `openssl` to `StorageUsageCalculator`'s shared base list so `nikto` + `perl-net-ssleay` disk usage is attributed with zero double-counting.
+- **Preserve User Target & Primary Inputs When Applying Presets:**
+  - Updated `ToolFormStateReducer.onApplyPreset` to reset option parameters to clean manifest defaults while preserving non-blank user-entered primary targets and file/wordlist inputs (flagged or positional: `required`, `required_unless`, `file_picker`, or `url`/`file_path`/`wordlist_path` formats) whenever omitted by the selected preset, while still honoring explicit preset overrides, `requires_root` guards, and `conflicts_with` clearing.
+
 ## [0.2.0] - 2026-12-25
 
 ### Added

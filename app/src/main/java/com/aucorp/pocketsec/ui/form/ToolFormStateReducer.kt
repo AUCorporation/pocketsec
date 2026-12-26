@@ -3,6 +3,7 @@ package com.aucorp.pocketsec.ui.form
 import com.aucorp.pocketsec.core.ExecutionMode
 import com.aucorp.pocketsec.domain.CommandBuildException
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
+import com.aucorp.pocketsec.domain.model.InputFormat
 import com.aucorp.pocketsec.domain.model.ParameterType
 import com.aucorp.pocketsec.domain.model.ResourceImpact
 import com.aucorp.pocketsec.domain.model.ToolManifest
@@ -213,19 +214,32 @@ class ToolFormStateReducer(
         val effects = mutableListOf<FormEffect>()
         val blockedRootParamIds = LinkedHashSet<String>()
 
-        // Start from clean defaults, keeping any existing positional text/number
-        // (such as target host) if the preset does not override it.
+        // Step A: Reset options to clean manifest defaults (same root-safe rule as initialState).
         for (parameter in state.manifest.parameters) {
-            when {
-                parameter.flag == null &&
-                    (parameter.type == ParameterType.TEXT || parameter.type == ParameterType.NUMBER) -> {
-                    val existing = state.values[parameter.id] as? String
-                    if (!existing.isNullOrBlank() && parameter.id !in preset.values) {
-                        updated[parameter.id] = existing
+            val defaultPrimitive = parameter.defaultValue
+            val skipForRoot = parameter.requiresRoot && state.executionMode != ExecutionMode.ROOT
+            when (parameter.type) {
+                ParameterType.TOGGLE -> {
+                    val enabled = if (!skipForRoot) defaultPrimitive?.booleanOrNull ?: false else false
+                    updated[parameter.id] = enabled
+                }
+                ParameterType.TEXT, ParameterType.SELECT, ParameterType.NUMBER -> {
+                    if (!skipForRoot && defaultPrimitive != null && defaultPrimitive.content.isNotBlank()) {
+                        updated[parameter.id] = defaultPrimitive.content
                     }
                 }
-                parameter.type == ParameterType.TOGGLE -> {
-                    updated[parameter.id] = false
+            }
+        }
+
+        // Step B: Preserve non-blank primary target / input values omitted from preset.values.
+        for (parameter in state.manifest.parameters) {
+            val skipForRoot = parameter.requiresRoot && state.executionMode != ExecutionMode.ROOT
+            if (skipForRoot || parameter.id in preset.values) continue
+            if (isPreservablePrimaryInput(parameter)) {
+                val existing = state.values[parameter.id] as? String
+                if (!existing.isNullOrBlank()) {
+                    updated[parameter.id] = existing
+                    clearConflicts(state.manifest, updated, parameter.id)
                 }
             }
         }
@@ -452,6 +466,16 @@ class ToolFormStateReducer(
         }
     }
 
+    private fun isPreservablePrimaryInput(parameter: ToolParameter): Boolean {
+        if (parameter.type != ParameterType.TEXT && parameter.type != ParameterType.NUMBER) {
+            return false
+        }
+        return parameter.required ||
+            parameter.requiredUnless.isNotEmpty() ||
+            parameter.filePicker != null ||
+            parameter.inputFormat in PRESERVABLE_INPUT_FORMATS
+    }
+
     private fun isParameterActive(
         parameter: ToolParameter,
         value: Any?,
@@ -476,6 +500,11 @@ class ToolFormStateReducer(
     companion object {
         const val UNPRIVILEGED_MODE_PARAM_ID: String = "unprivileged_mode"
         const val SOURCE_PORT_PARAM_ID: String = "source_port"
+        private val PRESERVABLE_INPUT_FORMATS = setOf(
+            InputFormat.URL,
+            InputFormat.FILE_PATH,
+            InputFormat.WORDLIST_PATH,
+        )
         private val SAFE_SHELL_TOKEN_REGEX = Regex("^[a-zA-Z0-9._/:@+=-]+$")
         const val DEFAULT_HIGH_IMPACT_WARNING: String =
             "This option may increase battery, CPU, memory, or network usage."
