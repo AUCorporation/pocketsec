@@ -72,6 +72,7 @@ object StorageUsageCalculator {
         "musl-utils",
         "ncurses-libs",
         "ncurses-terminfo-base",
+        "openssl",
         "perl",
         "py3-pip",
         "python3",

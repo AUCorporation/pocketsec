@@ -9,7 +9,9 @@ import com.aucorp.pocketsec.domain.model.ModuleType
 import com.aucorp.pocketsec.domain.model.ResourceImpact
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.validator.InputValidator
+import kotlinx.serialization.json.booleanOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -143,6 +145,22 @@ class CatalogRepositoryTest {
                 loadedById.getValue(id).resourceImpact,
             )
         }
+
+        // Verify Nikto ships perl-net-ssleay for HTTPS scanning and does not default -nolookup ON.
+        val nikto = loadedById.getValue("nikto")
+        assertEquals(listOf("nikto", "perl-net-ssleay"), nikto.packages)
+        val noLookupParam = nikto.parameters.first { it.id == "no_lookup" }
+        assertEquals(false, noLookupParam.defaultValue?.booleanOrNull)
+        for (preset in nikto.presets) {
+            assertFalse(
+                "Nikto preset '${preset.id}' must not enable no_lookup by default",
+                "no_lookup" in preset.values,
+            )
+        }
+        assertTrue(
+            "Nikto license_notes must document perl-net-ssleay",
+            nikto.legal.licenseNotes?.contains("perl-net-ssleay") == true,
+        )
     }
 
     @Test

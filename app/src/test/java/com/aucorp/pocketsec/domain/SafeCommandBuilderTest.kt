@@ -1486,19 +1486,72 @@ class SafeCommandBuilderTest {
         assertEquals("nikto.pl", niktoManifest.binary)
         assertEquals(true, niktoManifest.parameters.first { it.id == "no_interactive" }.defaultValue?.booleanOrNull)
         assertEquals("no", niktoManifest.parameters.first { it.id == "ask_updates" }.defaultValue?.content)
+        assertEquals(false, niktoManifest.parameters.first { it.id == "no_lookup" }.defaultValue?.booleanOrNull)
 
+        // Both presets with a hostname target must NOT emit -nolookup.
         val quickPreset = niktoManifest.presets.first { it.id == "quick_web_audit" }
-        val argv = SafeCommandBuilder.buildFromPreset(
+        val quickArgv = SafeCommandBuilder.buildFromPreset(
             manifest = niktoManifest,
             preset = quickPreset,
-            overrides = mapOf("target" to "http://10.10.10.10"),
+            overrides = mapOf("target" to "testphp.vulnweb.com"),
             executionMode = ExecutionMode.PROOT,
         )
         assertEquals(
             listOf(
                 "nikto.pl",
                 "-h",
-                "http://10.10.10.10",
+                "testphp.vulnweb.com",
+                "-maxtime",
+                "120s",
+                "-Tuning",
+                "123b",
+                "-nointeractive",
+                "-ask",
+                "no",
+            ),
+            quickArgv,
+        )
+        assertTrue("-nolookup" !in quickArgv)
+
+        val httpsPreset = niktoManifest.presets.first { it.id == "https_header_misconfig" }
+        val httpsArgv = SafeCommandBuilder.buildFromPreset(
+            manifest = niktoManifest,
+            preset = httpsPreset,
+            overrides = mapOf("target" to "testphp.vulnweb.com"),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(
+            listOf(
+                "nikto.pl",
+                "-h",
+                "testphp.vulnweb.com",
+                "-p",
+                "443",
+                "-ssl",
+                "-maxtime",
+                "120s",
+                "-Tuning",
+                "2",
+                "-nointeractive",
+                "-ask",
+                "no",
+            ),
+            httpsArgv,
+        )
+        assertTrue("-nolookup" !in httpsArgv)
+
+        // Explicit opt-in no_lookup = true with a raw IP address still emits -nolookup cleanly.
+        val ipNoLookupArgv = SafeCommandBuilder.buildFromPreset(
+            manifest = niktoManifest,
+            preset = quickPreset,
+            overrides = mapOf("target" to "10.10.10.10", "no_lookup" to true),
+            executionMode = ExecutionMode.PROOT,
+        )
+        assertEquals(
+            listOf(
+                "nikto.pl",
+                "-h",
+                "10.10.10.10",
                 "-maxtime",
                 "120s",
                 "-nolookup",
@@ -1508,7 +1561,7 @@ class SafeCommandBuilderTest {
                 "-ask",
                 "no",
             ),
-            argv,
+            ipNoLookupArgv,
         )
     }
 

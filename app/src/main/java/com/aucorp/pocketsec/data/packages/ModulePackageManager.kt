@@ -191,7 +191,7 @@ class ModulePackageManager(
         return when (record.installSource) {
             InstallSource.ALPINE_APK -> {
                 if (manifest != null && manifest.packages.isNotEmpty() && apkDb.isNotEmpty()) {
-                    manifest.packages.any { it in apkDb }
+                    manifest.packages.all { it in apkDb }
                 } else {
                     (manifest?.binary?.let { discoverInstalledBinaryPaths(it).isNotEmpty() } == true) ||
                         hasAnyRecordedConfinedFile(record.installedPaths, excludeBusybox = true)
@@ -274,7 +274,17 @@ class ModulePackageManager(
         manifest: ToolManifest,
         executionMode: ExecutionMode,
     ) {
-        val command = buildApkUninstallCommand(manifest.packages)
+        val apkDb = StorageUsageCalculator.parseApkInstalledDb(rootfsDir)
+        val packagesToRemove = if (apkDb.isNotEmpty()) {
+            manifest.packages.filter { it in apkDb }
+        } else {
+            manifest.packages
+        }
+        if (packagesToRemove.isEmpty()) {
+            cleanupRuntimeCaches()
+            return
+        }
+        val command = buildApkUninstallCommand(packagesToRemove)
         try {
             runInRootfsChecked(command, executionMode, "apk uninstall for '${manifest.id}'")
         } finally {

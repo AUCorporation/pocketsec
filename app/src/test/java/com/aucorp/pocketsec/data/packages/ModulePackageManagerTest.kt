@@ -1094,6 +1094,123 @@ class ModulePackageManagerTest {
         assertTrue("Uninstalling python_dataset must never run apk del python3", backend.executedCommands.isEmpty())
     }
 
+    @Test
+    fun niktoInstallsWithPerlNetSsleayCleansCachesUninstallsSafelyAndReconcilesV020Upgrade() = runTest {
+        val rootfsDir = tempFolder.newFolder("rootfs-nikto-ssl")
+        val cacheDir = tempFolder.newFolder("cache-nikto-ssl")
+        val storeFile = File(tempFolder.root, "installed_nikto_ssl.json")
+
+        File(rootfsDir, ".pocketsec-alpine-version").writeText("3.21.10:arm64-v8a\n")
+        val apkCacheDir = File(rootfsDir, "var/cache/apk").apply { mkdirs() }
+        File(apkCacheDir, "APKINDEX.tar.gz").writeBytes(ByteArray(256))
+        val tmpDir = File(rootfsDir, "tmp").apply { mkdirs() }
+        File(tmpDir, "apk-temp").writeBytes(ByteArray(128))
+        val perlBin = File(rootfsDir, "usr/bin/perl").apply { parentFile?.mkdirs(); writeBytes(ByteArray(1024)) }
+        val exiftoolBin = File(rootfsDir, "usr/bin/exiftool").apply { parentFile?.mkdirs(); writeBytes(ByteArray(512)) }
+        val apkDbFile = File(rootfsDir, "lib/apk/db/installed").apply { parentFile?.mkdirs() }
+
+        val niktoManifest = ToolManifest(
+            id = "nikto",
+            name = "Nikto",
+            category = ModuleCategory.WEB,
+            binary = "nikto.pl",
+            installSource = InstallSource.ALPINE_APK,
+            packages = listOf("nikto", "perl-net-ssleay"),
+            estimatedSizeMb = 20.0,
+            guidePath = "guides/nikto.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+        val exiftoolManifest = ToolManifest(
+            id = "exiftool",
+            name = "ExifTool",
+            category = ModuleCategory.FORENSICS,
+            binary = "exiftool",
+            installSource = InstallSource.ALPINE_APK,
+            packages = listOf("exiftool"),
+            estimatedSizeMb = 5.0,
+            guidePath = "guides/exiftool.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+
+        val backend = RecordingBackend()
+        val store = InstalledModulesStore(storeFile)
+        val manager = ModulePackageManager(
+            rootfsDir = rootfsDir,
+            cacheDir = cacheDir,
+            executionBackend = backend,
+            downloader = FakeDownloader(emptyMap()),
+            installedStore = store,
+            deviceAbi = "arm64-v8a",
+        )
+
+        // 1. Fresh install runs `apk add --no-cache -- nikto perl-net-ssleay` and cleans caches.
+        manager.install(niktoManifest)
+        assertEquals(
+            listOf("apk", "add", "--no-cache", "--", "nikto", "perl-net-ssleay"),
+            backend.executedCommands.last(),
+        )
+        assertTrue("APK cache dir must be emptied after install", apkCacheDir.listFiles().isNullOrEmpty())
+        assertTrue("tmp dir must be emptied after install", tmpDir.listFiles().isNullOrEmpty())
+
+        // 2. v0.2.0 upgrade edge case: apkDb has nikto + exiftool + perl, but NOT perl-net-ssleay.
+        apkDbFile.writeText(
+            """
+            P:perl
+            F:usr/bin
+            R:perl
+
+            P:exiftool
+            D:perl
+            F:usr/bin
+            R:exiftool
+
+            P:nikto
+            D:perl
+            F:usr/bin
+            R:nikto.pl
+
+            """.trimIndent(),
+            Charsets.UTF_8,
+        )
+        store.put(InstalledModuleRecord("exiftool", InstallSource.ALPINE_APK, listOf(exiftoolBin.absolutePath), 2L))
+
+        val removedOnUpgrade = manager.reconcileInstalledModules(
+            mapOf("nikto" to niktoManifest, "exiftool" to exiftoolManifest)
+        )
+        assertEquals(setOf("nikto"), removedOnUpgrade)
+        assertFalse("Partial v0.2.0 nikto install missing perl-net-ssleay must be flagged for reinstall", manager.isInstalled("nikto"))
+        assertTrue("ExifTool must remain installed", manager.isInstalled("exiftool"))
+
+        // 3. Partial v0.2.0 uninstall only removes currently-installed nikto package (never fails on missing perl-net-ssleay).
+        manager.uninstall(niktoManifest)
+        assertEquals(listOf("apk", "del", "--", "nikto"), backend.executedCommands.last())
+
+        // 4. Once both nikto and perl-net-ssleay exist in apkDb, reconcile keeps nikto and full uninstall removes both without touching perl/exiftool.
+        apkDbFile.appendText(
+            """
+            P:perl-net-ssleay
+            D:perl
+            F:usr/lib/perl5/vendor_perl/Net
+            R:SSLeay.pm
+
+            """.trimIndent(),
+            Charsets.UTF_8,
+        )
+        manager.install(niktoManifest)
+        assertTrue(
+            manager.reconcileInstalledModules(mapOf("nikto" to niktoManifest, "exiftool" to exiftoolManifest)).isEmpty()
+        )
+        assertTrue(manager.isInstalled("nikto"))
+
+        manager.uninstall(niktoManifest)
+        assertEquals(listOf("apk", "del", "--", "nikto", "perl-net-ssleay"), backend.executedCommands.last())
+        assertFalse(manager.isInstalled("nikto"))
+        assertTrue("Shared perl must remain untouched", perlBin.isFile)
+        assertTrue("ExifTool must remain installed after nikto uninstall", manager.isInstalled("exiftool") && exiftoolBin.isFile)
+    }
+
     private fun buildZipArchive(entries: Map<String, ByteArray>): ByteArray {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->
