@@ -74,7 +74,7 @@ class InteractiveSessionUiPolicyTest {
     }
 
     @Test
-    fun confirmExitTerminatesActiveSessionWhileStayKeepsItRunning() = runBlocking {
+    fun confirmExitTerminatesActiveSessionWhileStayKeepsItRunning(): Unit = runBlocking {
         val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val tempDir = Files.createTempDirectory("pocketsec-ui-pty-test").toFile()
         val fakeHandle = BlockingFakePtyHandle()
@@ -155,7 +155,7 @@ class InteractiveSessionUiPolicyTest {
     }
 
     @Test
-    fun inlineRunStreamsOutputEnablesOpenTerminalAndAttachesToSameSession() = runBlocking {
+    fun inlineRunStreamsOutputEnablesOpenTerminalAndAttachesToSameSession(): Unit = runBlocking {
         val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val tempDir = Files.createTempDirectory("pocketsec-ui-inline-pty-test").toFile()
         val fakeHandle = ScriptedFakePtyHandle(
@@ -236,6 +236,7 @@ class InteractiveSessionUiPolicyTest {
             withTimeout(5_000L) {
                 manager.state.first { !it.isRunning }
             }
+            Unit
         } finally {
             fakeHandle.release()
             managerScope.cancel()
@@ -244,7 +245,7 @@ class InteractiveSessionUiPolicyTest {
     }
 
     @Test
-    fun crashExitWithZeroStdoutKeepsDiagnosticLineSaveAndOpenTerminalEnabled() = runBlocking {
+    fun crashExitWithZeroStdoutKeepsDiagnosticLineSaveAndOpenTerminalEnabled(): Unit = runBlocking {
         val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val tempDir = Files.createTempDirectory("pocketsec-ui-crash-pty-test").toFile()
         val fakeHandle = ImmediateExitFakePtyHandle(exitCode = 139)
