@@ -6,7 +6,8 @@
   "binary": "nikto.pl",
   "install_source": "alpine_apk",
   "packages": [
-    "nikto"
+    "nikto",
+    "perl-net-ssleay"
   ],
   "estimated_size_mb": 20.0,
   "requires_root_any": false,
@@ -18,7 +19,7 @@
     "license_url": "https://github.com/sullo/nikto/blob/master/COPYING",
     "distribution": "runtime_download",
     "attribution": "Nikto by Chris Sullo is licensed under GPL-2.0-only; downloaded from Alpine Linux at runtime.",
-    "license_notes": "LibWhisker is licensed under BSD-2-Clause. Nikto's databases/ files are not under GPL and are licensed exclusively for use with official Nikto."
+    "license_notes": "LibWhisker is licensed under BSD-2-Clause. Nikto's databases/ files are not under GPL and are licensed exclusively for use with official Nikto. HTTPS scanning also installs Alpine's perl-net-ssleay (Artistic-2.0) runtime dependency from Alpine repositories."
   },
   "parameters": [
     {
@@ -64,9 +65,9 @@
       "label": "Skip DNS Lookup",
       "flag": "-nolookup",
       "type": "toggle",
-      "default_value": true,
+      "default_value": false,
       "requires_root": false,
-      "description": "Avoid reverse DNS lookups to speed up scans on mobile networks."
+      "description": "Disables all DNS resolution. Use only when Target Host is a raw IP address; passing a domain name with -nolookup causes Nikto to abort."
     },
     {
       "id": "tuning",
@@ -117,7 +118,6 @@
       "description": "Time-bounded HTTP scan focused on interesting files, misconfigurations, and software versions.",
       "values": {
         "max_time": "120s",
-        "no_lookup": true,
         "tuning": "123b",
         "no_interactive": true,
         "ask_updates": "no"
@@ -131,7 +131,6 @@
         "port": "443",
         "force_ssl": true,
         "max_time": "120s",
-        "no_lookup": true,
         "tuning": "2",
         "no_interactive": true,
         "ask_updates": "no"
