@@ -69,6 +69,12 @@ android {
         buildConfig = true
     }
 
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
+    }
+
     packaging {
         jniLibs {
             // Required for Android 10+ W^X compliance so embedded proot binaries

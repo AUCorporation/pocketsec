@@ -9,6 +9,12 @@
 -keep class com.aucorp.pocketsec.ui.MainActivity { *; }
 -keep class androidx.core.content.FileProvider { *; }
 
+# Keep first-party JNI POSIX PTY bridge and all native method signatures.
+-keep class com.aucorp.pocketsec.core.execution.NativePtyBridge { *; }
+-keepclasseswithmembers,includedescriptorclasses class * {
+    native <methods>;
+}
+
 # Preserve enum values() / valueOf(String) used by kotlinx.serialization and SettingsRepository.
 -keepclassmembers enum com.aucorp.pocketsec.** {
     public static **[] values();

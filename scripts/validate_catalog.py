@@ -244,6 +244,16 @@ def main() -> int:
             module_type = "tool"
         is_resource = module_type == "resource"
 
+        execution_mode = data.get("execution_mode", "standard")
+        if execution_mode not in ("standard", "interactive"):
+            errors.append(
+                f"{rel_manifest}: invalid execution_mode '{execution_mode}' (allowed: 'standard', 'interactive')"
+            )
+        elif execution_mode == "interactive" and is_resource:
+            errors.append(
+                f"{rel_manifest}: execution_mode 'interactive' is only permitted when module_type == 'tool'"
+            )
+
         binary = data.get("binary")
         if not is_resource and (not isinstance(binary, str) or not binary.strip()):
             errors.append(

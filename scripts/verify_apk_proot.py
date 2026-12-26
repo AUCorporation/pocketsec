@@ -17,6 +17,7 @@ REQUIRED_LIBS_PER_ABI = (
     "libproot_loader.so",
     "libtalloc.so",
     "libandroid-shmem.so",
+    "libpocketsec_pty.so",
 )
 OPTIONAL_ALLOWED_LIBS_PER_ABI = (
     # Optional 32-bit PRoot loader (GPL-2.0-or-later) if provisioned

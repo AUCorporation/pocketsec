@@ -25,6 +25,9 @@
   },
   "then": {
     "properties": {
+      "execution_mode": {
+        "const": "standard"
+      },
       "parameters": {
         "maxItems": 0
       },
@@ -58,6 +61,15 @@
       ],
       "default": "tool",
       "description": "Distinguishes executable CLI tools ('tool') from non-executable data/wordlist packages ('resource')."
+    },
+    "execution_mode": {
+      "type": "string",
+      "enum": [
+        "standard",
+        "interactive"
+      ],
+      "default": "standard",
+      "description": "Controls whether an executable tool runs in standard output-streaming mode ('standard') or a dedicated POSIX PTY interactive session screen ('interactive')."
     },
     "category": {
       "type": "string",
