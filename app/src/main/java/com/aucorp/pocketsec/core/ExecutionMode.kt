@@ -18,6 +18,7 @@ data class ExecutionConfig(
     val mode: ExecutionMode = ExecutionMode.PROOT,
     val workingDirectory: String = DEFAULT_WORKING_DIRECTORY,
     val rootfsPath: String? = null,
+    val interactivePty: Boolean = false,
 ) {
     init {
         requireSafeAbsolutePath(workingDirectory, "Working directory")

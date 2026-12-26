@@ -280,6 +280,21 @@ enum class ModuleType {
 }
 
 /**
+ * Execution style for an executable tool module.
+ *
+ * [STANDARD] runs non-interactively via pipes with streaming output.
+ * [INTERACTIVE] launches inside a real POSIX PTY session supporting live user input and prompts.
+ */
+@Serializable
+enum class ToolExecutionMode {
+    @SerialName("standard")
+    STANDARD,
+
+    @SerialName("interactive")
+    INTERACTIVE,
+}
+
+/**
  * Full declarative module manifest matching `schemas/module.schema.json`.
  */
 @Serializable
@@ -288,6 +303,8 @@ data class ToolManifest(
     val name: String,
     @SerialName("module_type")
     val moduleType: ModuleType = ModuleType.TOOL,
+    @SerialName("execution_mode")
+    val executionMode: ToolExecutionMode = ToolExecutionMode.STANDARD,
     val description: String? = null,
     val category: ModuleCategory,
     val binary: String? = null,
@@ -309,4 +326,10 @@ data class ToolManifest(
     val presets: List<ToolPreset> = emptyList(),
     @SerialName("output_tips")
     val outputTips: List<OutputTip> = emptyList(),
-)
+) {
+    init {
+        require(!(moduleType == ModuleType.RESOURCE && executionMode == ToolExecutionMode.INTERACTIVE)) {
+            "Resource module '$id' cannot use interactive execution_mode."
+        }
+    }
+}

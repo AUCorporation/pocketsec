@@ -50,6 +50,7 @@ class RootChrootExecutionBackend(
     private data class MountState(
         var activeExecutions: Int = 0,
         var mountedDev: Boolean = false,
+        var mountedDevPts: Boolean = false,
         var mountedProc: Boolean = false,
     )
 
@@ -84,6 +85,7 @@ class RootChrootExecutionBackend(
 
         val suPath = requireSuBinaryPath()
         val rootfsCanonical = resolveRootfsDir(config)
+        ensureContainerRootHome(rootfsCanonical)
         val useChdirHelper = config.workingDirectory != "/" && hasChdirHelper(rootfsCanonical)
 
         val argv = buildList(14 + command.size) {
@@ -92,8 +94,10 @@ class RootChrootExecutionBackend(
             add("env")
             add("-i")
             add("HOME=/root")
-            add("TERM=dumb")
-            add("NO_COLOR=1")
+            add(if (config.interactivePty) "TERM=xterm" else "TERM=dumb")
+            if (!config.interactivePty) {
+                add("NO_COLOR=1")
+            }
             add("PATH=$DEFAULT_CONTAINER_PATH")
             add("LANG=C.UTF-8")
             add("PWD=${config.workingDirectory}")
@@ -119,13 +123,18 @@ class RootChrootExecutionBackend(
         val rootfsCanonical = resolveRootfsDir(config)
 
         val devMount = resolveConfinedMountDir(rootfsCanonical, "dev")
+        val devPtsMount = if (File("/dev/pts").isDirectory) {
+            resolveConfinedMountDir(rootfsCanonical, "dev/pts")
+        } else {
+            null
+        }
         val procMount = resolveConfinedMountDir(rootfsCanonical, "proc")
 
-        acquireBindMounts(suPath, rootfsCanonical.absolutePath, devMount, procMount)
+        acquireBindMounts(suPath, rootfsCanonical.absolutePath, devMount, devPtsMount, procMount)
         return try {
             block(invocation)
         } finally {
-            releaseBindMounts(suPath, rootfsCanonical.absolutePath, devMount, procMount)
+            releaseBindMounts(suPath, rootfsCanonical.absolutePath, devMount, devPtsMount, procMount)
         }
     }
 
@@ -192,6 +201,30 @@ class RootChrootExecutionBackend(
         return candidate.canonicalFile
     }
 
+    private fun ensureContainerRootHome(rootfsCanonical: File) {
+        val rootHome = File(rootfsCanonical, "root")
+        if (Files.isSymbolicLink(rootHome.toPath())) {
+            throw SecurityException("Refusing to use symbolic link as container /root home: ${rootHome.path}")
+        }
+        if (!rootHome.exists() && !rootHome.mkdirs()) {
+            throw IOException("Failed to create container /root directory: ${rootHome.path}")
+        }
+        if (!rootHome.isDirectory) {
+            throw IOException("Container /root path exists but is not a directory: ${rootHome.path}")
+        }
+        val canonicalHome = rootHome.canonicalFile
+        val expectedPrefix = rootfsCanonical.path + File.separator
+        if (!canonicalHome.path.startsWith(expectedPrefix)) {
+            throw SecurityException("Container /root path '${canonicalHome.path}' escapes rootfs.")
+        }
+        rootHome.setReadable(false, false)
+        rootHome.setReadable(true, true)
+        rootHome.setWritable(false, false)
+        rootHome.setWritable(true, true)
+        rootHome.setExecutable(false, false)
+        rootHome.setExecutable(true, true)
+    }
+
     private fun resolveConfinedMountDir(rootfsCanonical: File, subDir: String): File {
         val mountDir = File(rootfsCanonical, subDir)
         if (Files.isSymbolicLink(mountDir.toPath())) {
@@ -212,6 +245,7 @@ class RootChrootExecutionBackend(
         suPath: String,
         rootfsKey: String,
         devMount: File,
+        devPtsMount: File?,
         procMount: File,
     ) {
         mountMutex.withLock {
@@ -222,6 +256,7 @@ class RootChrootExecutionBackend(
             }
 
             var mountedDev = false
+            var mountedDevPts = false
             var mountedProc = false
             try {
                 if (!isAlreadyMounted(suPath, devMount)) {
@@ -230,6 +265,13 @@ class RootChrootExecutionBackend(
                         "bind-mount /dev",
                     )
                     mountedDev = true
+                }
+                if (devPtsMount != null && !isAlreadyMounted(suPath, devPtsMount)) {
+                    runPrivilegedChecked(
+                        listOf(suPath, "0", "mount", "--bind", "/dev/pts", devPtsMount.absolutePath),
+                        "bind-mount /dev/pts",
+                    )
+                    mountedDevPts = true
                 }
                 if (!isAlreadyMounted(suPath, procMount)) {
                     runPrivilegedChecked(
@@ -241,12 +283,16 @@ class RootChrootExecutionBackend(
                 mountStates[rootfsKey] = MountState(
                     activeExecutions = 1,
                     mountedDev = mountedDev,
+                    mountedDevPts = mountedDevPts,
                     mountedProc = mountedProc,
                 )
             } catch (t: Throwable) {
                 withContext(NonCancellable + dispatcher) {
                     if (mountedProc) {
                         runCatching { unmountLazy(suPath, procMount) }
+                    }
+                    if (mountedDevPts && devPtsMount != null) {
+                        runCatching { unmountLazy(suPath, devPtsMount) }
                     }
                     if (mountedDev) {
                         runCatching { unmountLazy(suPath, devMount) }
@@ -262,6 +308,7 @@ class RootChrootExecutionBackend(
         suPath: String,
         rootfsKey: String,
         devMount: File,
+        devPtsMount: File?,
         procMount: File,
     ) {
         withContext(NonCancellable + dispatcher) {
@@ -274,6 +321,9 @@ class RootChrootExecutionBackend(
                 mountStates.remove(rootfsKey)
                 if (state.mountedProc) {
                     runCatching { unmountLazy(suPath, procMount) }
+                }
+                if (state.mountedDevPts && devPtsMount != null) {
+                    runCatching { unmountLazy(suPath, devPtsMount) }
                 }
                 if (state.mountedDev) {
                     runCatching { unmountLazy(suPath, devMount) }

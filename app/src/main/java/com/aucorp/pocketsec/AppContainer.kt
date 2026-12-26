@@ -12,6 +12,8 @@ import com.aucorp.pocketsec.core.device.DeviceInspector
 import com.aucorp.pocketsec.core.device.DeviceProfile
 import com.aucorp.pocketsec.core.execution.ExecutionBackend
 import com.aucorp.pocketsec.core.execution.ExecutionEvent
+import com.aucorp.pocketsec.core.execution.InteractiveToolSessionManager
+import com.aucorp.pocketsec.core.execution.NativePtyBridge
 import com.aucorp.pocketsec.core.execution.OutputArchiver
 import com.aucorp.pocketsec.core.execution.ProcessInvocation
 import com.aucorp.pocketsec.core.execution.ProcessRunner
@@ -209,6 +211,15 @@ class AppContainer(appContext: Context) {
         onArchiveSaved = { refreshLogsAndStorage() },
     )
 
+    val interactiveToolSessionManager: InteractiveToolSessionManager = InteractiveToolSessionManager(
+        scope = appScope,
+        backendProvider = { dynamicExecutionBackend },
+        rootfsDir = rootfsDir,
+        outputArchiver = outputArchiver,
+        ptyBridge = NativePtyBridge,
+        onArchiveSaved = { refreshLogsAndStorage() },
+    )
+
     private val _bootstrapState = MutableStateFlow<BootstrapState>(BootstrapState.Idle)
     val bootstrapState: StateFlow<BootstrapState> = _bootstrapState.asStateFlow()
 
@@ -245,7 +256,10 @@ class AppContainer(appContext: Context) {
         manifestLoader = { moduleId ->
             loadManifestsById()[moduleId] ?: runCatching { catalogRepository.loadManifest(moduleId) }.getOrNull()
         },
-        onStopTerminal = { terminalSessionManager.stop() },
+        onStopTerminal = {
+            terminalSessionManager.stop()
+            interactiveToolSessionManager.terminate()
+        },
         onStateChanged = {
             _isRootfsReady.value = alpineBootstrapManager.isBootstrapped()
             _installedModuleIds.value = runCatching { installedModulesStore.getAll().keys }.getOrDefault(emptySet())
@@ -265,6 +279,7 @@ class AppContainer(appContext: Context) {
             settingsRepository = settingsRepository,
         ) {
             terminalSessionManager.stop()
+            interactiveToolSessionManager.terminate()
         }
         appScope.launch {
             try {
@@ -393,6 +408,7 @@ class AppContainer(appContext: Context) {
                 runtimeOperationMutex.withLock {
                     _runtimeMaintenanceProgress.value = RuntimeMaintenanceProgress.ResettingRuntime
                     terminalSessionManager.stop()
+                    interactiveToolSessionManager.terminate()
                     val result = alpineBootstrapManager.resetEnvironment()
                     if (result.isSuccess) {
                         installedModulesStore.clear()

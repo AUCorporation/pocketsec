@@ -216,6 +216,8 @@ class ExecutionBackendsTest {
         val mountedPoints = Collections.synchronizedSet(HashSet<String>())
         val mountLog = Collections.synchronizedList(mutableListOf<String>())
         val bothStartedLatch = CountDownLatch(2)
+        val hasHostDevPts = File("/dev/pts").isDirectory
+        val expectedMountCount = if (hasHostDevPts) 3 else 2
 
         val backend = RootChrootExecutionBackend(
             isRootModeEnabled = { true },
@@ -249,8 +251,8 @@ class ExecutionBackendsTest {
                 flow {
                     bothStartedLatch.countDown()
                     assertTrue(bothStartedLatch.await(3, TimeUnit.SECONDS))
-                    // While either execution is running, both bind mounts must still be mounted.
-                    assertEquals(2, mountedPoints.size)
+                    // While either execution is running, all active bind mounts must remain mounted.
+                    assertEquals(expectedMountCount, mountedPoints.size)
                     delay(50L)
                     emit(ExecutionEvent.Exited(0))
                 }
@@ -265,10 +267,128 @@ class ExecutionBackendsTest {
 
         assertEquals(2, results.size)
         assertTrue(mountedPoints.isEmpty())
-        assertEquals(
-            listOf("mount:dev", "mount:proc", "umount:proc", "umount:dev"),
-            mountLog,
+        val expectedLog = if (hasHostDevPts) {
+            listOf("mount:dev", "mount:pts", "mount:proc", "umount:proc", "umount:pts", "umount:dev")
+        } else {
+            listOf("mount:dev", "mount:proc", "umount:proc", "umount:dev")
+        }
+        assertEquals(expectedLog, mountLog)
+    }
+
+    @Test
+    fun prootBackendInteractivePtyUsesXtermOmitsNoColorAndCreatesRootHome() {
+        val nativeLibDir = tempFolder.newFolder("nativeLibs-pty")
+        val cacheDir = tempFolder.newFolder("cache-pty")
+        val rootfsDir = tempFolder.newFolder("rootfs-pty")
+
+        File(nativeLibDir, "libproot.so").apply {
+            writeText("#!/bin/sh\n")
+            setExecutable(true, true)
+        }
+
+        val backend = ProotExecutionBackend(
+            nativeLibraryDir = nativeLibDir,
+            cacheDir = cacheDir,
+            defaultRootfsDir = rootfsDir,
         )
+
+        assertFalse(File(rootfsDir, "root").exists())
+        val ptyInvocation = backend.buildInvocation(
+            command = listOf("ssh", "10.10.10.10"),
+            config = ExecutionConfig(
+                mode = ExecutionMode.PROOT,
+                workingDirectory = "/work",
+                rootfsPath = rootfsDir.absolutePath,
+                interactivePty = true,
+            ),
+        )
+        assertTrue("Expected rootfs/root to be created for ~/.ssh", File(rootfsDir, "root").isDirectory)
+        assertEquals("xterm", ptyInvocation.environment["TERM"])
+        assertFalse("Interactive PTY must omit NO_COLOR", "NO_COLOR" in ptyInvocation.environment)
+
+        val standardInvocation = backend.buildInvocation(
+            command = listOf("nmap", "10.10.10.10"),
+            config = ExecutionConfig(
+                mode = ExecutionMode.PROOT,
+                workingDirectory = "/work",
+                rootfsPath = rootfsDir.absolutePath,
+                interactivePty = false,
+            ),
+        )
+        assertEquals("dumb", standardInvocation.environment["TERM"])
+        assertEquals("1", standardInvocation.environment["NO_COLOR"])
+
+        // Symlink rootfs/root must be refused.
+        val symlinkRootfs = tempFolder.newFolder("rootfs-pty-symlink")
+        val outsideDir = tempFolder.newFolder("outside-root-home")
+        Files.createSymbolicLink(File(symlinkRootfs, "root").toPath(), outsideDir.toPath())
+        assertThrows(SecurityException::class.java) {
+            backend.buildInvocation(
+                command = listOf("ssh", "10.10.10.10"),
+                config = ExecutionConfig(
+                    mode = ExecutionMode.PROOT,
+                    rootfsPath = symlinkRootfs.absolutePath,
+                    interactivePty = true,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun rootBackendInteractivePtyUsesXtermOmitsNoColorAndCreatesRootHome() {
+        val rootfsDir = tempFolder.newFolder("rootfs-root-pty")
+        val fakeSu = tempFolder.newFile("fake-su-pty").apply {
+            writeText("#!/bin/sh\n")
+            setExecutable(true, true)
+        }
+
+        val backend = RootChrootExecutionBackend(
+            isRootModeEnabled = { true },
+            suBinaryPath = { fakeSu.absolutePath },
+            defaultRootfsDir = rootfsDir,
+        )
+
+        assertFalse(File(rootfsDir, "root").exists())
+        val ptyInvocation = backend.buildInvocation(
+            command = listOf("ssh", "10.10.10.10"),
+            config = ExecutionConfig(
+                mode = ExecutionMode.ROOT,
+                workingDirectory = "/work",
+                rootfsPath = rootfsDir.absolutePath,
+                interactivePty = true,
+            ),
+        )
+        assertTrue("Expected rootfs/root to be created", File(rootfsDir, "root").isDirectory)
+        assertTrue(ptyInvocation.command.contains("TERM=xterm"))
+        assertFalse(ptyInvocation.command.contains("TERM=dumb"))
+        assertFalse("Interactive PTY must omit NO_COLOR=1", ptyInvocation.command.contains("NO_COLOR=1"))
+
+        val standardInvocation = backend.buildInvocation(
+            command = listOf("nmap", "10.10.10.10"),
+            config = ExecutionConfig(
+                mode = ExecutionMode.ROOT,
+                workingDirectory = "/work",
+                rootfsPath = rootfsDir.absolutePath,
+                interactivePty = false,
+            ),
+        )
+        assertTrue(standardInvocation.command.contains("TERM=dumb"))
+        assertTrue(standardInvocation.command.contains("NO_COLOR=1"))
+
+        // Symlink rootfs/root must be refused.
+        val symlinkRootfs = tempFolder.newFolder("rootfs-root-pty-symlink")
+        val outsideDir = tempFolder.newFolder("outside-root-home-2")
+        Files.createSymbolicLink(File(symlinkRootfs, "root").toPath(), outsideDir.toPath())
+        assertThrows(SecurityException::class.java) {
+            backend.buildInvocation(
+                command = listOf("ssh", "10.10.10.10"),
+                config = ExecutionConfig(
+                    mode = ExecutionMode.ROOT,
+                    rootfsPath = symlinkRootfs.absolutePath,
+                    interactivePty = true,
+                ),
+            )
+        }
     }
 
     @Test

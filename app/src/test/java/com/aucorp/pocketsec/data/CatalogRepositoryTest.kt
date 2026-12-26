@@ -7,6 +7,7 @@ import com.aucorp.pocketsec.domain.model.InputFormat
 import com.aucorp.pocketsec.domain.model.LegalDistribution
 import com.aucorp.pocketsec.domain.model.ModuleType
 import com.aucorp.pocketsec.domain.model.ResourceImpact
+import com.aucorp.pocketsec.domain.model.ToolExecutionMode
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.validator.InputValidator
 import kotlinx.serialization.json.booleanOrNull
@@ -165,6 +166,22 @@ class CatalogRepositoryTest {
             "Nikto license_notes must document perl-net-ssleay",
             nikto.legal.licenseNotes?.contains("perl-net-ssleay") == true,
         )
+
+        // Verify execution_mode: ssh uses interactive PTY; all other 21 modules default to standard.
+        assertEquals(
+            "Expected ssh manifest to use interactive execution_mode",
+            ToolExecutionMode.INTERACTIVE,
+            loadedById.getValue("ssh").executionMode,
+        )
+        for ((id, manifest) in loadedById) {
+            if (id != "ssh") {
+                assertEquals(
+                    "Expected '$id' manifest to use standard execution_mode",
+                    ToolExecutionMode.STANDARD,
+                    manifest.executionMode,
+                )
+            }
+        }
     }
 
     @Test
@@ -234,6 +251,85 @@ class CatalogRepositoryTest {
             repoWithManifest(
                 """{"license_spdx":"MIT","upstream_url":"https://example.org","license_url":"http://example.org/LICENSE","distribution":"runtime_download"}"""
             ).loadManifest("demo")
+        }
+    }
+
+    @Test
+    fun loadManifestParsesExecutionModeAndRejectsInteractiveResource() {
+        fun repoForJson(manifestJson: String): CatalogRepository = CatalogRepository(
+            assetReader = object : AssetReader {
+                override fun readText(assetPath: String): String = manifestJson
+            }
+        )
+
+        val defaultStandard = repoForJson(
+            """
+            {
+              "id": "demo",
+              "name": "Demo",
+              "category": "network",
+              "binary": "demo",
+              "install_source": "alpine_apk",
+              "estimated_size_mb": 1.0,
+              "guide_path": "guides/demo.md",
+              "legal": {
+                "license_spdx": "MIT",
+                "upstream_url": "https://example.org",
+                "license_url": "https://example.org/LICENSE",
+                "distribution": "runtime_download"
+              },
+              "parameters": []
+            }
+            """.trimIndent()
+        ).loadManifest("demo")
+        assertEquals(ToolExecutionMode.STANDARD, defaultStandard.executionMode)
+
+        val interactiveTool = repoForJson(
+            """
+            {
+              "id": "demo",
+              "name": "Demo",
+              "module_type": "tool",
+              "execution_mode": "interactive",
+              "category": "network",
+              "binary": "demo",
+              "install_source": "alpine_apk",
+              "estimated_size_mb": 1.0,
+              "guide_path": "guides/demo.md",
+              "legal": {
+                "license_spdx": "MIT",
+                "upstream_url": "https://example.org",
+                "license_url": "https://example.org/LICENSE",
+                "distribution": "runtime_download"
+              },
+              "parameters": []
+            }
+            """.trimIndent()
+        ).loadManifest("demo")
+        assertEquals(ToolExecutionMode.INTERACTIVE, interactiveTool.executionMode)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            repoForJson(
+                """
+                {
+                  "id": "demo-pack",
+                  "name": "Demo Pack",
+                  "module_type": "resource",
+                  "execution_mode": "interactive",
+                  "category": "web",
+                  "install_source": "wordlist_pack",
+                  "estimated_size_mb": 1.0,
+                  "guide_path": "guides/demo-pack.md",
+                  "legal": {
+                    "license_spdx": "MIT",
+                    "upstream_url": "https://example.org",
+                    "license_url": "https://example.org/LICENSE",
+                    "distribution": "runtime_download"
+                  },
+                  "parameters": []
+                }
+                """.trimIndent()
+            ).loadManifest("demo-pack")
         }
     }
 

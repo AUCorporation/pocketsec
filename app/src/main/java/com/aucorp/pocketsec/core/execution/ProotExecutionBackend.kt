@@ -5,6 +5,7 @@ import com.aucorp.pocketsec.core.ExecutionMode
 import kotlinx.coroutines.flow.Flow
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 
 /**
  * Thrown when embedded `libproot.so` is missing or not executable inside `nativeLibraryDir`.
@@ -62,17 +63,20 @@ class ProotExecutionBackend(
         }
 
         val rootfsDir = resolveRootfsDir(config)
+        ensureContainerRootHome(rootfsDir)
         val tmpDir = ensureProotTmpDir()
 
         val env = linkedMapOf(
             "PROOT_TMP_DIR" to tmpDir.absolutePath,
             "LD_LIBRARY_PATH" to nativeLibraryDir.absolutePath,
             "HOME" to "/root",
-            "TERM" to "dumb",
-            "NO_COLOR" to "1",
+            "TERM" to if (config.interactivePty) "xterm" else "dumb",
             "PATH" to DEFAULT_CONTAINER_PATH,
             "LANG" to "C.UTF-8",
         )
+        if (!config.interactivePty) {
+            env["NO_COLOR"] = "1"
+        }
         val loader = prootLoader
         if (loader.isFile) {
             env["PROOT_LOADER"] = loader.absolutePath
@@ -124,6 +128,30 @@ class ProotExecutionBackend(
             )
         }
         return candidate.canonicalFile
+    }
+
+    private fun ensureContainerRootHome(rootfsDir: File) {
+        val rootHome = File(rootfsDir, "root")
+        if (Files.isSymbolicLink(rootHome.toPath())) {
+            throw SecurityException("Refusing to use symbolic link as container /root home: ${rootHome.path}")
+        }
+        if (!rootHome.exists() && !rootHome.mkdirs()) {
+            throw IOException("Failed to create container /root directory at ${rootHome.absolutePath}.")
+        }
+        if (!rootHome.isDirectory) {
+            throw IOException("Container /root path exists but is not a directory: ${rootHome.absolutePath}.")
+        }
+        val canonicalHome = rootHome.canonicalFile
+        val expectedPrefix = rootfsDir.path + File.separator
+        if (!canonicalHome.path.startsWith(expectedPrefix)) {
+            throw SecurityException("Container /root path '${canonicalHome.path}' escapes rootfs.")
+        }
+        rootHome.setReadable(false, false)
+        rootHome.setReadable(true, true)
+        rootHome.setWritable(false, false)
+        rootHome.setWritable(true, true)
+        rootHome.setExecutable(false, false)
+        rootHome.setExecutable(true, true)
     }
 
     private fun ensureProotTmpDir(): File {

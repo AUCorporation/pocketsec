@@ -12,6 +12,7 @@ package com.aucorp.pocketsec.core.execution
  */
 class TerminalLineProcessor(
     private val maxLineChars: Int = DEFAULT_MAX_LINE_CHARS,
+    private val emitIncompleteLinesOnChunkEnd: Boolean = false,
     private val onCommitLine: suspend (String) -> Unit,
     private val onUpsertProgress: suspend (String) -> Unit,
     private val onFinalizeProgress: suspend () -> Unit,
@@ -104,13 +105,14 @@ class TerminalLineProcessor(
     }
 
     /**
-     * Emits a live preview of an in-progress transient line at the end of a read chunk without
-     * clearing [lineBuilder], so progress appears immediately before the next `\r` or frame arrives.
+     * Emits a live preview of an in-progress transient line (or any incomplete line when
+     * [emitIncompleteLinesOnChunkEnd] is enabled, such as interactive PTY prompts without `\n`)
+     * at the end of a read chunk without clearing [lineBuilder].
      */
     suspend fun onChunkEnd() {
         if (!pendingCr &&
             lineBuilder.isNotEmpty() &&
-            (inTransientLine || startsWith(lineBuilder, PROGRESS_PREFIX))
+            (emitIncompleteLinesOnChunkEnd || inTransientLine || startsWith(lineBuilder, PROGRESS_PREFIX))
         ) {
             inTransientLine = true
             emitProgress(clearBuilder = false)

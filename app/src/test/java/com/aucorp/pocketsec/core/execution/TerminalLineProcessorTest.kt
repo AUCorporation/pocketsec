@@ -270,4 +270,65 @@ class TerminalLineProcessorTest {
         )
         assertTrue(sqlmapLines.none { it.text.contains('\u001b') })
     }
+
+    @Test
+    fun emitIncompleteLinesOnChunkEndRendersPromptsWithoutNewlineAndFinalizesOnCrlf() = runBlocking {
+        // Default mode (emitIncompleteLinesOnChunkEnd = false) holds non-progress incomplete lines until newline.
+        val defaultStore = RingBufferLogStore(maxLines = 50)
+        val defaultProcessor = createProcessor(defaultStore, StreamType.STDOUT)
+        val promptChunk = "demo@host's password: ".toCharArray()
+        defaultProcessor.processChunk(promptChunk, promptChunk.size)
+        defaultProcessor.onChunkEnd()
+        assertTrue(defaultStore.snapshot().isEmpty())
+
+        // Interactive PTY mode (emitIncompleteLinesOnChunkEnd = true) renders incomplete prompts immediately.
+        val ptyStore = RingBufferLogStore(maxLines = 50)
+        val ptyProcessor = TerminalLineProcessor(
+            emitIncompleteLinesOnChunkEnd = true,
+            onCommitLine = { text -> ptyStore.append(LogLine(1L, StreamType.STDOUT, text)) },
+            onUpsertProgress = { text -> ptyStore.upsertTransient(LogLine(1L, StreamType.STDOUT, text)) },
+            onFinalizeProgress = { ptyStore.finalizeTransient(StreamType.STDOUT) },
+        )
+
+        val part1 = "Are you sure you want to continue connecting ".toCharArray()
+        ptyProcessor.processChunk(part1, part1.size)
+        ptyProcessor.onChunkEnd()
+        assertEquals(
+            listOf("Are you sure you want to continue connecting "),
+            ptyStore.snapshot().map { it.text },
+        )
+
+        val part2 = "(yes/no/[fingerprint])? ".toCharArray()
+        ptyProcessor.processChunk(part2, part2.size)
+        ptyProcessor.onChunkEnd()
+        assertEquals(
+            listOf("Are you sure you want to continue connecting (yes/no/[fingerprint])? "),
+            ptyStore.snapshot().map { it.text },
+        )
+
+        // User sends "yes\r", PTY echoes "yes\r\n" followed by password prompt without newline.
+        val echoAndPwd = "yes\r\ndemo@host's password: ".toCharArray()
+        ptyProcessor.processChunk(echoAndPwd, echoAndPwd.size)
+        ptyProcessor.onChunkEnd()
+        assertEquals(
+            listOf(
+                "Are you sure you want to continue connecting (yes/no/[fingerprint])? yes",
+                "demo@host's password: ",
+            ),
+            ptyStore.snapshot().map { it.text },
+        )
+
+        val afterPwd = "\r\nWelcome to lab!\r\n$ ".toCharArray()
+        ptyProcessor.processChunk(afterPwd, afterPwd.size)
+        ptyProcessor.onChunkEnd()
+        assertEquals(
+            listOf(
+                "Are you sure you want to continue connecting (yes/no/[fingerprint])? yes",
+                "demo@host's password: ",
+                "Welcome to lab!",
+                "$ ",
+            ),
+            ptyStore.snapshot().map { it.text },
+        )
+    }
 }
