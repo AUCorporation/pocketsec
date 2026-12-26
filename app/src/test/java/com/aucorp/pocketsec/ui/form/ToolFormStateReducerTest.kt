@@ -964,6 +964,37 @@ class ToolFormStateReducerTest {
         tcpState = reducer.onApplyPreset(tcpState, tcpdumpManifest.presets.first { it.id == "pcap_summary" }).state
         assertEquals("/work/capture.pcap", tcpState.values["read_file"])
         assertEquals(null, tcpState.values["bpf_filter"])
+
+        // tcpdump (ROOT): switching from live_capture_root to pcap_summary clears interface_name.
+        var tcpRootState = reducer.initialState(tcpdumpManifest, ExecutionMode.ROOT, isLowRamDevice = false)
+        tcpRootState = reducer.onApplyPreset(tcpRootState, tcpdumpManifest.presets.first { it.id == "live_capture_root" }).state
+        assertEquals("any", tcpRootState.values["interface_name"])
+        tcpRootState = reducer.onApplyPreset(tcpRootState, tcpdumpManifest.presets.first { it.id == "pcap_summary" }).state
+        assertEquals(null, tcpRootState.values["interface_name"])
+        assertTrue(tcpRootState.preview is CommandPreview.Invalid)
+
+        // searchsploit: switching between search_service_version and lookup_by_cve clears the other.
+        val searchsploitManifest = repository.loadManifest("searchsploit")
+        val servicePreset = searchsploitManifest.presets.first { it.id == "search_service_version" }
+        val cvePreset = searchsploitManifest.presets.first { it.id == "lookup_by_cve" }
+        var ssState = reducer.initialState(searchsploitManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        ssState = reducer.onApplyPreset(ssState, servicePreset).state
+        assertEquals("openssh 7", ssState.values["query"])
+        assertEquals(null, ssState.values["cve"])
+        val servicePreview = ssState.preview as CommandPreview.Ready
+        assertTrue("--query" in servicePreview.argv)
+        assertFalse("--cve" in servicePreview.argv)
+
+        ssState = reducer.onApplyPreset(ssState, cvePreset).state
+        assertEquals(null, ssState.values["query"])
+        assertEquals("CVE-2021-44228", ssState.values["cve"])
+        val cvePreview = ssState.preview as CommandPreview.Ready
+        assertTrue("--cve" in cvePreview.argv)
+        assertFalse("--query" in cvePreview.argv)
+
+        ssState = reducer.onApplyPreset(ssState, servicePreset).state
+        assertEquals("openssh 7", ssState.values["query"])
+        assertEquals(null, ssState.values["cve"])
     }
 
     private fun resolveAssetsDir(): File {

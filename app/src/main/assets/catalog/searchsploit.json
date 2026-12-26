@@ -169,6 +169,7 @@
       "description": "Look up known public exploits matching an OpenSSH 7.x service banner.",
       "values": {
         "query": "openssh 7",
+        "cve": "",
         "limit": 30,
         "show_urls": true
       }
@@ -178,6 +179,7 @@
       "title": "Lookup by CVE",
       "description": "Find Exploit-DB entries referencing CVE-2021-44228.",
       "values": {
+        "query": "",
         "cve": "CVE-2021-44228",
         "limit": 30,
         "show_urls": true

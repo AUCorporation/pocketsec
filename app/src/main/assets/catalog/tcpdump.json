@@ -162,6 +162,7 @@
       "title": "PCAP Summary (50 pkts)",
       "description": "Inspect the first 50 packets of an offline .pcap file without DNS lookups.",
       "values": {
+        "interface_name": "",
         "numeric_output": true,
         "packet_count": 50,
         "verbose": false
@@ -172,6 +173,7 @@
       "title": "PCAP HTTP ASCII Dump",
       "description": "Extract plaintext HTTP payloads from an offline capture on port 80.",
       "values": {
+        "interface_name": "",
         "numeric_output": true,
         "packet_count": 50,
         "ascii_dump": true,

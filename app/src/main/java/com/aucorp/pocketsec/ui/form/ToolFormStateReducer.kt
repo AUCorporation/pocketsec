@@ -214,20 +214,12 @@ class ToolFormStateReducer(
         val effects = mutableListOf<FormEffect>()
         val blockedRootParamIds = LinkedHashSet<String>()
 
-        // Step A: Reset options to clean manifest defaults (same root-safe rule as initialState).
+        // Step A: Reset all toggles to false and leave non-preserved options absent,
+        // matching SafeCommandBuilder.buildFromPreset so manifest defaults never leak
+        // into presets that intentionally omit them (e.g., nmap deep_root_scan omits -Pn).
         for (parameter in state.manifest.parameters) {
-            val defaultPrimitive = parameter.defaultValue
-            val skipForRoot = parameter.requiresRoot && state.executionMode != ExecutionMode.ROOT
-            when (parameter.type) {
-                ParameterType.TOGGLE -> {
-                    val enabled = if (!skipForRoot) defaultPrimitive?.booleanOrNull ?: false else false
-                    updated[parameter.id] = enabled
-                }
-                ParameterType.TEXT, ParameterType.SELECT, ParameterType.NUMBER -> {
-                    if (!skipForRoot && defaultPrimitive != null && defaultPrimitive.content.isNotBlank()) {
-                        updated[parameter.id] = defaultPrimitive.content
-                    }
-                }
+            if (parameter.type == ParameterType.TOGGLE) {
+                updated[parameter.id] = false
             }
         }
 
