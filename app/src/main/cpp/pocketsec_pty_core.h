@@ -72,11 +72,14 @@ ssize_t pocketsec_pty_read(
 void pocketsec_pty_wakeup(int wakeup_fd);
 
 /*
- * Writes len bytes from buf to master_fd in POCKETSEC_IO_CHUNK loops.
- * Returns (ssize_t)len on success, or -1 on error (*out_errno populated).
+ * Polls master_fd (POLLOUT) and wakeup_fd (POLLIN) and writes len bytes from buf
+ * to master_fd in POCKETSEC_IO_CHUNK loops without blocking indefinitely.
+ * Returns (ssize_t)len on success, or -1 on wakeup/hangup/error (*out_errno populated;
+ * *out_errno is ECANCELED when unblocked via wakeup_fd).
  */
 ssize_t pocketsec_pty_write(
     int master_fd,
+    int wakeup_fd,
     const void *buf,
     size_t len,
     int *out_errno

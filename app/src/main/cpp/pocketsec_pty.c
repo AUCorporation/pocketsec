@@ -279,13 +279,14 @@ Java_com_aucorp_pocketsec_core_execution_NativePtyBridge_nativeWrite(
     JNIEnv *env,
     jclass clazz,
     jint fd,
+    jint wakeupFd,
     jbyteArray buffer,
     jint offset,
     jint length
 ) {
     (void)clazz;
 
-    if (fd < 0) {
+    if (fd < 0 || wakeupFd < 0) {
         throw_io_exception(env, "PTY master fd is closed", EBADF);
         return -1;
     }
@@ -313,7 +314,7 @@ Java_com_aucorp_pocketsec_core_execution_NativePtyBridge_nativeWrite(
         }
 
         int err_num = 0;
-        ssize_t written = pocketsec_pty_write((int)fd, tmp, (size_t)chunk, &err_num);
+        ssize_t written = pocketsec_pty_write((int)fd, (int)wakeupFd, tmp, (size_t)chunk, &err_num);
         if (written < 0) {
             throw_io_exception(env, "PTY write failed", err_num);
             return -1;

@@ -28,9 +28,12 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 class InteractiveToolSessionManagerTest {
 
@@ -238,6 +241,115 @@ class InteractiveToolSessionManagerTest {
                 manager.state.value.lines.any {
                     it.stream == StreamType.SYSTEM && it.text == "[PocketSec] Session terminated (exit code 137)."
                 }
+            )
+        } finally {
+            manager.terminate()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun terminateEscalatesToSigkillWhenChildClosesPtyEarlyAndIgnoresSigterm() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val rootfsDir = tempFolder.newFolder("rootfs-early-eof")
+        val logsDir = tempFolder.newFolder("logs-early-eof")
+
+        val handle = FakePtyProcessHandle(
+            pid = 9002,
+            ignoreSigterm = true,
+        )
+        val manager = InteractiveToolSessionManager(
+            scope = scope,
+            backendProvider = { RecordingBackend() },
+            rootfsDir = rootfsDir,
+            outputArchiver = OutputArchiver(logsDir),
+            ptyBridge = FakePtyProcessBridge(handle),
+            ioDispatcher = Dispatchers.IO,
+            flushIntervalMs = 20L,
+            terminateGraceMs = 80L,
+        )
+
+        try {
+            manager.start(
+                manifest = sshManifest(),
+                argv = listOf("ssh", "10.10.10.10"),
+                displayCommand = "ssh 10.10.10.10",
+            )
+            awaitCondition("Early-EOF session did not start") { manager.state.value.isRunning }
+
+            // Child closes its slave PTY without exiting (EOF on master while waitFor(noHang=true) keeps returning -1).
+            handle.pushEofWithoutExiting()
+            awaitCondition("Expected manager to poll non-blocking waitFor after early PTY EOF") {
+                handle.noHangWaitCalls.get() >= 2
+            }
+            assertEquals(
+                "Natural-exit wait must not call blocking waitFor(noHang = false)",
+                0,
+                handle.blockingWaitCalls.get(),
+            )
+            assertTrue("Session should still be running while child has not exited", manager.state.value.isRunning)
+
+            withTimeout(3_000L) {
+                manager.terminate()
+            }
+
+            assertFalse("Session must not remain running after terminate()", manager.state.value.isRunning)
+            assertTrue("Expected SIGTERM sent first", handle.receivedSignals.contains(PtyProcessBridge.SIGTERM))
+            assertTrue("Expected SIGKILL escalation", handle.receivedSignals.contains(PtyProcessBridge.SIGKILL))
+            assertEquals(137, manager.state.value.exitCode)
+        } finally {
+            manager.terminate()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun terminateUnblocksBlockedWriteAndDoesNotPreemptOnCallerThread() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val rootfsDir = tempFolder.newFolder("rootfs-blocked-write")
+        val logsDir = tempFolder.newFolder("logs-blocked-write")
+
+        val handle = FakePtyProcessHandle(
+            pid = 9003,
+            ignoreSigterm = true,
+            blockWriteUntilClosed = true,
+        )
+        val manager = InteractiveToolSessionManager(
+            scope = scope,
+            backendProvider = { RecordingBackend() },
+            rootfsDir = rootfsDir,
+            outputArchiver = OutputArchiver(logsDir),
+            ptyBridge = FakePtyProcessBridge(handle),
+            ioDispatcher = Dispatchers.IO,
+            flushIntervalMs = 20L,
+            terminateGraceMs = 80L,
+        )
+
+        try {
+            manager.start(
+                manifest = sshManifest(),
+                argv = listOf("ssh", "10.10.10.10"),
+                displayCommand = "ssh 10.10.10.10",
+            )
+            awaitCondition("Blocked-write session did not start") { manager.state.value.isRunning }
+
+            manager.sendInputLine("stalled-input", masked = false)
+            assertTrue(
+                "Expected write() to enter blocked state",
+                handle.writeEnteredLatch.await(3L, TimeUnit.SECONDS),
+            )
+
+            val callerThread = Thread.currentThread()
+            withTimeout(3_000L) {
+                manager.terminate()
+            }
+
+            assertFalse("Session must stop cleanly after unblocking blocked write", manager.state.value.isRunning)
+            assertTrue("Expected SIGKILL escalation after blocked write wakeup", handle.receivedSignals.contains(PtyProcessBridge.SIGKILL))
+            assertEquals(137, manager.state.value.exitCode)
+            assertTrue(
+                "closeMaster() must not run synchronously on caller thread",
+                handle.firstCloseMasterThread.get() !== callerThread,
             )
         } finally {
             manager.terminate()
@@ -505,12 +617,14 @@ class InteractiveToolSessionManagerTest {
     private class FakePtyProcessHandle(
         override val pid: Int,
         private val ignoreSigterm: Boolean = false,
+        private val blockWriteUntilClosed: Boolean = false,
     ) : PtyProcessHandle {
 
         private val outputQueue = LinkedBlockingQueue<ByteArray>()
         private val writtenLock = Any()
         private val writtenStream = ByteArrayOutputStream()
         private val closed = AtomicBoolean(false)
+        private val closedLatch = CountDownLatch(1)
 
         val echoDisabled = AtomicBoolean(false)
         val receivedSignals: MutableList<Int> = Collections.synchronizedList(mutableListOf())
@@ -519,12 +633,18 @@ class InteractiveToolSessionManagerTest {
         val blockingWaitCalls = AtomicInteger(0)
         val lastRows = AtomicInteger(0)
         val lastCols = AtomicInteger(0)
+        val writeEnteredLatch = CountDownLatch(1)
+        val firstCloseMasterThread = AtomicReference<Thread?>(null)
 
         @Volatile
         private var exitCode: Int? = null
 
         fun pushOutput(text: String) {
             outputQueue.offer(text.toByteArray(Charsets.UTF_8))
+        }
+
+        fun pushEofWithoutExiting() {
+            outputQueue.offer(EOF_SENTINEL)
         }
 
         fun completeNormally(exitCode: Int) {
@@ -552,6 +672,15 @@ class InteractiveToolSessionManagerTest {
         }
 
         override fun write(buffer: ByteArray, offset: Int, length: Int): Int {
+            writeEnteredLatch.countDown()
+            if (blockWriteUntilClosed) {
+                try {
+                    closedLatch.await(5L, TimeUnit.SECONDS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+                throw IOException("PTY write canceled on close")
+            }
             if (closed.get()) throw IOException("Closed")
             synchronized(writtenLock) {
                 writtenStream.write(buffer, offset, length)
@@ -592,8 +721,10 @@ class InteractiveToolSessionManagerTest {
         }
 
         override fun closeMaster() {
+            firstCloseMasterThread.compareAndSet(null, Thread.currentThread())
             closeMasterCount.incrementAndGet()
             if (closed.compareAndSet(false, true)) {
+                closedLatch.countDown()
                 outputQueue.offer(EOF_SENTINEL)
             }
         }

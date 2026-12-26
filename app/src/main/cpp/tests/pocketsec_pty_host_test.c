@@ -304,6 +304,15 @@ static int helper_ignore_sigterm(void) {
     return 42;
 }
 
+static int helper_ignore_stdin(void) {
+    (void)write_all_fd(STDOUT_FILENO, "STALLED\n");
+    int64_t deadline = monotonic_ms() + 15000LL;
+    while (monotonic_ms() < deadline) {
+        (void)poll(NULL, 0, 200);
+    }
+    return 0;
+}
+
 /* ============================================================================
  * Test Cases
  * ============================================================================ */
@@ -425,7 +434,7 @@ static int test_3_incomplete_prompt_and_interactive_roundtrip(const char *self_e
 
     int write_err = 0;
     const char *input = "hello_pty\n";
-    ssize_t written = pocketsec_pty_write(res.master_fd, input, strlen(input), &write_err);
+    ssize_t written = pocketsec_pty_write(res.master_fd, res.wakeup_fd, input, strlen(input), &write_err);
     ASSERT_TRUE(written == (ssize_t)strlen(input) && write_err == 0, "pocketsec_pty_write failed");
 
     ASSERT_TRUE(
@@ -462,7 +471,7 @@ static int test_4_termios_echo_off_and_on_detection(const char *self_exe) {
     int write_err = 0;
     const char *secret_line = "secret\n";
     ASSERT_TRUE(
-        pocketsec_pty_write(res.master_fd, secret_line, strlen(secret_line), &write_err) == (ssize_t)strlen(secret_line),
+        pocketsec_pty_write(res.master_fd, res.wakeup_fd, secret_line, strlen(secret_line), &write_err) == (ssize_t)strlen(secret_line),
         "failed to write secret line"
     );
 
@@ -475,7 +484,7 @@ static int test_4_termios_echo_off_and_on_detection(const char *self_exe) {
 
     const char *ack = "ack\n";
     ASSERT_TRUE(
-        pocketsec_pty_write(res.master_fd, ack, strlen(ack), &write_err) == (ssize_t)strlen(ack),
+        pocketsec_pty_write(res.master_fd, res.wakeup_fd, ack, strlen(ack), &write_err) == (ssize_t)strlen(ack),
         "failed to write ack"
     );
 
@@ -590,6 +599,83 @@ static int test_6_sigterm_to_sigkill_process_group_teardown(const char *self_exe
     return 0;
 }
 
+struct wakeup_writer_ctx {
+    int master_fd;
+    int wakeup_fd;
+    ssize_t write_rc;
+    int write_errno;
+    int completed;
+};
+
+static void *wakeup_writer_thread(void *arg) {
+    struct wakeup_writer_ctx *ctx = (struct wakeup_writer_ctx *)arg;
+    uint8_t payload[65536];
+    memset(payload, 'A', sizeof(payload));
+    for (int i = 0; i < 64; ++i) {
+        ctx->write_rc = pocketsec_pty_write(
+            ctx->master_fd,
+            ctx->wakeup_fd,
+            payload,
+            sizeof(payload),
+            &ctx->write_errno
+        );
+        if (ctx->write_rc < 0) {
+            break;
+        }
+    }
+    ctx->completed = 1;
+    return NULL;
+}
+
+static int test_7_blocked_write_wakeup(const char *self_exe) {
+    char *argv[] = { (char *)self_exe, "--helper=ignore_stdin", NULL };
+    char *envp[] = { "POCKETSEC_HOST_TEST=1", NULL };
+
+    struct pocketsec_pty_spawn_result res;
+    struct pocketsec_pty_error err;
+    ASSERT_TRUE(pocketsec_pty_spawn(self_exe, argv, envp, NULL, 24, 80, &res, &err) == 0, "spawn failed");
+
+    char out_buf[256];
+    memset(out_buf, 0, sizeof(out_buf));
+    size_t out_len = 0;
+    ASSERT_TRUE(
+        read_until_substr(res.master_fd, res.wakeup_fd, out_buf, sizeof(out_buf), &out_len, "STALLED", 5000) == 0,
+        "ignore_stdin helper did not print STALLED"
+    );
+
+    struct wakeup_writer_ctx ctx;
+    ctx.master_fd = res.master_fd;
+    ctx.wakeup_fd = res.wakeup_fd;
+    ctx.write_rc = 0;
+    ctx.write_errno = 0;
+    ctx.completed = 0;
+
+    pthread_t tid;
+    ASSERT_TRUE(pthread_create(&tid, NULL, wakeup_writer_thread, &ctx) == 0, "pthread_create failed");
+
+    /* Give writer thread time to fill kernel PTY input buffer and block in poll(POLLOUT). */
+    sleep_ms(120);
+
+    int64_t t0 = monotonic_ms();
+    pocketsec_pty_wakeup(res.wakeup_fd);
+    ASSERT_TRUE(pthread_join(tid, NULL) == 0, "pthread_join failed");
+    int64_t elapsed = monotonic_ms() - t0;
+
+    ASSERT_TRUE(ctx.completed == 1, "writer thread did not finish");
+    ASSERT_TRUE(ctx.write_rc == -1, "expected pocketsec_pty_write to return -1 on wakeup");
+    ASSERT_TRUE(ctx.write_errno == ECANCELED, "expected ECANCELED when unblocked by wakeup_fd");
+    ASSERT_TRUE(elapsed < 2000LL, "writer thread did not unblock promptly after wakeup");
+
+    ASSERT_TRUE(pocketsec_pty_signal_group(res.pid, SIGKILL) == 0, "SIGKILL failed");
+    int exit_code = pocketsec_pty_wait(res.pid, 0);
+    pocketsec_pty_close_fd(res.master_fd);
+    pocketsec_pty_close_fd(res.wakeup_fd);
+    ASSERT_TRUE(exit_code == 128 + SIGKILL, "expected 128+SIGKILL after terminating ignore_stdin helper");
+
+    printf("PASS test_7_blocked_write_wakeup\n");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc >= 2) {
         if (strcmp(argv[1], "--helper=env_check") == 0) {
@@ -606,6 +692,9 @@ int main(int argc, char **argv) {
         }
         if (strcmp(argv[1], "--helper=ignore_sigterm") == 0) {
             return helper_ignore_sigterm();
+        }
+        if (strcmp(argv[1], "--helper=ignore_stdin") == 0) {
+            return helper_ignore_stdin();
         }
     }
 
@@ -624,9 +713,10 @@ int main(int argc, char **argv) {
     failures += test_4_termios_echo_off_and_on_detection(self_exe);
     failures += test_5_eventfd_poll_race_free_wakeup(self_exe);
     failures += test_6_sigterm_to_sigkill_process_group_teardown(self_exe);
+    failures += test_7_blocked_write_wakeup(self_exe);
 
     if (failures == 0) {
-        printf("ALL 6 POCKETSEC PTY HOST TESTS PASSED\n");
+        printf("ALL 7 POCKETSEC PTY HOST TESTS PASSED\n");
         return 0;
     }
     fprintf(stderr, "POCKETSEC PTY HOST TESTS FAILED (%d failure(s))\n", failures);

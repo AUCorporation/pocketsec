@@ -248,6 +248,14 @@ int pocketsec_pty_spawn(
         return -1;
     }
 
+    int master_flags = fcntl(master_fd, F_GETFL, 0);
+    if (master_flags < 0 || fcntl(master_fd, F_SETFL, master_flags | O_NONBLOCK) != 0) {
+        int saved = errno;
+        close(master_fd);
+        set_error(out_error, POCKETSEC_STEP_NONE, saved, "fcntl(O_NONBLOCK) failed");
+        return -1;
+    }
+
     struct winsize ws;
     memset(&ws, 0, sizeof(ws));
     ws.ws_row = (unsigned short)clamp_int(rows, POCKETSEC_MIN_ROWS, POCKETSEC_MAX_ROWS);
@@ -433,59 +441,67 @@ ssize_t pocketsec_pty_read(
         return -2;
     }
 
-    struct pollfd fds[2];
-    fds[0].fd = master_fd;
-    fds[0].events = POLLIN;
-    fds[0].revents = 0;
-    fds[1].fd = wakeup_fd;
-    fds[1].events = POLLIN;
-    fds[1].revents = 0;
-
-    int poll_rc;
-    do {
-        poll_rc = poll(fds, 2, -1);
-    } while (poll_rc < 0 && errno == EINTR);
-
-    if (poll_rc < 0) {
-        if (errno == EBADF) {
-            return -1;
-        }
-        if (out_errno != NULL) {
-            *out_errno = errno;
-        }
-        return -2;
-    }
-
-    if ((fds[1].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) != 0) {
-        return -1;
-    }
-    if ((fds[0].revents & POLLIN) == 0) {
-        if ((fds[0].revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
-            return -1;
-        }
-        return 0;
-    }
-
     size_t to_read = (len < (size_t)POCKETSEC_IO_CHUNK) ? len : (size_t)POCKETSEC_IO_CHUNK;
-    ssize_t n;
-    do {
-        n = read(master_fd, buf, to_read);
-    } while (n < 0 && errno == EINTR);
+    for (;;) {
+        struct pollfd fds[2];
+        fds[0].fd = master_fd;
+        fds[0].events = POLLIN;
+        fds[0].revents = 0;
+        fds[1].fd = wakeup_fd;
+        fds[1].events = POLLIN;
+        fds[1].revents = 0;
 
-    if (n == 0) {
-        return -1;
-    }
-    if (n < 0) {
-        if (errno == EIO || errno == EBADF) {
+        int poll_rc;
+        do {
+            poll_rc = poll(fds, 2, -1);
+        } while (poll_rc < 0 && errno == EINTR);
+
+        if (poll_rc < 0) {
+            if (errno == EBADF) {
+                return -1;
+            }
+            if (out_errno != NULL) {
+                *out_errno = errno;
+            }
+            return -2;
+        }
+
+        if ((fds[1].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) != 0) {
             return -1;
         }
-        if (out_errno != NULL) {
-            *out_errno = errno;
+        if ((fds[0].revents & POLLIN) == 0) {
+            if ((fds[0].revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
+                return -1;
+            }
+            return 0;
         }
-        return -2;
-    }
 
-    return n;
+        ssize_t n;
+        do {
+            n = read(master_fd, buf, to_read);
+        } while (n < 0 && errno == EINTR);
+
+        if (n == 0) {
+            return -1;
+        }
+        if (n < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                if ((fds[0].revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
+                    return -1;
+                }
+                continue;
+            }
+            if (errno == EIO || errno == EBADF) {
+                return -1;
+            }
+            if (out_errno != NULL) {
+                *out_errno = errno;
+            }
+            return -2;
+        }
+
+        return n;
+    }
 }
 
 void pocketsec_pty_wakeup(int wakeup_fd) {
@@ -502,6 +518,7 @@ void pocketsec_pty_wakeup(int wakeup_fd) {
 
 ssize_t pocketsec_pty_write(
     int master_fd,
+    int wakeup_fd,
     const void *buf,
     size_t len,
     int *out_errno
@@ -509,7 +526,7 @@ ssize_t pocketsec_pty_write(
     if (out_errno != NULL) {
         *out_errno = 0;
     }
-    if (master_fd < 0) {
+    if (master_fd < 0 || wakeup_fd < 0) {
         if (out_errno != NULL) {
             *out_errno = EBADF;
         }
@@ -528,11 +545,53 @@ ssize_t pocketsec_pty_write(
     const uint8_t *ptr = (const uint8_t *)buf;
     size_t total_written = 0;
     while (total_written < len) {
+        struct pollfd fds[2];
+        fds[0].fd = master_fd;
+        fds[0].events = POLLOUT;
+        fds[0].revents = 0;
+        fds[1].fd = wakeup_fd;
+        fds[1].events = POLLIN;
+        fds[1].revents = 0;
+
+        int poll_rc;
+        do {
+            poll_rc = poll(fds, 2, -1);
+        } while (poll_rc < 0 && errno == EINTR);
+
+        if (poll_rc < 0) {
+            if (out_errno != NULL) {
+                *out_errno = errno;
+            }
+            return -1;
+        }
+
+        if ((fds[1].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) != 0) {
+            if (out_errno != NULL) {
+                *out_errno = ECANCELED;
+            }
+            return -1;
+        }
+
+        if ((fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+            if (out_errno != NULL) {
+                *out_errno = ((fds[0].revents & POLLNVAL) != 0) ? EBADF : EIO;
+            }
+            return -1;
+        }
+
+        if ((fds[0].revents & POLLOUT) == 0) {
+            continue;
+        }
+
         size_t remaining = len - total_written;
         size_t chunk = (remaining < (size_t)POCKETSEC_IO_CHUNK) ? remaining : (size_t)POCKETSEC_IO_CHUNK;
-        ssize_t n = write(master_fd, ptr + total_written, chunk);
+        ssize_t n;
+        do {
+            n = write(master_fd, ptr + total_written, chunk);
+        } while (n < 0 && errno == EINTR);
+
         if (n < 0) {
-            if (errno == EINTR) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
                 continue;
             }
             if (out_errno != NULL) {

@@ -11,6 +11,7 @@ import java.util.concurrent.locks.ReentrantReadWriteLock
 object NativePtyBridge : PtyProcessBridge {
 
     private const val LIBRARY_NAME: String = "pocketsec_pty"
+    private const val WAIT_POLL_INTERVAL_MS: Long = 20L
 
     private val loadLock = Any()
 
@@ -132,7 +133,7 @@ object NativePtyBridge : PtyProcessBridge {
                 if (closed.get()) {
                     throw IOException("PTY master descriptor is closed.")
                 }
-                return nativeWrite(masterFd, buffer, offset, length)
+                return nativeWrite(masterFd, wakeupFd, buffer, offset, length)
             } finally {
                 fdLock.readLock().unlock()
             }
@@ -159,15 +160,16 @@ object NativePtyBridge : PtyProcessBridge {
         }
 
         override fun signalProcessGroup(signal: Int): Boolean {
-            if (cachedExitCode != null) return false
-            return nativeSignalProcessGroup(pid, signal) == 0
+            synchronized(waitLock) {
+                if (cachedExitCode != null) return false
+                return nativeSignalProcessGroup(pid, signal) == 0
+            }
         }
 
-        override fun waitFor(noHang: Boolean): Int {
-            cachedExitCode?.let { return it }
+        private fun pollWaitLocked(): Int {
             synchronized(waitLock) {
                 cachedExitCode?.let { return it }
-                val code = nativeWaitFor(pid, noHang)
+                val code = nativeWaitFor(pid, noHang = true)
                 if (code >= 0) {
                     cachedExitCode = code
                 }
@@ -175,9 +177,28 @@ object NativePtyBridge : PtyProcessBridge {
             }
         }
 
+        override fun waitFor(noHang: Boolean): Int {
+            cachedExitCode?.let { return it }
+            if (noHang) {
+                return pollWaitLocked()
+            }
+            while (true) {
+                val code = pollWaitLocked()
+                if (code != -1) {
+                    return code
+                }
+                try {
+                    Thread.sleep(WAIT_POLL_INTERVAL_MS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return pollWaitLocked()
+                }
+            }
+        }
+
         override fun closeMaster() {
             if (!closed.compareAndSet(false, true)) return
-            // Wake any reader blocked in poll() before acquiring writeLock while wakeupFd is still open.
+            // Wake any reader or writer blocked in poll() before acquiring writeLock while wakeupFd is still open.
             nativeWakeup(wakeupFd)
             fdLock.writeLock().lock()
             try {
@@ -214,6 +235,7 @@ object NativePtyBridge : PtyProcessBridge {
     @JvmStatic
     private external fun nativeWrite(
         fd: Int,
+        wakeupFd: Int,
         buffer: ByteArray,
         offset: Int,
         length: Int,

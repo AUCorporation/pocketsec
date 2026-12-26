@@ -79,6 +79,7 @@ DEX_MAGIC_PREFIX = b"dex\n"
 MIN_ELF_BYTES = 4096
 
 PT_LOAD = 1
+PT_DYNAMIC = 2
 SHT_DYNAMIC = 6
 SHT_DYNSYM = 11
 DT_NULL = 0
@@ -216,6 +217,7 @@ def parse_elf_metadata(
         return None
 
     pt_load_aligns: list[int] = []
+    has_pt_dynamic = False
     for idx in range(e_phnum):
         off = e_phoff + idx * e_phentsize
         if ei_class == 2:
@@ -233,6 +235,8 @@ def parse_elf_metadata(
                     f"(offset={p_offset}, filesz={p_filesz}, memsz={p_memsz}, file_size={file_size})"
                 )
             pt_load_aligns.append(p_align)
+        elif p_type == PT_DYNAMIC:
+            has_pt_dynamic = True
 
     if not pt_load_aligns:
         errors.append(f"{apk_name}: '{entry_name}' has zero PT_LOAD segments")
@@ -251,6 +255,7 @@ def parse_elf_metadata(
 
     dt_needed: list[str] = []
     exported_global_symbols: set[str] = set()
+    found_sht_dynamic = False
 
     if e_shnum > 0:
         if e_shentsize < min_shentsize or e_shoff + e_shnum * e_shentsize > file_size:
@@ -283,6 +288,7 @@ def parse_elf_metadata(
             strtab = data[str_off : str_off + str_size]
 
             if sh_type == SHT_DYNAMIC:
+                found_sht_dynamic = True
                 step = 16 if ei_class == 2 else 8
                 fmt = "<qQ" if ei_class == 2 else "<iI"
                 for pos in range(sh_offset, sh_offset + sh_size - step + 1, step):
@@ -309,6 +315,12 @@ def parse_elf_metadata(
                         end = strtab.find(b"\x00", st_name)
                         if end != -1:
                             exported_global_symbols.add(strtab[st_name:end].decode("utf-8", errors="replace"))
+
+    if has_pt_dynamic and not found_sht_dynamic:
+        errors.append(
+            f"{apk_name}: '{entry_name}' declares PT_DYNAMIC but lacks SHT_DYNAMIC section headers "
+            f"(e_shnum={e_shnum}); refusing to skip DT_NEEDED verification"
+        )
 
     return ElfMetadata(
         ei_class=ei_class,

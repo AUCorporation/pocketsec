@@ -18,7 +18,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -124,8 +123,8 @@ class InteractiveToolSessionManager(
         workingDirectory: String = ExecutionConfig.DEFAULT_WORKING_DIRECTORY,
     ) {
         require(argv.isNotEmpty()) { "argv must not be empty." }
-        preemptActiveSession()
         scope.launch(ioDispatcher) {
+            preemptActiveSession()
             sessionMutex.withLock {
                 stopLocked()
                 startLocked(
@@ -327,12 +326,10 @@ class InteractiveToolSessionManager(
      * signals `SIGTERM` to the process group, closes the PTY master fd to unblock the reader,
      * polls briefly for graceful exit, escalates to `SIGKILL` if needed, and reaps cleanly.
      */
-    suspend fun terminate() {
+    suspend fun terminate() = withContext(ioDispatcher) {
         preemptActiveSession()
-        withContext(ioDispatcher) {
-            sessionMutex.withLock {
-                stopLocked()
-            }
+        sessionMutex.withLock {
+            stopLocked()
         }
     }
 
@@ -451,21 +448,26 @@ class InteractiveToolSessionManager(
 
                         if (!session.stopRequested.get()) {
                             runCatching { handle.closeMaster() }
-                            val code = runInterruptible(ioDispatcher) {
-                                handle.waitFor(noHang = false)
-                            }
-                            session.reaped.set(true)
-                            val normalizedCode = code.takeIf { c -> c >= 0 }
-                            if (activeSession === session) {
-                                appendExitDiagnosticOnce(session, normalizedCode)
-                                _state.update {
-                                    it.copy(
-                                        isRunning = false,
-                                        exitCode = normalizedCode,
-                                        isEchoDisabled = false,
-                                    )
+                            val code = awaitNaturalExit(session)
+                            if (code != null) {
+                                session.reaped.set(true)
+                                val normalizedCode = code.takeIf { c -> c >= 0 }
+                                if (activeSession === session) {
+                                    if (normalizedCode != null) {
+                                        _state.update { it.copy(exitCode = it.exitCode ?: normalizedCode) }
+                                    }
+                                    if (!session.stopRequested.get()) {
+                                        appendExitDiagnosticOnce(session, normalizedCode)
+                                        _state.update {
+                                            it.copy(
+                                                isRunning = false,
+                                                exitCode = normalizedCode,
+                                                isEchoDisabled = false,
+                                            )
+                                        }
+                                        flushSnapshot()
+                                    }
                                 }
-                                flushSnapshot()
                             }
                         }
                     } finally {
@@ -553,6 +555,17 @@ class InteractiveToolSessionManager(
             )
         }
         flushSnapshot()
+    }
+
+    private suspend fun awaitNaturalExit(session: ActiveSession): Int? {
+        while (kotlin.coroutines.coroutineContext.isActive && !session.stopRequested.get()) {
+            val code = runCatching { session.handle.waitFor(noHang = true) }.getOrDefault(-2)
+            if (code != -1) {
+                return code
+            }
+            delay(WAIT_POLL_INTERVAL_MS)
+        }
+        return null
     }
 
     private suspend fun terminateHandleSafely(session: ActiveSession): Int? {
