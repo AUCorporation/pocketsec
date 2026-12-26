@@ -316,12 +316,8 @@ fun PocketSecAppRoot(container: AppContainer) {
                         onLockedRootRowClick = { _ -> showRootRequiredSnackbar() },
                         onLogSaved = { container.refreshLogsAndStorage() },
                         onBack = { openedToolId = null },
-                        onLaunchInteractiveSession = { manifest, argv, displayCommand ->
-                            container.interactiveToolSessionManager.start(
-                                manifest = manifest,
-                                argv = argv,
-                                displayCommand = displayCommand,
-                            )
+                        interactiveSessionManager = container.interactiveToolSessionManager,
+                        onOpenInteractiveTerminal = { manifest ->
                             activeInteractiveToolName = manifest.name
                         },
                     )

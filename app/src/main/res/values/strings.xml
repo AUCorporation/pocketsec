@@ -13,6 +13,7 @@
     <string name="action_cancel">Cancel</string>
     <string name="action_enable">Enable</string>
     <string name="action_open">Open</string>
+    <string name="action_open_terminal">Open Terminal</string>
     <string name="action_view">View</string>
     <string name="action_install">Install</string>
     <string name="action_uninstall">Uninstall</string>
@@ -97,8 +98,9 @@
     <string name="interactive_session_title">%1$s Session</string>
     <string name="interactive_status_exited">Exited (%1$d)</string>
     <string name="interactive_terminate_title">Terminate active session?</string>
-    <string name="interactive_terminate_body">This will terminate the running session and return to the tool screen.</string>
+    <string name="interactive_terminate_body">Terminate the running session, detach back to the tool screen while keeping it active, or stay here.</string>
     <string name="interactive_terminate_confirm">Terminate &amp; Exit</string>
+    <string name="interactive_session_detach">Detach</string>
     <string name="interactive_terminate_stay">Stay</string>
     <string name="interactive_password_mode_hint">Hidden input mode active (excluded from history &amp; logs)</string>
     <string name="interactive_toggle_mask_cd">Toggle hidden input</string>

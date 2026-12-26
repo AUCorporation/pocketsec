@@ -7,6 +7,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,7 +23,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -36,6 +40,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -63,6 +68,8 @@ import com.aucorp.pocketsec.core.ExecutionConfig
 import com.aucorp.pocketsec.core.ExecutionMode
 import com.aucorp.pocketsec.core.execution.ExecutionBackend
 import com.aucorp.pocketsec.core.execution.ExecutionEvent
+import com.aucorp.pocketsec.core.execution.InteractiveSessionUiState
+import com.aucorp.pocketsec.core.execution.InteractiveToolSessionManager
 import com.aucorp.pocketsec.core.execution.LogArchiveFormat
 import com.aucorp.pocketsec.core.execution.LogLine
 import com.aucorp.pocketsec.core.execution.OutputArchiver
@@ -83,6 +90,7 @@ import com.aucorp.pocketsec.ui.form.FormEffect
 import com.aucorp.pocketsec.ui.form.ToolFormStateReducer
 import com.aucorp.pocketsec.ui.markdown.LightweightMarkdownParser
 import com.aucorp.pocketsec.ui.markdown.LightweightMarkdownView
+import com.aucorp.pocketsec.ui.screens.terminal.InteractiveBackAction
 import com.aucorp.pocketsec.ui.screens.terminal.InteractiveSessionUiPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -102,7 +110,7 @@ private const val LOG_FLUSH_INTERVAL_MS = 75L
  * 3-tab Tool Detail screen hosting the dynamic form (`Run`), offline Markdown guide (`Quick Guide`),
  * and beginner-friendly token reference (`Output Tips`).
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ToolDetailScreen(
     manifest: ToolManifest,
@@ -119,11 +127,11 @@ fun ToolDetailScreen(
     onLogSaved: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    onLaunchInteractiveSession: ((manifest: ToolManifest, argv: List<String>, displayCommand: String) -> Unit)? = null,
+    interactiveSessionManager: InteractiveToolSessionManager? = null,
+    onOpenInteractiveTerminal: ((manifest: ToolManifest) -> Unit)? = null,
 ) {
-    BackHandler(onBack = onBack)
-
     if (manifest.moduleType == ModuleType.RESOURCE) {
+        BackHandler(onBack = onBack)
         ResourcePackDetailScreen(
             manifest = manifest,
             guideMarkdown = guideMarkdown,
@@ -137,6 +145,62 @@ fun ToolDetailScreen(
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isInteractiveTool = InteractiveSessionUiPolicy.shouldLaunchInteractiveSession(manifest) &&
+        interactiveSessionManager != null
+    val interactiveState by if (interactiveSessionManager != null) {
+        interactiveSessionManager.state.collectAsStateWithLifecycle()
+    } else {
+        remember { mutableStateOf(InteractiveSessionUiState()) }
+    }
+    val isInteractiveRunning = isInteractiveTool &&
+        interactiveState.toolId == manifest.id &&
+        interactiveState.isRunning
+    val canOpenTerminal = isInteractiveTool &&
+        InteractiveSessionUiPolicy.canOpenInteractiveTerminal(interactiveState, manifest.id)
+    var showTerminateDialog by remember(manifest.id) { mutableStateOf(false) }
+
+    fun requestBack() {
+        if (isInteractiveTool &&
+            InteractiveSessionUiPolicy.resolveInteractiveBackAction(isInteractiveRunning) ==
+            InteractiveBackAction.SHOW_TERMINATE_CONFIRM
+        ) {
+            showTerminateDialog = true
+        } else {
+            onBack()
+        }
+    }
+
+    BackHandler(onBack = ::requestBack)
+
+    if (showTerminateDialog && interactiveSessionManager != null) {
+        AlertDialog(
+            onDismissRequest = { showTerminateDialog = false },
+            title = { Text(text = stringResource(R.string.interactive_terminate_title)) },
+            text = { Text(text = stringResource(R.string.interactive_terminate_body)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showTerminateDialog = false
+                        scope.launch {
+                            interactiveSessionManager.terminate()
+                            onBack()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Text(text = stringResource(R.string.interactive_terminate_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTerminateDialog = false }) {
+                    Text(text = stringResource(R.string.interactive_terminate_stay))
+                }
+            },
+        )
+    }
     val clipboardManager = LocalClipboardManager.current
     val reducer = remember { ToolFormStateReducer(SafeCommandBuilder) }
 
@@ -269,12 +333,14 @@ fun ToolDetailScreen(
             return
         }
 
-        if (InteractiveSessionUiPolicy.shouldLaunchInteractiveSession(manifest) &&
-            onLaunchInteractiveSession != null
-        ) {
+        if (isInteractiveTool && interactiveSessionManager != null) {
             val displayCommand = (formState.preview as? CommandPreview.Ready)?.displayCommand
                 ?: validatedArgv.joinToString(separator = " ")
-            onLaunchInteractiveSession(manifest, validatedArgv, displayCommand)
+            interactiveSessionManager.start(
+                manifest = manifest,
+                argv = validatedArgv,
+                displayCommand = displayCommand,
+            )
             return
         }
 
@@ -366,7 +432,7 @@ fun ToolDetailScreen(
             TopAppBar(
                 title = { Text(text = manifest.name) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = ::requestBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                             contentDescription = stringResource(R.string.action_back),
@@ -509,15 +575,37 @@ fun ToolDetailScreen(
                         }
 
                         item(key = "run_controls") {
-                            val isRunning = runningJob?.isActive == true
-                            Row(
+                            val isRunning = if (isInteractiveTool) {
+                                isInteractiveRunning
+                            } else {
+                                runningJob?.isActive == true
+                            }
+                            val displayedOutputLines = if (isInteractiveTool) {
+                                if (interactiveState.toolId == manifest.id) interactiveState.lines else emptyList()
+                            } else {
+                                outputLines
+                            }
+                            val canSaveLog = if (isInteractiveTool) {
+                                InteractiveSessionUiPolicy.canSaveInteractiveLog(interactiveState, manifest.id)
+                            } else {
+                                displayedOutputLines.isNotEmpty()
+                            }
+                            FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 if (isRunning) {
                                     Button(
-                                        onClick = { runningJob?.cancel() },
+                                        onClick = {
+                                            if (isInteractiveTool && interactiveSessionManager != null) {
+                                                scope.launch {
+                                                    interactiveSessionManager.terminate()
+                                                }
+                                            } else {
+                                                runningJob?.cancel()
+                                            }
+                                        },
                                     ) {
                                         Icon(
                                             painter = painterResource(R.drawable.ic_stop),
@@ -542,19 +630,38 @@ fun ToolDetailScreen(
                                     }
                                 }
 
-                                if (outputLines.isNotEmpty()) {
+                                if (isInteractiveTool) {
+                                    FilledTonalButton(
+                                        enabled = canOpenTerminal,
+                                        onClick = { onOpenInteractiveTerminal?.invoke(manifest) },
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_terminal),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(text = stringResource(R.string.action_open_terminal))
+                                    }
+                                }
+
+                                if (canSaveLog) {
                                     OutlinedButton(
                                         onClick = {
                                             scope.launch {
-                                                val snapshot = outputLines
-                                                val fileName = "${manifest.id}_${System.currentTimeMillis()}"
                                                 val savedFile = try {
-                                                    withContext(Dispatchers.IO) {
-                                                        outputArchiver.archiveLines(
-                                                            baseName = fileName,
-                                                            lines = snapshot,
-                                                            format = LogArchiveFormat.TXT,
-                                                        )
+                                                    if (isInteractiveTool && interactiveSessionManager != null) {
+                                                        interactiveSessionManager.saveLog()
+                                                    } else {
+                                                        val snapshot = displayedOutputLines
+                                                        val fileName = "${manifest.id}_${System.currentTimeMillis()}"
+                                                        withContext(Dispatchers.IO) {
+                                                            outputArchiver.archiveLines(
+                                                                baseName = fileName,
+                                                                lines = snapshot,
+                                                                format = LogArchiveFormat.TXT,
+                                                            )
+                                                        }
                                                     }
                                                 } catch (ce: CancellationException) {
                                                     throw ce
@@ -597,7 +704,12 @@ fun ToolDetailScreen(
                             )
                         }
 
-                        if (outputLines.isEmpty()) {
+                        val activeOutputLines = if (isInteractiveTool) {
+                            if (interactiveState.toolId == manifest.id) interactiveState.lines else emptyList()
+                        } else {
+                            outputLines
+                        }
+                        if (activeOutputLines.isEmpty()) {
                             item(key = "output_empty") {
                                 Surface(
                                     modifier = Modifier.fillMaxWidth(),
@@ -614,7 +726,7 @@ fun ToolDetailScreen(
                             }
                         } else {
                             items(
-                                items = outputLines,
+                                items = activeOutputLines,
                                 key = { line -> line.sequenceId },
                             ) { line ->
                                 val lineColor = when (line.stream) {
@@ -823,7 +935,7 @@ private fun ResourcePackDetailScreen(
             TopAppBar(
                 title = { Text(text = manifest.name) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = ::requestBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                             contentDescription = stringResource(R.string.action_back),

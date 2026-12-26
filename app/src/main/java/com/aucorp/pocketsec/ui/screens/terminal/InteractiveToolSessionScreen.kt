@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aucorp.pocketsec.R
 import com.aucorp.pocketsec.core.ExecutionMode
+import com.aucorp.pocketsec.core.execution.InteractiveSessionUiState
 import com.aucorp.pocketsec.core.execution.InteractiveToolSessionManager
 import com.aucorp.pocketsec.core.execution.StreamType
 import com.aucorp.pocketsec.domain.model.ModuleType
@@ -88,6 +89,21 @@ object InteractiveSessionUiPolicy {
     fun shouldLaunchInteractiveSession(manifest: ToolManifest): Boolean {
         return manifest.moduleType == ModuleType.TOOL &&
             manifest.executionMode == ToolExecutionMode.INTERACTIVE
+    }
+
+    fun canOpenInteractiveTerminal(
+        state: InteractiveSessionUiState,
+        toolId: String,
+    ): Boolean {
+        return state.toolId == toolId &&
+            (state.isRunning || state.lines.isNotEmpty() || state.exitCode != null || state.errorMessage != null)
+    }
+
+    fun canSaveInteractiveLog(
+        state: InteractiveSessionUiState,
+        toolId: String? = null,
+    ): Boolean {
+        return (toolId == null || state.toolId == toolId) && state.lines.isNotEmpty()
     }
 
     fun resolveInteractiveBackAction(isRunning: Boolean): InteractiveBackAction {
@@ -186,8 +202,18 @@ fun InteractiveToolSessionScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showTerminateDialog = false }) {
-                    Text(text = stringResource(R.string.interactive_terminate_stay))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            showTerminateDialog = false
+                            onExit()
+                        },
+                    ) {
+                        Text(text = stringResource(R.string.interactive_session_detach))
+                    }
+                    TextButton(onClick = { showTerminateDialog = false }) {
+                        Text(text = stringResource(R.string.interactive_terminate_stay))
+                    }
                 }
             },
         )
@@ -255,7 +281,7 @@ fun InteractiveToolSessionScreen(
                         )
                     }
                     IconButton(
-                        enabled = state.lines.isNotEmpty(),
+                        enabled = InteractiveSessionUiPolicy.canSaveInteractiveLog(state),
                         onClick = {
                             scope.launch {
                                 try {
