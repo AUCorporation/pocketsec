@@ -132,14 +132,18 @@ class ProotExecutionBackend(
 
     private fun ensureContainerRootHome(rootfsDir: File) {
         val rootHome = File(rootfsDir, "root")
-        if (Files.isSymbolicLink(rootHome.toPath())) {
+        val rootHomePath = rootHome.toPath()
+        if (Files.isSymbolicLink(rootHomePath)) {
             throw SecurityException("Refusing to use symbolic link as container /root home: ${rootHome.path}")
         }
-        if (!rootHome.exists() && !rootHome.mkdirs()) {
-            throw IOException("Failed to create container /root directory at ${rootHome.absolutePath}.")
+        if (!rootHome.isDirectory) {
+            rootHome.mkdirs()
+        }
+        if (Files.isSymbolicLink(rootHomePath)) {
+            throw SecurityException("Refusing to use symbolic link as container /root home: ${rootHome.path}")
         }
         if (!rootHome.isDirectory) {
-            throw IOException("Container /root path exists but is not a directory: ${rootHome.absolutePath}.")
+            throw IOException("Failed to create container /root directory at ${rootHome.absolutePath}.")
         }
         val canonicalHome = rootHome.canonicalFile
         val expectedPrefix = rootfsDir.path + File.separator
@@ -156,7 +160,17 @@ class ProotExecutionBackend(
 
     private fun ensureProotTmpDir(): File {
         val tmp = prootTmpDir
-        if (!tmp.exists() && !tmp.mkdirs()) {
+        val tmpPath = tmp.toPath()
+        if (Files.isSymbolicLink(tmpPath)) {
+            throw SecurityException("Refusing to use symbolic link as PROOT_TMP_DIR: ${tmp.path}")
+        }
+        if (!tmp.isDirectory) {
+            tmp.mkdirs()
+        }
+        if (Files.isSymbolicLink(tmpPath)) {
+            throw SecurityException("Refusing to use symbolic link as PROOT_TMP_DIR: ${tmp.path}")
+        }
+        if (!tmp.isDirectory) {
             throw IOException("Failed to create PROOT_TMP_DIR at ${tmp.absolutePath}.")
         }
         // Restrict PROOT_TMP_DIR to owner-only permissions.

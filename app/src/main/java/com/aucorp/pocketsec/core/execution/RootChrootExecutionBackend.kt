@@ -203,14 +203,18 @@ class RootChrootExecutionBackend(
 
     private fun ensureContainerRootHome(rootfsCanonical: File) {
         val rootHome = File(rootfsCanonical, "root")
-        if (Files.isSymbolicLink(rootHome.toPath())) {
+        val rootHomePath = rootHome.toPath()
+        if (Files.isSymbolicLink(rootHomePath)) {
             throw SecurityException("Refusing to use symbolic link as container /root home: ${rootHome.path}")
         }
-        if (!rootHome.exists() && !rootHome.mkdirs()) {
-            throw IOException("Failed to create container /root directory: ${rootHome.path}")
+        if (!rootHome.isDirectory) {
+            rootHome.mkdirs()
+        }
+        if (Files.isSymbolicLink(rootHomePath)) {
+            throw SecurityException("Refusing to use symbolic link as container /root home: ${rootHome.path}")
         }
         if (!rootHome.isDirectory) {
-            throw IOException("Container /root path exists but is not a directory: ${rootHome.path}")
+            throw IOException("Failed to create container /root directory: ${rootHome.path}")
         }
         val canonicalHome = rootHome.canonicalFile
         val expectedPrefix = rootfsCanonical.path + File.separator
@@ -227,10 +231,17 @@ class RootChrootExecutionBackend(
 
     private fun resolveConfinedMountDir(rootfsCanonical: File, subDir: String): File {
         val mountDir = File(rootfsCanonical, subDir)
-        if (Files.isSymbolicLink(mountDir.toPath())) {
+        val mountPath = mountDir.toPath()
+        if (Files.isSymbolicLink(mountPath)) {
             throw SecurityException("Refusing to bind-mount onto symbolic link: ${mountDir.path}")
         }
-        if (!mountDir.exists() && !mountDir.mkdirs()) {
+        if (!mountDir.isDirectory) {
+            mountDir.mkdirs()
+        }
+        if (Files.isSymbolicLink(mountPath)) {
+            throw SecurityException("Refusing to bind-mount onto symbolic link: ${mountDir.path}")
+        }
+        if (!mountDir.isDirectory) {
             throw IOException("Failed to create mount point directory: ${mountDir.path}")
         }
         val canonicalMount = mountDir.canonicalFile
