@@ -6,20 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-26
+
 ### Added
-- **Interactive POSIX PTY Session Engine & Dedicated `InteractiveToolSessionScreen` (`ssh`):**
+- **First-Party POSIX PTY Engine & Interactive SSH Session:**
   - Added backward-compatible `execution_mode` (`"standard"` default, `"interactive"` allowed strictly on `module_type == "tool"`) across `schemas/module.schema.json`, `scripts/validate_catalog.py`, and `ToolManifest` (`ToolExecutionMode`), enabling `"execution_mode": "interactive"` on `ssh.json` while keeping all other 21 modules on standard execution.
-  - Added a minimal first-party MIT C/JNI POSIX PTY helper (`app/src/main/cpp/pocketsec_pty.c` → `libpocketsec_pty.so`, allowlisted in `scripts/verify_apk_proot.py` and preserved in `proguard-rules.pro`) using `/dev/ptmx`, `setsid`, `TIOCSCTTY`, `TIOCSWINSZ`, direct `execve` (zero `sh -c`), `termios` `ECHO` detection, and process-group `SIGTERM`→`SIGKILL` cleanup, wired into `InteractiveToolSessionManager` with `TerminalLineProcessor` live incomplete-prompt emission (`yes/no` fingerprint and `password:` prompts).
-  - Updated `ProotExecutionBackend` and `RootChrootExecutionBackend` for `interactivePty = true` (`TERM=xterm`, symlink-safe writable `0700` `rootfs/root` for OpenSSH `~/.ssh/known_hosts`, and optional `/dev/pts` bind-mount in `ROOT` chroot mode) while keeping `TERM=dumb` + `NO_COLOR=1` for all standard tools.
-  - Added dedicated Material 3 `InteractiveToolSessionScreen` launched directly from `ToolDetailScreen` **Run** (without switching to the Alpine Terminal tab), featuring a top-left Back/Terminate button and `BackHandler` confirmation dialog when running, Stop/Clear/Save Log actions, quick-key strip (`^C`, `^D`, `TAB`, `ESC`, `~.`, `|`, `-`, `/`, `↑`, `↓`), `imePadding()`, and automatic `ECHO`-off + manual masked password mode excluded from history and saved logs; added an **Interactive Session Commands** section to `guides/ssh.md`.
+  - Added a zero-dependency, MIT-licensed first-party C/JNI PTY bridge (`app/src/main/cpp/pocketsec_pty.c` → `libpocketsec_pty.so`, 16 KB page-aligned for `arm64-v8a` and `armeabi-v7a`, allowlisted in `scripts/verify_apk_proot.py` and kept in `proguard-rules.pro`) using `/dev/ptmx`, `setsid`, `TIOCSCTTY`, `TIOCSWINSZ`, direct `execve` (zero `sh -c`), `eventfd`/`poll`/`ReentrantReadWriteLock` fd-reuse protection, serialized FIFO writes, `termios` `ECHO` detection, and `SIGTERM` → `SIGKILL` process-group teardown, wired into `InteractiveToolSessionManager` with `TerminalLineProcessor` live incomplete-prompt emission (`yes/no` fingerprint and `password:` prompts).
+  - Updated `ProotExecutionBackend` and `RootChrootExecutionBackend` for `interactivePty = true` (`TERM=xterm`, symlink-safe writable `0700` `rootfs/root` for `~/.ssh/known_hosts`, and optional `/dev/pts` bind-mount in `ROOT` chroot mode) while keeping `TERM=dumb` + `NO_COLOR=1` for all standard tools.
+  - Added dedicated Material 3 `InteractiveToolSessionScreen` launched directly from `ToolDetailScreen` **Run** (without switching to the Alpine Terminal tab), featuring a top-left Back/Terminate confirmation dialog when active, Stop/Clear/Save Log actions, quick control bar (`^C`, `^D`, `TAB`, `ESC`, `~.`, `|`, `-`, `/`, `↑`, `↓`), `imePadding()`, and automatic `ECHO`-off + manual password masking excluded from history and saved logs; added an **Interactive Session Commands** section to `guides/ssh.md`.
 
 ### Fixed
-- **Nikto (`nikto`) DNS Lookup & HTTPS/TLS Support:**
-  - Removed `-nolookup` (`no_lookup`) from both Nikto presets (`quick_web_audit` and `https_header_misconfig`), changed its default to `false`, and updated both `nikto.json` and `guides/nikto.md` to warn that `-nolookup` disables all DNS resolution and aborts on domain names (`+ ERROR: -nolookup set, but given name`).
-  - Added Alpine's `perl-net-ssleay` (`Artistic-2.0`) to `nikto.json`'s `packages` list (and documented it in `legal.license_notes`) so `nikto.pl` supports HTTPS / `-ssl` scans out of the box.
-  - Updated `ModulePackageManager` to reconcile `alpine_apk` modules against all declared `manifest.packages` (automatically detecting missing `perl-net-ssleay` on `v0.2.0` upgrades) and filter `apk del` to installed packages on partial uninstalls without harming shared `perl`/`openssl` packages used by tools like `exiftool`; added `openssl` to `StorageUsageCalculator`'s shared base list so `nikto` + `perl-net-ssleay` disk usage is attributed with zero double-counting.
-- **Preserve User Target & Primary Inputs When Applying Presets:**
-  - Updated `ToolFormStateReducer.onApplyPreset` to reset option parameters cleanly (matching `SafeCommandBuilder.buildFromPreset`) while preserving non-blank user-entered primary targets and file/wordlist inputs (flagged or positional: `required`, `required_unless`, `file_picker`, or `url`/`file_path`/`wordlist_path` formats) whenever omitted by the selected preset, while still honoring explicit preset overrides, `requires_root` guards, and `conflicts_with` clearing; added explicit opposing-field clears to `searchsploit.json` and `tcpdump.json` presets.
+- **Nikto HTTPS & DNS Fixes:**
+  - Removed `-nolookup` (`no_lookup`) from both Nikto presets (`quick_web_audit` and `https_header_misconfig`), changed its default to `false`, and updated `nikto.json` and `guides/nikto.md` to warn that `-nolookup` disables all DNS resolution and aborts domain scans (`+ ERROR: -nolookup set, but given name`).
+  - Added Alpine's `perl-net-ssleay` (`Artistic-2.0`) to `nikto.json` (`packages` and `legal.license_notes`) for full HTTPS/TLS scanning, upgraded `ModulePackageManager.isModulePresentInRootfs` to verify full `manifest.packages` sets (automatically flagging legacy `v0.2.0` Nikto installs for clean one-tap upgrade) with partial-uninstall safety preserving shared `perl`/`openssl`, and added `openssl` to `StorageUsageCalculator`'s shared base list for non-double-counted accounting.
+- **Preset Target Preservation:**
+  - Updated `ToolFormStateReducer.onApplyPreset` so applying a preset resets option flags cleanly (aligned with `SafeCommandBuilder.buildFromPreset`) while preserving user-entered target and primary input fields (`required`, `required_unless`, `file_picker`, or `url`/`file_path`/`wordlist_path` formats) unless overridden by the preset or excluded by `conflicts_with` / `requires_root`; added explicit opposing-field clears to `searchsploit.json` and `tcpdump.json` presets.
+
+### Changed
+- Bumped Android `versionCode` to `10` and `versionName` to `"0.2.1"`.
 
 ## [0.2.0] - 2026-12-25
 
