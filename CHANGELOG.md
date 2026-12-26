@@ -6,14 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-26
+
 ### Fixed
-- **POSIX PTY Child `Exited (139)` (`SIGSEGV`) Crash on Android 11+ (`fdsan`) & Diagnostics:**
-  - Replaced Bionic `close()` calls inside the forked child of `app/src/main/cpp/pocketsec_pty.c` with direct kernel `syscall(SYS_close, fd)` so closing inherited ART/Binder descriptors never triggers Android 11+ Bionic `fdsan` fatal aborts before `execve()`, disabled ART's inherited `sigaltstack` (`SS_DISABLE`), reset all 22 catchable standard signals to `SIG_DFL`, and added an `O_CLOEXEC` child error pipe (`pipe2`) reporting exact pre-`execve`/`execve` step + `errno` details.
-  - Updated `InteractiveToolSessionManager` to log clear `[PocketSec]` signal (`129..192`, e.g., `SIGSEGV`/exit `139`) and exit diagnostic lines into `RingBufferLogStore` so errors never appear blank and **Save Log** remains enabled.
+- **POSIX PTY `SIGSEGV` (`Exited 139`) Fix & Failure Diagnostics:**
+  - Resolved instant child-process crashes on Android 11+ caused by Bionic `fdsan` triggering on inherited descriptors by switching child fd cleanup in `app/src/main/cpp/pocketsec_pty.c` to raw `syscall(SYS_close, fd)`, disabling inherited `sigaltstack(SS_DISABLE)`, resetting 22 catchable POSIX signals to `SIG_DFL`, and adding a `pipe2(err_pipe, O_CLOEXEC)` child error channel reporting exact pre-`execve`/`execve` step + `errno` failures.
+  - Aligned `InteractiveToolSessionManager.buildEffectiveEnvironment` 1:1 with `ProcessRunner`, fixed the `stopLocked()`/`finally` exit-code race, and logged explicit `[PocketSec]` signal (`129..192`, e.g., `SIGSEGV`/exit `139`) and silent-exit diagnostic lines into `RingBufferLogStore` so **Save Log** always remains usable.
 
 ### Changed
-- **Inline PTY Startup (`Output`) + `Open Terminal` Flow for Interactive Tools:**
-  - Updated `ToolDetailScreen` so pressing **Run** on `execution_mode: "interactive"` tools (`ssh`) starts the live POSIX PTY session inline inside the existing **Output** panel (allowing immediate error inspection, form editing, and **Save Log**) while enabling an **Open Terminal** button beside **Run**/**Stop** that attaches directly to the same live PTY session in `InteractiveToolSessionScreen` (with **Terminate & Exit**, **Detach**, and **Stay** controls on back press, plus orphan-safe terminate confirmation when leaving `ToolDetailScreen`).
+- **Inline Interactive Launch (`Output`) & `Open Terminal` Flow:**
+  - Interactive PTY tools (`ssh`) now start inline on `ToolDetailScreen`, streaming initial connection output, errors, host-key prompts, and `password:` prompts directly into **Output** with immediate **Save Log** support.
+  - Added an **Open Terminal** button alongside **Run**/**Stop** and **Save Log** to attach to the existing live PTY session in `InteractiveToolSessionScreen` with preserved history, **Detach** / **Terminate & Exit** / **Stay** back-navigation options, and active-session exit confirmation on `ToolDetailScreen` to prevent orphan processes.
+- Bumped Android `versionCode` to `11` and `versionName` to `"0.2.2"`.
 
 ## [0.2.1] - 2026-12-26
 
