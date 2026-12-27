@@ -129,6 +129,12 @@ fun CommandPreviewCard(
     }
 }
 
+fun resolveSuppressedParameterNote(
+    parameterId: String,
+    suppressedParameterNotes: Map<String, String>,
+    fallback: String,
+): String = suppressedParameterNotes[parameterId]?.takeIf { it.isNotBlank() } ?: fallback
+
 /**
  * Pure Material 3 dynamic form renderer driven by a declarative [ToolFormState].
  */
@@ -141,6 +147,7 @@ fun DynamicManifestForm(
     onLockedRootRowClick: (String) -> Unit,
     onCopyCommand: (String) -> Unit,
     modifier: Modifier = Modifier,
+    suppressedParameterNotes: Map<String, String> = emptyMap(),
     managedWordlists: List<ManagedWordlist> = emptyList(),
     importingParameterId: String? = null,
     onPickFileClick: (ToolParameter) -> Unit = {},
@@ -148,6 +155,7 @@ fun DynamicManifestForm(
     onDeleteUserWordlist: (parameterId: String, wordlist: ManagedWordlist) -> Unit = { _, _ -> },
 ) {
     val rootEnabled = state.executionMode == ExecutionMode.ROOT
+    val defaultSuppressedNote = stringResource(R.string.interactive_mode_suppressed_param)
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -163,6 +171,15 @@ fun DynamicManifestForm(
                 state.manifest.parameters.forEachIndexed { index, parameter ->
                     val isLockedByRoot = parameter.requiresRoot && !rootEnabled
                     val isSuppressed = parameter.id in state.suppressedParameterIds
+                    val suppressedNote = if (isSuppressed) {
+                        resolveSuppressedParameterNote(
+                            parameterId = parameter.id,
+                            suppressedParameterNotes = suppressedParameterNotes,
+                            fallback = defaultSuppressedNote,
+                        )
+                    } else {
+                        null
+                    }
                     val highImpactWarning = state.activeHighImpactWarnings[parameter.id]
                     val conflictBlockerLabel = state.disabledByConflict[parameter.id]
                     val showLowPortRootWarning = parameter.id in state.lowPortRootWarnings
@@ -177,6 +194,7 @@ fun DynamicManifestForm(
                                 rootEnabled = rootEnabled,
                                 isLockedByRoot = isLockedByRoot,
                                 isSuppressed = isSuppressed,
+                                suppressedNote = suppressedNote,
                                 conflictBlockerLabel = conflictBlockerLabel,
                                 showLowPortRootWarning = showLowPortRootWarning,
                                 isMissingRequired = isMissingRequired,
@@ -202,6 +220,7 @@ fun DynamicManifestForm(
                                 rootEnabled = rootEnabled,
                                 isLockedByRoot = isLockedByRoot,
                                 isSuppressed = isSuppressed,
+                                suppressedNote = suppressedNote,
                                 conflictBlockerLabel = conflictBlockerLabel,
                                 warning = highImpactWarning,
                                 onSelect = { onSelectChanged(parameter.id, it) },
@@ -215,6 +234,7 @@ fun DynamicManifestForm(
                                 rootEnabled = rootEnabled,
                                 isLockedByRoot = isLockedByRoot,
                                 isSuppressed = isSuppressed,
+                                suppressedNote = suppressedNote,
                                 warning = highImpactWarning,
                                 showProotCompatDisabledNotice = parameter.id == ToolFormStateReducer.UNPRIVILEGED_MODE_PARAM_ID &&
                                     state.showProotCompatDisabledNotice,
@@ -240,6 +260,7 @@ private fun TextParameterField(
     rootEnabled: Boolean,
     isLockedByRoot: Boolean,
     isSuppressed: Boolean,
+    suppressedNote: String? = null,
     conflictBlockerLabel: String?,
     showLowPortRootWarning: Boolean,
     isMissingRequired: Boolean,
@@ -295,7 +316,7 @@ private fun TextParameterField(
         }
         if (isSuppressed) {
             Text(
-                text = stringResource(R.string.interactive_mode_suppressed_param),
+                text = suppressedNote ?: stringResource(R.string.interactive_mode_suppressed_param),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -639,6 +660,7 @@ private fun SelectParameterField(
     rootEnabled: Boolean,
     isLockedByRoot: Boolean,
     isSuppressed: Boolean,
+    suppressedNote: String? = null,
     conflictBlockerLabel: String?,
     warning: HighImpactWarning?,
     onSelect: (String?) -> Unit,
@@ -681,7 +703,7 @@ private fun SelectParameterField(
         }
         if (isSuppressed) {
             Text(
-                text = stringResource(R.string.interactive_mode_suppressed_param),
+                text = suppressedNote ?: stringResource(R.string.interactive_mode_suppressed_param),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -706,6 +728,7 @@ private fun ToggleParameterRow(
     rootEnabled: Boolean,
     isLockedByRoot: Boolean,
     isSuppressed: Boolean = false,
+    suppressedNote: String? = null,
     warning: HighImpactWarning?,
     showProotCompatDisabledNotice: Boolean = false,
     onCheckedChange: (Boolean) -> Unit,
@@ -735,7 +758,7 @@ private fun ToggleParameterRow(
         )
         if (isSuppressed) {
             Text(
-                text = stringResource(R.string.interactive_mode_suppressed_param),
+                text = suppressedNote ?: stringResource(R.string.interactive_mode_suppressed_param),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),

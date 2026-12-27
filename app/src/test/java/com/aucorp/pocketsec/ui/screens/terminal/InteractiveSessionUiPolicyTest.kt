@@ -166,21 +166,34 @@ class InteractiveSessionUiPolicyTest {
         // netcat with -z enabled disables interactive mode and stays standard.
         val ncZeroIo = InteractiveSessionUiPolicy.resolveExecutionDecision(
             manifest = netcat,
-            formValues = mapOf("zero_io" to true, "target" to "10.10.10.10", "port" to "80"),
+            formValues = mapOf("zero_io" to true, "target" to "10.10.10.10", "port" to "80", "timeout" to "3"),
             interactiveToggleEnabled = true,
         )
         assertFalse(ncZeroIo.canEnableInteractiveMode)
         assertFalse(ncZeroIo.useInteractivePty)
         assertEquals(InteractiveExecutionPolicy.NETCAT_ZERO_IO_DISABLED_REASON, ncZeroIo.disabledReason)
+        assertTrue(ncZeroIo.suppressedParameterIds.isEmpty())
+        val ncZeroIoArgv = SafeCommandBuilder.buildForInteractiveMode(
+            manifest = netcat,
+            values = mapOf("zero_io" to true, "target" to "10.10.10.10", "port" to "80", "timeout" to "3"),
+            executionMode = ExecutionMode.PROOT,
+            interactiveToggleEnabled = true,
+        )
+        assertTrue("-w" in ncZeroIoArgv && "3" in ncZeroIoArgv)
 
-        // netcat without -z and toggle on uses interactive PTY.
+        // netcat without -z and toggle on uses interactive PTY and suppresses timeout with note.
         val ncInteractive = InteractiveSessionUiPolicy.resolveExecutionDecision(
             manifest = netcat,
-            formValues = mapOf("zero_io" to false, "target" to "10.10.10.10", "port" to "4444"),
+            formValues = mapOf("zero_io" to false, "target" to "10.10.10.10", "port" to "4444", "timeout" to "3"),
             interactiveToggleEnabled = true,
         )
         assertTrue(ncInteractive.canEnableInteractiveMode)
         assertTrue(ncInteractive.useInteractivePty)
+        assertEquals(setOf("timeout"), ncInteractive.suppressedParameterIds)
+        assertEquals(
+            InteractiveExecutionPolicy.NETCAT_TIMEOUT_SUPPRESSION_NOTE,
+            ncInteractive.suppressedParameterNotes["timeout"],
+        )
 
         // radare2 toggle off keeps -q and stays standard.
         val r2Standard = InteractiveSessionUiPolicy.resolveExecutionDecision(

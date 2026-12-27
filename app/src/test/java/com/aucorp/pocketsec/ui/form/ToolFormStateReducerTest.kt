@@ -3,6 +3,7 @@ package com.aucorp.pocketsec.ui.form
 import com.aucorp.pocketsec.core.ExecutionMode
 import com.aucorp.pocketsec.data.AssetReader
 import com.aucorp.pocketsec.data.CatalogRepository
+import com.aucorp.pocketsec.domain.InteractiveExecutionPolicy
 import com.aucorp.pocketsec.domain.ModuleCategory
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
 import com.aucorp.pocketsec.domain.model.FilePickerMode
@@ -1062,6 +1063,59 @@ class ToolFormStateReducerTest {
         // Suppressing a high-impact parameter removes its active warning metadata.
         r2State = reducer.onSuppressedParametersChanged(r2State, setOf("auto_analyze")).state
         assertFalse("auto_analyze" in r2State.activeHighImpactWarnings)
+    }
+
+    @Test
+    fun netcatInteractiveModeSuppressesTimeoutPreservesValueAndResolvesNote() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val netcatManifest = repository.loadManifest("netcat")
+
+        var state = reducer.initialState(netcatManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        state = reducer.onTextChanged(state, "target", "10.10.10.10").state
+        state = reducer.onTextChanged(state, "port", "4444").state
+        assertEquals("3", state.values["timeout"])
+
+        val standardPreview = state.preview as CommandPreview.Ready
+        assertTrue("-w" in standardPreview.argv && "3" in standardPreview.argv)
+
+        // Interactive mode suppresses timeout, removes -w 3 from preview, preserves "3" in state.values.
+        val interactiveDecision = InteractiveExecutionPolicy.evaluate(
+            manifest = netcatManifest,
+            formValues = state.values,
+            interactiveToggleEnabled = true,
+        )
+        assertEquals(setOf("timeout"), interactiveDecision.suppressedParameterIds)
+        assertEquals(
+            InteractiveExecutionPolicy.NETCAT_TIMEOUT_SUPPRESSION_NOTE,
+            interactiveDecision.suppressedParameterNotes["timeout"],
+        )
+        assertEquals(
+            InteractiveExecutionPolicy.NETCAT_TIMEOUT_SUPPRESSION_NOTE,
+            resolveSuppressedParameterNote(
+                parameterId = "timeout",
+                suppressedParameterNotes = interactiveDecision.suppressedParameterNotes,
+                fallback = "Fallback",
+            ),
+        )
+        assertEquals(
+            "Fallback",
+            resolveSuppressedParameterNote(
+                parameterId = "other",
+                suppressedParameterNotes = interactiveDecision.suppressedParameterNotes,
+                fallback = "Fallback",
+            ),
+        )
+
+        state = reducer.onSuppressedParametersChanged(state, interactiveDecision.suppressedParameterIds).state
+        val interactivePreview = state.preview as CommandPreview.Ready
+        assertFalse("-w" in interactivePreview.argv)
+        assertEquals("3", state.values["timeout"])
+
+        // Disabling interactive mode restores -w 3 immediately in the live command preview.
+        state = reducer.onSuppressedParametersChanged(state, emptySet()).state
+        val restoredPreview = state.preview as CommandPreview.Ready
+        assertTrue("-w" in restoredPreview.argv && "3" in restoredPreview.argv)
+        assertEquals("3", state.values["timeout"])
     }
 
     private fun resolveAssetsDir(): File {
