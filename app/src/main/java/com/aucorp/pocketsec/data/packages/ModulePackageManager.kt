@@ -546,7 +546,16 @@ class ModulePackageManager(
         }
         val licenseDir = resolveConfinedRootfsDir("$POCKETSEC_LICENSES_REL_DIR/${manifest.id}")
         AlpineBootstrapManager.deletePathSafely(licenseDir)
-        cleanupRecordedConfinedFiles(existingRecord, deleteDirectories = false)
+        val protectedRelativePaths = if (binaryShared) {
+            setOf("$LOCAL_BIN_REL_DIR/$binaryName")
+        } else {
+            emptySet()
+        }
+        cleanupRecordedConfinedFiles(
+            record = existingRecord,
+            deleteDirectories = false,
+            protectedRelativePaths = protectedRelativePaths,
+        )
     }
 
     private suspend fun installPythonDataset(
@@ -679,7 +688,16 @@ class ModulePackageManager(
         AlpineBootstrapManager.deletePathSafely(dataDir)
         val licenseDir = resolveConfinedRootfsDir("$POCKETSEC_LICENSES_REL_DIR/${manifest.id}")
         AlpineBootstrapManager.deletePathSafely(licenseDir)
-        cleanupRecordedConfinedFiles(existingRecord, deleteDirectories = false)
+        val protectedRelativePaths = if (binaryShared) {
+            setOf("$LOCAL_BIN_REL_DIR/$binaryName")
+        } else {
+            emptySet()
+        }
+        cleanupRecordedConfinedFiles(
+            record = existingRecord,
+            deleteDirectories = false,
+            protectedRelativePaths = protectedRelativePaths,
+        )
     }
 
     private suspend fun installWordlistPack(manifest: ToolManifest): List<String> {
@@ -811,16 +829,18 @@ class ModulePackageManager(
     private fun cleanupRecordedConfinedFiles(
         record: InstalledModuleRecord?,
         deleteDirectories: Boolean,
+        protectedRelativePaths: Set<String> = emptySet(),
     ) {
         if (record == null) return
         for (rawPath in record.installedPaths) {
             val (canonicalRootfs, target) = runCatching { resolveConfinedLeafPath(File(rawPath)) }
                 .getOrNull() ?: continue
             if (target.fileName?.toString() == "busybox") continue
+            val rel = canonicalRootfs.relativize(target).toString().replace(File.separatorChar, '/')
+            if (rel in protectedRelativePaths) continue
             if (Files.isSymbolicLink(target) || Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
                 runCatching { Files.deleteIfExists(target) }
             } else if (deleteDirectories && Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
-                val rel = canonicalRootfs.relativize(target).toString()
                 if (rel.startsWith("$WORDLISTS_REL_DIR/") || rel.startsWith("$POCKETSEC_DATA_REL_DIR/")) {
                     AlpineBootstrapManager.deletePathSafely(target.toFile())
                 }

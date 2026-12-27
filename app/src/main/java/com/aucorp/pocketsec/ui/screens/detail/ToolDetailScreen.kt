@@ -671,18 +671,26 @@ fun ToolDetailScreen(
         }
 
         if (runDecision.useInteractivePty && interactiveSessionManager != null) {
-            lastRunWasInteractive = true
             val displayCommand = if (formState.suppressedParameterIds == runDecision.suppressedParameterIds) {
                 (formState.preview as? CommandPreview.Ready)?.displayCommand
                     ?: validatedArgv.joinToString(separator = " ")
             } else {
                 validatedArgv.joinToString(separator = " ")
             }
-            interactiveSessionManager.start(
-                manifest = manifest,
-                argv = validatedArgv,
-                displayCommand = displayCommand,
-            )
+            try {
+                interactiveSessionManager.start(
+                    manifest = manifest,
+                    argv = validatedArgv,
+                    displayCommand = displayCommand,
+                )
+                lastRunWasInteractive = true
+            } catch (exception: ModuleNotInstalledException) {
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        exception.message ?: context.getString(R.string.module_not_installed_banner)
+                    )
+                }
+            }
             return
         }
 

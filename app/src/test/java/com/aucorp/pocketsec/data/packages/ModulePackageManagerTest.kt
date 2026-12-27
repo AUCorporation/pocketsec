@@ -1621,6 +1621,125 @@ class ModulePackageManagerTest {
         assertFalse("Stale store record must be removed after cleanup", idempotentManager.isInstalled("nmap"))
     }
 
+    @Test
+    fun staticBinaryAndPythonDatasetUninstallPreserveSharedBinaryInRecordedPaths(): Unit = runTest {
+        val rootfsDir = tempFolder.newFolder("rootfs-shared-bin")
+        val cacheDir = tempFolder.newFolder("cache-shared-bin")
+        val storeFile = File(tempFolder.root, "installed_shared_bin.json")
+
+        // 1. Two STATIC_BINARY modules declaring the same usr/local/bin/shared-tool binary.
+        val sharedBin = File(rootfsDir, "usr/local/bin/shared-tool").apply {
+            parentFile?.mkdirs()
+            writeBytes("#!/bin/sh\necho shared\n".toByteArray(Charsets.UTF_8))
+        }
+        val modALicense = File(rootfsDir, "usr/local/share/pocketsec/licenses/mod-a/LICENSE").apply {
+            parentFile?.mkdirs()
+            writeText("MIT", Charsets.UTF_8)
+        }
+        val modBLicense = File(rootfsDir, "usr/local/share/pocketsec/licenses/mod-b/LICENSE").apply {
+            parentFile?.mkdirs()
+            writeText("MIT", Charsets.UTF_8)
+        }
+
+        val modA = ToolManifest(
+            id = "mod-a",
+            name = "Mod A",
+            category = ModuleCategory.WEB,
+            binary = "shared-tool",
+            installSource = InstallSource.STATIC_BINARY,
+            estimatedSizeMb = 1.0,
+            guidePath = "guides/mod-a.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+        val modB = modA.copy(id = "mod-b", name = "Mod B", guidePath = "guides/mod-b.md")
+
+        val store = InstalledModulesStore(storeFile).apply {
+            put(
+                InstalledModuleRecord(
+                    moduleId = "mod-a",
+                    installSource = InstallSource.STATIC_BINARY,
+                    installedPaths = listOf(sharedBin.absolutePath, modALicense.absolutePath),
+                    installedAtEpochMs = 1L,
+                )
+            )
+            put(
+                InstalledModuleRecord(
+                    moduleId = "mod-b",
+                    installSource = InstallSource.STATIC_BINARY,
+                    installedPaths = listOf(sharedBin.absolutePath, modBLicense.absolutePath),
+                    installedAtEpochMs = 2L,
+                )
+            )
+        }
+
+        val manager = ModulePackageManager(
+            rootfsDir = rootfsDir,
+            cacheDir = cacheDir,
+            executionBackend = RecordingBackend(),
+            downloader = FakeDownloader(emptyMap()),
+            installedStore = store,
+            deviceAbi = "arm64-v8a",
+        )
+
+        manager.uninstall(modA, installedManifestsById = mapOf("mod-a" to modA, "mod-b" to modB))
+        assertTrue("Shared static binary must remain intact when mod-b is still installed", sharedBin.isFile)
+        assertFalse("mod-a license dir must be removed", modALicense.parentFile!!.exists())
+        assertTrue("mod-b license must remain intact", modBLicense.isFile)
+        assertFalse(manager.isInstalled("mod-a"))
+        assertTrue(manager.isInstalled("mod-b"))
+
+        // 2. Two PYTHON_DATASET modules declaring the same usr/local/bin/shared-runner script.
+        val sharedRunner = File(rootfsDir, "usr/local/bin/shared-runner").apply {
+            writeText("#!/usr/bin/python3\n", Charsets.UTF_8)
+        }
+        val dsAData = File(rootfsDir, "usr/local/share/pocketsec/ds-a/index.csv").apply {
+            parentFile?.mkdirs()
+            writeText("id\n1\n", Charsets.UTF_8)
+        }
+        val dsBData = File(rootfsDir, "usr/local/share/pocketsec/ds-b/index.csv").apply {
+            parentFile?.mkdirs()
+            writeText("id\n2\n", Charsets.UTF_8)
+        }
+
+        val dsA = ToolManifest(
+            id = "ds-a",
+            name = "Dataset A",
+            category = ModuleCategory.WEB,
+            binary = "shared-runner",
+            installSource = InstallSource.PYTHON_DATASET,
+            estimatedSizeMb = 1.0,
+            guidePath = "guides/ds-a.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+        val dsB = dsA.copy(id = "ds-b", name = "Dataset B", guidePath = "guides/ds-b.md")
+
+        store.put(
+            InstalledModuleRecord(
+                moduleId = "ds-a",
+                installSource = InstallSource.PYTHON_DATASET,
+                installedPaths = listOf(sharedRunner.absolutePath, dsAData.absolutePath),
+                installedAtEpochMs = 3L,
+            )
+        )
+        store.put(
+            InstalledModuleRecord(
+                moduleId = "ds-b",
+                installSource = InstallSource.PYTHON_DATASET,
+                installedPaths = listOf(sharedRunner.absolutePath, dsBData.absolutePath),
+                installedAtEpochMs = 4L,
+            )
+        )
+
+        manager.uninstall(dsA, installedManifestsById = mapOf("ds-a" to dsA, "ds-b" to dsB))
+        assertTrue("Shared dataset runner must remain intact when ds-b is still installed", sharedRunner.isFile)
+        assertFalse("ds-a data dir must be removed", dsAData.parentFile!!.exists())
+        assertTrue("ds-b data must remain intact", dsBData.isFile)
+        assertFalse(manager.isInstalled("ds-a"))
+        assertTrue(manager.isInstalled("ds-b"))
+    }
+
     private fun simulateApkDel(rootfsDir: File, apkDbFile: File): (List<String>) -> Unit = { cmd ->
         if (cmd.size >= 4 && cmd[0] == "apk" && cmd[1] == "del") {
             val sepIdx = cmd.indexOf("--")
