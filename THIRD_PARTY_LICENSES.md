@@ -10,11 +10,11 @@ To support Android 10+ W^X execution without root privileges, PocketSec bundles 
 
 ### PRoot (`libproot.so`, `libproot_loader.so`, and optional `libproot_loader32.so` if provisioned)
 
-- Version bundled: `5.1.107.105` (Termux packages `proot_5.1.107.105_aarch64.deb` and `proot_5.1.107.105_arm.deb`)
+- Version bundled: `5.1.107.106` (Termux packages `proot_5.1.107.106_aarch64.deb` and `proot_5.1.107.106_arm.deb`)
 - License: GPL-2.0-or-later (GNU General Public License v2.0 or later)
 - Copyright: Copyright (C) STMicroelectronics (Cédric Vincent, Rémi Duraffort, Christophe Guillon, Yves Janin, et al.) and Termux contributors.
 - Termux package recipe: https://github.com/termux/termux-packages/tree/master/packages/proot
-- Corresponding source archive (`v5.1.107.105`): https://github.com/termux/proot/archive/v5.1.107.105.zip
+- Corresponding source archive (`v5.1.107.106`): https://github.com/termux/proot/archive/v5.1.107.106.zip
 - Termux PRoot repository: https://github.com/termux/proot
 - Upstream PRoot repository: https://github.com/proot-me/proot
 - Bundled offline license text: `licenses/GPL-2.0.txt` (online: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html)

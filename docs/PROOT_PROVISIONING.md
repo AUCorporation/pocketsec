@@ -23,7 +23,7 @@ Compile `proot` from a pinned commit of `termux/proot` with statically linked `t
 
 ### Strategy 2 (Development & Fast CI Verification): SHA-256 Pinned Termux Fetch Script
 Run `scripts/fetch_proot_binaries.sh [arm64-v8a|armeabi-v7a|all]`:
-- Downloads pinned official `.deb` archives (`proot 5.1.107.105`, `libtalloc 2.6.0`, `libandroid-shmem 0.7`) over HTTPS from `https://packages-cf.termux.dev/apt/termux-main/`.
+- Downloads pinned official `.deb` archives (`proot 5.1.107.106`, `libtalloc 2.6.0`, `libandroid-shmem 0.7`) over HTTPS from `https://packages-cf.termux.dev/apt/termux-main/`.
 - Verifies every archive against its pinned **SHA-256** digest **before** extracting; deletes downloads immediately on any mismatch.
 - Maps extracted ELF files to `app/src/main/jniLibs/<abi>/libproot.so`, `libproot_loader.so`, `libtalloc.so`, and `libandroid-shmem.so`.
 - Uses `patchelf` (when available) to rewrite `DT_NEEDED` `libtalloc.so.2` -> `libtalloc.so` and clear Termux `DT_RUNPATH` so Android's dynamic linker resolves all libraries cleanly from `nativeLibraryDir`.
