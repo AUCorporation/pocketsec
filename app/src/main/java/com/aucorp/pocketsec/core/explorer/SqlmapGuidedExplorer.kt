@@ -83,6 +83,15 @@ object SqlmapGuidedExplorerParser {
     const val MAX_TABLES: Int = 500
     const val MAX_COLUMNS: Int = 200
     const val MAX_DUMP_ROWS: Int = 20
+    const val MAX_DUMP_COLUMNS: Int = 50
+    const val MAX_CELL_CHARS: Int = 256
+
+    /**
+     * Builds a collision-free map key for [SqlmapGuidedParseResult.columnsByTable].
+     * Uses `:` (disallowed by [SqlmapGuidedValidator]) so identifiers containing `.` never collide.
+     */
+    fun tableKey(database: String?, table: String): String =
+        if (database.isNullOrBlank()) table else "$database:$table"
 
     private val AVAILABLE_DBS_REGEX = Regex("""^available databases\s*\[\d+\]:$""", RegexOption.IGNORE_CASE)
     private val BULLET_ENTRY_REGEX = Regex("""^\[\*\]\s+(.+)$""")
@@ -252,21 +261,41 @@ object SqlmapGuidedExplorerParser {
                             headerRow[1].equals("Type", ignoreCase = true))
 
                     if (isColumnsBox) {
-                        val colList = columnsByTable.getOrPut(activeTable) { ArrayList() }
+                        val colList = columnsByTable.getOrPut(tableKey(activeDb, activeTable)) { ArrayList() }
                         for (row in dataRows) {
                             if (row.size < 2 || colList.size >= MAX_COLUMNS) continue
-                            val colName = row[0].trim()
-                            val colType = row[1].trim()
+                            val (colName, _) = boundCell(row[0].trim())
+                            val (colType, _) = boundCell(row[1].trim())
                             if (colName.isNotEmpty()) {
                                 colList.add(SqlmapColumn(name = colName, type = colType))
                             }
                         }
                     } else if (headerRow.isNotEmpty()) {
-                        val cappedRows = ArrayList<List<String>>(minOf(dataRows.size, MAX_DUMP_ROWS))
                         var truncated = false
+                        val cappedHeaders = ArrayList<String>(minOf(headerRow.size, MAX_DUMP_COLUMNS))
+                        if (headerRow.size > MAX_DUMP_COLUMNS) {
+                            truncated = true
+                        }
+                        for (colIdx in 0 until minOf(headerRow.size, MAX_DUMP_COLUMNS)) {
+                            val (boundedHeader, wasCut) = boundCell(headerRow[colIdx])
+                            if (wasCut) truncated = true
+                            cappedHeaders.add(boundedHeader)
+                        }
+
+                        val cappedRows = ArrayList<List<String>>(minOf(dataRows.size, MAX_DUMP_ROWS))
                         for (row in dataRows) {
                             if (cappedRows.size < MAX_DUMP_ROWS) {
-                                cappedRows.add(row)
+                                if (row.size > MAX_DUMP_COLUMNS) {
+                                    truncated = true
+                                }
+                                val colLimit = minOf(row.size, MAX_DUMP_COLUMNS)
+                                val boundedRow = ArrayList<String>(colLimit)
+                                for (colIdx in 0 until colLimit) {
+                                    val (boundedCell, wasCut) = boundCell(row[colIdx])
+                                    if (wasCut) truncated = true
+                                    boundedRow.add(boundedCell)
+                                }
+                                cappedRows.add(boundedRow)
                             } else {
                                 truncated = true
                                 break
@@ -278,7 +307,7 @@ object SqlmapGuidedExplorerParser {
                         latestDumpTable = SqlmapDumpTable(
                             database = activeDb,
                             table = activeTable,
-                            headers = headerRow,
+                            headers = cappedHeaders,
                             rows = cappedRows,
                             truncated = truncated,
                         )
@@ -344,7 +373,15 @@ object SqlmapGuidedExplorerParser {
 
     private fun parsePipeRow(trimmedLine: String): List<String> {
         val inner = trimmedLine.substring(1, trimmedLine.length - 1)
-        return inner.split('|').map { it.trim() }
+        return inner.split('|', limit = MAX_DUMP_COLUMNS + 2).map { it.trim() }
+    }
+
+    private fun boundCell(value: String): Pair<String, Boolean> {
+        return if (value.length > MAX_CELL_CHARS) {
+            (value.take(MAX_CELL_CHARS - 1) + "…") to true
+        } else {
+            value to false
+        }
     }
 }
 

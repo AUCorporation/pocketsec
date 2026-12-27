@@ -115,6 +115,7 @@ import com.aucorp.pocketsec.ui.screens.terminal.InteractiveSessionUiPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -387,6 +388,8 @@ fun ToolDetailScreen(
     val currentTargetUrl = (formState.values["url"] as? String).orEmpty()
     LaunchedEffect(manifest.id, currentTargetUrl) {
         if (manifest.explorerMode == ExplorerMode.GUIDED_DB) {
+            runningJob?.cancel()
+            runningJob = null
             sqlmapGuidedState = SqlmapGuidedUiState()
         }
     }
@@ -407,6 +410,8 @@ fun ToolDetailScreen(
         enableNmapSidecar: Boolean,
         onFinished: ((List<LogLine>) -> Unit)? = null,
     ) {
+        val runTargetUrl = currentTargetUrl
+        val isSqlmapRun = manifest.explorerMode == ExplorerMode.GUIDED_DB
         val previousJob = runningJob
         var currentJob: Job? = null
         currentJob = scope.launch {
@@ -478,13 +483,18 @@ fun ToolDetailScreen(
                         }
                     }
                 }
-                if (sidecar != null) {
+                if (sidecar != null && runningJob === currentJob) {
                     val parsed = withContext(Dispatchers.IO) {
                         sidecar.parseAndCleanup()
                     }
-                    if (parsed != null) {
+                    if (parsed != null && runningJob === currentJob) {
                         nmapSummary = parsed
                     }
+                }
+                val isSameTarget = !isSqlmapRun ||
+                    (formState.values["url"] as? String).orEmpty() == runTargetUrl
+                if (runningJob === currentJob && isSameTarget) {
+                    onFinished?.invoke(logStore.snapshot())
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -502,14 +512,18 @@ fun ToolDetailScreen(
                 outputDirty.set(false)
                 outputLines = logStore.snapshot()
             } finally {
-                sidecar?.cleanup()
+                withContext(NonCancellable + Dispatchers.IO) {
+                    sidecar?.cleanup()
+                }
                 tickerJob.cancel()
                 if (outputDirty.compareAndSet(true, false)) {
                     outputLines = logStore.snapshot()
                 }
-                onFinished?.invoke(logStore.snapshot())
                 if (runningJob === currentJob) {
                     runningJob = null
+                    if (isSqlmapRun && sqlmapGuidedState.activeStep != null) {
+                        sqlmapGuidedState = sqlmapGuidedState.copy(activeStep = null)
+                    }
                 }
             }
         }

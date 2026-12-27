@@ -4,6 +4,7 @@ import com.aucorp.pocketsec.core.ExecutionMode
 import com.aucorp.pocketsec.core.explorer.PortHandoffTarget
 import com.aucorp.pocketsec.core.explorer.SqlmapColumn
 import com.aucorp.pocketsec.core.explorer.SqlmapDumpTable
+import com.aucorp.pocketsec.core.explorer.SqlmapGuidedExplorerParser
 import com.aucorp.pocketsec.core.explorer.SqlmapGuidedParseResult
 import com.aucorp.pocketsec.core.explorer.SqlmapGuidedStep
 import com.aucorp.pocketsec.data.AssetReader
@@ -234,6 +235,37 @@ class VisualExplorerUiPolicyTest {
         assertEquals(listOf("users"), merged.tablesByDb["app_db"])
         assertEquals(1, merged.columnsByTable["users"]?.size)
         assertEquals("users", merged.dumpTable?.table)
+    }
+
+    @Test
+    fun sqlmapMergeKeepsCompositeDatabaseTableColumnsIsolated() {
+        val dbAKey = SqlmapGuidedExplorerParser.tableKey("db_a", "users")
+        val dbBKey = SqlmapGuidedExplorerParser.tableKey("db_b", "users")
+
+        val stateAfterDbA = VisualExplorerUiPolicy.mergeSqlmapResult(
+            current = SqlmapGuidedUiState(),
+            parsed = SqlmapGuidedParseResult(
+                databases = listOf("db_a"),
+                tablesByDb = mapOf("db_a" to listOf("users")),
+                columnsByTable = mapOf(dbAKey to listOf(SqlmapColumn("email", "varchar(120)"))),
+                dumpTable = null,
+            ),
+        )
+        val stateAfterDbB = VisualExplorerUiPolicy.mergeSqlmapResult(
+            current = stateAfterDbA,
+            parsed = SqlmapGuidedParseResult(
+                databases = listOf("db_b"),
+                tablesByDb = mapOf("db_b" to listOf("users")),
+                columnsByTable = mapOf(dbBKey to listOf(SqlmapColumn("api_key", "text"))),
+                dumpTable = null,
+            ),
+        )
+
+        assertEquals("db_a:users", dbAKey)
+        assertEquals("db_b:users", dbBKey)
+        assertEquals(listOf(SqlmapColumn("email", "varchar(120)")), stateAfterDbB.columnsByTable[dbAKey])
+        assertEquals(listOf(SqlmapColumn("api_key", "text")), stateAfterDbB.columnsByTable[dbBKey])
+        assertEquals(null, stateAfterDbB.columnsByTable["users"])
     }
 
     private fun resolveAssetsDir(): File {

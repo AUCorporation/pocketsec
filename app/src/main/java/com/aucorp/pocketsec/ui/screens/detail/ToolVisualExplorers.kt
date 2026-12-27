@@ -58,6 +58,7 @@ import com.aucorp.pocketsec.core.explorer.SearchSploitEntry
 import com.aucorp.pocketsec.core.explorer.SearchSploitExplorerResult
 import com.aucorp.pocketsec.core.explorer.SqlmapColumn
 import com.aucorp.pocketsec.core.explorer.SqlmapDumpTable
+import com.aucorp.pocketsec.core.explorer.SqlmapGuidedExplorerParser
 import com.aucorp.pocketsec.core.explorer.SqlmapGuidedParseResult
 import com.aucorp.pocketsec.core.explorer.SqlmapGuidedStep
 import com.aucorp.pocketsec.core.explorer.SqlmapGuidedValidator
@@ -941,7 +942,9 @@ fun SqlmapGuidedExplorerView(
             }
 
             else -> {
-                val columns = state.columnsByTable[selectedTable].orEmpty()
+                val columnKey = SqlmapGuidedExplorerParser.tableKey(selectedDb, selectedTable)
+                val columns = state.columnsByTable[columnKey]
+                    ?: state.columnsByTable[selectedTable].orEmpty()
                 val dump = state.dumpTable?.takeIf {
                     it.table == selectedTable && (it.database == null || it.database == selectedDb)
                 }

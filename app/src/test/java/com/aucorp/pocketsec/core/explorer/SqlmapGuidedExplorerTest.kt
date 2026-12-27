@@ -77,7 +77,7 @@ class SqlmapGuidedExplorerTest {
                 SqlmapColumn("user", "varchar(15)"),
                 SqlmapColumn("password", "varchar(32)"),
             ),
-            parsedColumns.columnsByTable["users"],
+            parsedColumns.columnsByTable[SqlmapGuidedExplorerParser.tableKey("dvwa", "users")],
         )
         assertNull(parsedColumns.dumpTable)
 
@@ -230,6 +230,129 @@ class SqlmapGuidedExplorerTest {
                 step = SqlmapGuidedStep.LIST_DATABASES,
             )
         }
+    }
+
+    @Test
+    fun isolatesColumnsAcrossDatabasesWithSameTableNameAndDotIdentifiers(): Unit {
+        val multiDbColumns = """
+            Database: db_a
+            Table: users
+            [2 columns]
+            +--------+-------------+
+            | Column | Type        |
+            +--------+-------------+
+            | a_id   | int(11)     |
+            | a_name | varchar(50) |
+            +--------+-------------+
+
+            Database: db_b
+            Table: users
+            [1 column]
+            +--------+-------------+
+            | Column | Type        |
+            +--------+-------------+
+            | b_hash | varchar(64) |
+            +--------+-------------+
+
+            Database: a.b
+            Table: c
+            [1 column]
+            +--------+------+
+            | Column | Type |
+            +--------+------+
+            | ab_c   | text |
+            +--------+------+
+
+            Database: a
+            Table: b.c
+            [1 column]
+            +--------+------+
+            | Column | Type |
+            +--------+------+
+            | a_bc   | text |
+            +--------+------+
+        """.trimIndent()
+
+        val parsed = SqlmapGuidedExplorerParser.parseText(multiDbColumns)
+        assertEquals(
+            listOf(SqlmapColumn("a_id", "int(11)"), SqlmapColumn("a_name", "varchar(50)")),
+            parsed.columnsByTable[SqlmapGuidedExplorerParser.tableKey("db_a", "users")],
+        )
+        assertEquals(
+            listOf(SqlmapColumn("b_hash", "varchar(64)")),
+            parsed.columnsByTable[SqlmapGuidedExplorerParser.tableKey("db_b", "users")],
+        )
+        assertEquals(
+            listOf(SqlmapColumn("ab_c", "text")),
+            parsed.columnsByTable[SqlmapGuidedExplorerParser.tableKey("a.b", "c")],
+        )
+        assertEquals(
+            listOf(SqlmapColumn("a_bc", "text")),
+            parsed.columnsByTable[SqlmapGuidedExplorerParser.tableKey("a", "b.c")],
+        )
+        assertNull(parsed.columnsByTable["users"])
+        assertEquals("db_a:users", SqlmapGuidedExplorerParser.tableKey("db_a", "users"))
+        assertEquals("users", SqlmapGuidedExplorerParser.tableKey(null, "users"))
+    }
+
+    @Test
+    fun capsWideDumpTablesAndOversizedCellsWithoutOom(): Unit {
+        val colCount = 80
+        val longCell = "X".repeat(1_000)
+        val border = "+" + (1..colCount).joinToString("+") { "---" } + "+"
+        val headerRow = "| " + (1..colCount).joinToString(" | ") { idx ->
+            if (idx == 1) "H".repeat(400) else "col_$idx"
+        } + " |"
+        val dataRow = "| " + (1..colCount).joinToString(" | ") { idx ->
+            if (idx == 2) longCell else "val_$idx"
+        } + " |"
+
+        val dumpOutput = listOf(
+            "Database: wide_db",
+            "Table: wide_tbl",
+            "[1 entry]",
+            border,
+            headerRow,
+            border,
+            dataRow,
+            border,
+        )
+
+        val parsed = SqlmapGuidedExplorerParser.parse(dumpOutput)
+        val dump = parsed.dumpTable
+        assertNotNull(dump)
+        assertEquals(SqlmapGuidedExplorerParser.MAX_DUMP_COLUMNS, dump!!.headers.size)
+        assertEquals(1, dump.rows.size)
+        assertEquals(SqlmapGuidedExplorerParser.MAX_DUMP_COLUMNS, dump.rows[0].size)
+        assertTrue(dump.truncated)
+        assertTrue(
+            "Every header must be capped to MAX_CELL_CHARS",
+            dump.headers.all { it.length <= SqlmapGuidedExplorerParser.MAX_CELL_CHARS },
+        )
+        assertEquals(SqlmapGuidedExplorerParser.MAX_CELL_CHARS, dump.headers[0].length)
+        assertTrue(
+            "Every dump cell must be capped to MAX_CELL_CHARS",
+            dump.rows[0].all { it.length <= SqlmapGuidedExplorerParser.MAX_CELL_CHARS },
+        )
+        assertEquals(SqlmapGuidedExplorerParser.MAX_CELL_CHARS, dump.rows[0][1].length)
+
+        // Verify oversized SqlmapColumn.type is also capped to MAX_CELL_CHARS.
+        val longType = "enum(" + "'v',".repeat(200) + "'end')"
+        val colsOut = listOf(
+            "Database: wide_db",
+            "Table: wide_tbl",
+            "[1 column]",
+            "+------+------+",
+            "| Column | Type |",
+            "+------+------+",
+            "| status | $longType |",
+            "+------+------+",
+        )
+        val parsedCols = SqlmapGuidedExplorerParser.parse(colsOut)
+        val cols = parsedCols.columnsByTable[SqlmapGuidedExplorerParser.tableKey("wide_db", "wide_tbl")]
+        assertNotNull(cols)
+        assertEquals(1, cols!!.size)
+        assertEquals(SqlmapGuidedExplorerParser.MAX_CELL_CHARS, cols[0].type.length)
     }
 
     @Test
