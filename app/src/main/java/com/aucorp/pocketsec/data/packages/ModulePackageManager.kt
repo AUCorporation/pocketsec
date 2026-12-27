@@ -49,6 +49,7 @@ class ModulePackageManager(
     private val deviceAbi: String,
     private val extractor: SafeTarExtractor = SafeTarExtractor,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val onBeforeUninstall: (suspend (ToolManifest) -> Unit)? = null,
 ) {
 
     /**
@@ -84,11 +85,13 @@ class ModulePackageManager(
     }
 
     /**
-     * Uninstalls [manifest] and removes its persisted [InstalledModuleRecord].
+     * Uninstalls [manifest] with shared-package protection and post-uninstall verification,
+     * removing its persisted [InstalledModuleRecord] strictly after verified removal succeeds.
      */
     suspend fun uninstall(
         manifest: ToolManifest,
         executionMode: ExecutionMode = executionBackend.mode,
+        installedManifestsById: Map<String, ToolManifest> = emptyMap(),
     ) {
         validateModuleId(manifest.id)
         if (manifest.installSource != InstallSource.WORDLIST_PACK && manifest.moduleType != ModuleType.RESOURCE) {
@@ -97,12 +100,28 @@ class ModulePackageManager(
             manifest.binary?.let(::validateBinaryName)
         }
 
+        onBeforeUninstall?.invoke(manifest)
+
+        val existingRecord = installedStore.get(manifest.id)
+        val installedIds = installedStore.getAll().keys
+        val binaryShared = isBinarySharedByOtherInstalled(
+            manifest = manifest,
+            installedModuleIds = installedIds,
+            manifestsById = installedManifestsById,
+        )
+
         when (manifest.installSource) {
-            InstallSource.ALPINE_APK -> uninstallAlpineApk(manifest, executionMode)
-            InstallSource.STATIC_BINARY -> uninstallStaticBinary(manifest)
-            InstallSource.PYTHON_PIP -> uninstallPythonPip(manifest, executionMode)
-            InstallSource.PYTHON_DATASET -> uninstallPythonDataset(manifest)
-            InstallSource.WORDLIST_PACK -> uninstallWordlistPack(manifest)
+            InstallSource.ALPINE_APK -> uninstallAlpineApk(
+                manifest = manifest,
+                executionMode = executionMode,
+                installedIds = installedIds,
+                installedManifestsById = installedManifestsById,
+                binaryShared = binaryShared,
+            )
+            InstallSource.STATIC_BINARY -> uninstallStaticBinary(manifest, existingRecord, binaryShared)
+            InstallSource.PYTHON_PIP -> uninstallPythonPip(manifest, executionMode, binaryShared)
+            InstallSource.PYTHON_DATASET -> uninstallPythonDataset(manifest, existingRecord, binaryShared)
+            InstallSource.WORDLIST_PACK -> uninstallWordlistPack(manifest, existingRecord)
         }
         installedStore.remove(manifest.id)
     }
@@ -273,22 +292,101 @@ class ModulePackageManager(
     private suspend fun uninstallAlpineApk(
         manifest: ToolManifest,
         executionMode: ExecutionMode,
+        installedIds: Set<String>,
+        installedManifestsById: Map<String, ToolManifest>,
+        binaryShared: Boolean,
     ) {
-        val apkDb = StorageUsageCalculator.parseApkInstalledDb(rootfsDir)
-        val packagesToRemove = if (apkDb.isNotEmpty()) {
-            manifest.packages.filter { it in apkDb }
-        } else {
-            manifest.packages
-        }
-        if (packagesToRemove.isEmpty()) {
-            cleanupRuntimeCaches()
-            return
-        }
-        val command = buildApkUninstallCommand(packagesToRemove)
+        val exclusivePackages = computeExclusiveApkPackages(
+            manifest = manifest,
+            installedModuleIds = installedIds,
+            manifestsById = installedManifestsById,
+        )
+
         try {
-            runInRootfsChecked(command, executionMode, "apk uninstall for '${manifest.id}'")
+            val apkDb = StorageUsageCalculator.parseApkInstalledDb(rootfsDir)
+            val packagesToRemove = if (apkDb.isNotEmpty()) {
+                exclusivePackages.filter { it in apkDb }
+            } else {
+                exclusivePackages
+            }
+
+            if (packagesToRemove.isNotEmpty()) {
+                val command = buildApkUninstallCommand(packagesToRemove)
+                runInRootfsChecked(command, executionMode, "apk uninstall for '${manifest.id}'")
+
+                // Post-uninstall verification: prevent ghost uninstalls where apk exits 0 yet files survive.
+                val postApkDb = StorageUsageCalculator.parseApkInstalledDb(rootfsDir)
+                if (postApkDb.isNotEmpty()) {
+                    val remaining = packagesToRemove.filter { it in postApkDb }
+                    if (remaining.isNotEmpty()) {
+                        throw PackageOperationException(
+                            "Failed to uninstall '${manifest.id}': package(s) [${remaining.joinToString()}] " +
+                                "still present in Alpine APK database after 'apk del --no-network'."
+                        )
+                    }
+                }
+
+                val binary = manifest.binary
+                if (binary != null && !binaryShared && discoverInstalledBinaryPaths(binary).isNotEmpty()) {
+                    throw PackageOperationException(
+                        "Failed to uninstall '${manifest.id}': binary '$binary' still exists inside " +
+                            "Alpine rootfs after 'apk del --no-network'."
+                    )
+                }
+            } else {
+                // Package already absent from apkDb (e.g., partial prior state) or all packages shared.
+                val binary = manifest.binary
+                if (binary != null && !binaryShared && exclusivePackages.isNotEmpty()) {
+                    cleanupOrVerifyStrayExclusiveBinary(
+                        moduleId = manifest.id,
+                        binary = binary,
+                        apkDb = apkDb,
+                    )
+                }
+            }
         } finally {
             cleanupRuntimeCaches()
+        }
+    }
+
+    private fun cleanupOrVerifyStrayExclusiveBinary(
+        moduleId: String,
+        binary: String,
+        apkDb: Map<String, ApkPackageEntry>,
+    ) {
+        val ownedPaths = HashSet<String>()
+        for (entry in apkDb.values) {
+            ownedPaths.addAll(entry.filePaths)
+        }
+
+        val candidateRelPaths = listOf(
+            "usr/local/bin/$binary",
+            "usr/bin/$binary",
+            "bin/$binary",
+        )
+        for (relPath in candidateRelPaths) {
+            val candidate = File(rootfsDir, relPath)
+            val resolved = StorageUsageCalculator.resolveConfinedRegularFile(
+                rootfsDir = rootfsDir,
+                candidate = candidate,
+                excludeBusybox = true,
+            ) ?: continue
+            if (relPath in ownedPaths) {
+                continue
+            }
+            val candPath = candidate.toPath()
+            if (!Files.isSymbolicLink(candPath) && Files.isRegularFile(candPath, LinkOption.NOFOLLOW_LINKS)) {
+                deleteConfinedFileOrSymlink(candidate)
+            } else if (Files.isSymbolicLink(candPath) && resolved.name != "busybox") {
+                // Remove unowned stray symlink inside rootfs without following target.
+                deleteConfinedFileOrSymlink(candidate)
+            }
+        }
+
+        if (discoverInstalledBinaryPaths(binary).isNotEmpty()) {
+            throw PackageOperationException(
+                "Failed to uninstall '$moduleId': binary '$binary' still exists inside Alpine rootfs."
+            )
         }
     }
 
@@ -310,10 +408,18 @@ class ModulePackageManager(
     private suspend fun uninstallPythonPip(
         manifest: ToolManifest,
         executionMode: ExecutionMode,
+        binaryShared: Boolean,
     ) {
         val command = buildPipUninstallCommand(manifest.packages)
         try {
             runInRootfsChecked(command, executionMode, "pip uninstall for '${manifest.id}'")
+            val binary = manifest.binary
+            if (binary != null && !binaryShared && discoverInstalledBinaryPaths(binary).isNotEmpty()) {
+                throw PackageOperationException(
+                    "Failed to uninstall '${manifest.id}': binary '$binary' still exists inside " +
+                        "Alpine rootfs after pip uninstall."
+                )
+            }
         } finally {
             cleanupRuntimeCaches()
         }
@@ -425,18 +531,22 @@ class ModulePackageManager(
         }
     }
 
-    private fun uninstallStaticBinary(manifest: ToolManifest) {
+    private fun uninstallStaticBinary(
+        manifest: ToolManifest,
+        existingRecord: InstalledModuleRecord?,
+        binaryShared: Boolean,
+    ) {
         val binaryName = requireValidBinaryName(manifest)
-        val binDir = resolveConfinedRootfsDir(LOCAL_BIN_REL_DIR)
-        if (binDir.isDirectory) {
-            val targetBinary = resolveConfinedFile(binDir, binaryName)
-            val targetPath = targetBinary.toPath()
-            if (!Files.isSymbolicLink(targetPath) && Files.isRegularFile(targetPath, LinkOption.NOFOLLOW_LINKS)) {
-                Files.deleteIfExists(targetPath)
+        if (!binaryShared) {
+            val binDir = resolveConfinedRootfsDir(LOCAL_BIN_REL_DIR)
+            if (binDir.isDirectory) {
+                val targetBinary = resolveConfinedFile(binDir, binaryName)
+                deleteConfinedFileOrSymlink(targetBinary)
             }
         }
         val licenseDir = resolveConfinedRootfsDir("$POCKETSEC_LICENSES_REL_DIR/${manifest.id}")
         AlpineBootstrapManager.deletePathSafely(licenseDir)
+        cleanupRecordedConfinedFiles(existingRecord, deleteDirectories = false)
     }
 
     private suspend fun installPythonDataset(
@@ -552,18 +662,24 @@ class ModulePackageManager(
         }
     }
 
-    private fun uninstallPythonDataset(manifest: ToolManifest) {
+    private fun uninstallPythonDataset(
+        manifest: ToolManifest,
+        existingRecord: InstalledModuleRecord?,
+        binaryShared: Boolean,
+    ) {
         val binaryName = requireValidBinaryName(manifest)
-        val binDir = resolveConfinedRootfsDir(LOCAL_BIN_REL_DIR)
-        if (binDir.isDirectory) {
-            val targetScript = resolveConfinedFile(binDir, binaryName)
-            val targetPath = targetScript.toPath()
-            if (!Files.isSymbolicLink(targetPath) && Files.isRegularFile(targetPath, LinkOption.NOFOLLOW_LINKS)) {
-                Files.deleteIfExists(targetPath)
+        if (!binaryShared) {
+            val binDir = resolveConfinedRootfsDir(LOCAL_BIN_REL_DIR)
+            if (binDir.isDirectory) {
+                val targetScript = resolveConfinedFile(binDir, binaryName)
+                deleteConfinedFileOrSymlink(targetScript)
             }
         }
         val dataDir = resolveConfinedRootfsDir("$POCKETSEC_DATA_REL_DIR/${manifest.id}")
         AlpineBootstrapManager.deletePathSafely(dataDir)
+        val licenseDir = resolveConfinedRootfsDir("$POCKETSEC_LICENSES_REL_DIR/${manifest.id}")
+        AlpineBootstrapManager.deletePathSafely(licenseDir)
+        cleanupRecordedConfinedFiles(existingRecord, deleteDirectories = false)
     }
 
     private suspend fun installWordlistPack(manifest: ToolManifest): List<String> {
@@ -670,11 +786,63 @@ class ModulePackageManager(
         }
     }
 
-    private fun uninstallWordlistPack(manifest: ToolManifest) {
+    private fun uninstallWordlistPack(
+        manifest: ToolManifest,
+        existingRecord: InstalledModuleRecord?,
+    ) {
         val wordlistsRoot = resolveConfinedRootfsDir(WORDLISTS_REL_DIR)
-        if (!wordlistsRoot.isDirectory) return
-        val targetDir = resolveConfinedFile(wordlistsRoot, manifest.id)
-        AlpineBootstrapManager.deletePathSafely(targetDir)
+        if (wordlistsRoot.isDirectory) {
+            val targetDir = resolveConfinedFile(wordlistsRoot, manifest.id)
+            AlpineBootstrapManager.deletePathSafely(targetDir)
+        }
+        cleanupRecordedConfinedFiles(existingRecord, deleteDirectories = true)
+    }
+
+    private fun deleteConfinedFileOrSymlink(file: File) {
+        val (_, target) = resolveConfinedLeafPath(file) ?: return
+        if (target.fileName?.toString() == "busybox") {
+            return
+        }
+        if (Files.isSymbolicLink(target) || Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+            Files.deleteIfExists(target)
+        }
+    }
+
+    private fun cleanupRecordedConfinedFiles(
+        record: InstalledModuleRecord?,
+        deleteDirectories: Boolean,
+    ) {
+        if (record == null) return
+        for (rawPath in record.installedPaths) {
+            val (canonicalRootfs, target) = runCatching { resolveConfinedLeafPath(File(rawPath)) }
+                .getOrNull() ?: continue
+            if (target.fileName?.toString() == "busybox") continue
+            if (Files.isSymbolicLink(target) || Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+                runCatching { Files.deleteIfExists(target) }
+            } else if (deleteDirectories && Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
+                val rel = canonicalRootfs.relativize(target).toString()
+                if (rel.startsWith("$WORDLISTS_REL_DIR/") || rel.startsWith("$POCKETSEC_DATA_REL_DIR/")) {
+                    AlpineBootstrapManager.deletePathSafely(target.toFile())
+                }
+            }
+        }
+    }
+
+    private fun resolveConfinedLeafPath(file: File): Pair<Path, Path>? {
+        val canonicalRootfs = runCatching { rootfsDir.toPath().toRealPath() }.getOrNull() ?: return null
+        val rawRoot = rootfsDir.toPath().toAbsolutePath().normalize()
+        val rawTarget = file.toPath().toAbsolutePath().normalize()
+        val relative = when {
+            rawTarget.startsWith(canonicalRootfs) -> canonicalRootfs.relativize(rawTarget)
+            rawTarget.startsWith(rawRoot) -> rawRoot.relativize(rawTarget)
+            else -> return null
+        }
+        val target = canonicalRootfs.resolve(relative).normalize()
+        if (!target.startsWith(canonicalRootfs) || target == canonicalRootfs) {
+            return null
+        }
+        ensureNoSymlinkAncestors(canonicalRootfs, target)
+        return canonicalRootfs to target
     }
 
     private suspend fun runInRootfsChecked(
@@ -1033,6 +1201,41 @@ class ModulePackageManager(
             return packages
         }
 
+        /**
+         * Returns the ordered, deduplicated subset of [manifest.packages] NOT explicitly declared
+         * by any other currently-installed module across all [InstallSource] types.
+         */
+        fun computeExclusiveApkPackages(
+            manifest: ToolManifest,
+            installedModuleIds: Set<String>,
+            manifestsById: Map<String, ToolManifest>,
+        ): List<String> {
+            val sharedByOtherInstalled = HashSet<String>()
+            for (otherId in installedModuleIds) {
+                if (otherId == manifest.id) continue
+                val otherManifest = manifestsById[otherId] ?: continue
+                sharedByOtherInstalled.addAll(otherManifest.packages)
+            }
+            val exclusive = LinkedHashSet<String>(manifest.packages.size)
+            for (pkg in manifest.packages) {
+                if (pkg !in sharedByOtherInstalled) {
+                    exclusive.add(pkg)
+                }
+            }
+            return exclusive.toList()
+        }
+
+        internal fun isBinarySharedByOtherInstalled(
+            manifest: ToolManifest,
+            installedModuleIds: Set<String>,
+            manifestsById: Map<String, ToolManifest>,
+        ): Boolean {
+            val binary = manifest.binary?.takeIf { it.isNotBlank() } ?: return false
+            return installedModuleIds.any { otherId ->
+                otherId != manifest.id && manifestsById[otherId]?.binary == binary
+            }
+        }
+
         fun buildApkInstallCommand(packages: List<String>): List<String> {
             val validated = validatePackageNames(packages)
             return listOf("apk", "add", "--no-cache", "--") + validated
@@ -1040,7 +1243,7 @@ class ModulePackageManager(
 
         fun buildApkUninstallCommand(packages: List<String>): List<String> {
             val validated = validatePackageNames(packages)
-            return listOf("apk", "del", "--") + validated
+            return listOf("apk", "del", "--no-network", "--") + validated
         }
 
         fun buildPipInstallCommand(packages: List<String>): List<String> {

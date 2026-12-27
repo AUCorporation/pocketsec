@@ -58,7 +58,7 @@ class ModulePackageManagerTest {
             ModulePackageManager.buildApkInstallCommand(listOf("nmap", "nmap-scripts")),
         )
         assertEquals(
-            listOf("apk", "del", "--", "nmap"),
+            listOf("apk", "del", "--no-network", "--", "nmap"),
             ModulePackageManager.buildApkUninstallCommand(listOf("nmap")),
         )
         assertEquals(
@@ -78,6 +78,12 @@ class ModulePackageManagerTest {
         // Flag injection attempts must be rejected before execution.
         assertThrows(IllegalArgumentException::class.java) {
             ModulePackageManager.buildApkInstallCommand(listOf("--allow-untrusted", "nmap"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ModulePackageManager.buildApkUninstallCommand(listOf("--allow-untrusted", "nmap"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ModulePackageManager.buildApkUninstallCommand(listOf("nmap; id"))
         }
         assertThrows(IllegalArgumentException::class.java) {
             ModulePackageManager.buildPipInstallCommand(listOf("--extra-index-url", "https://evil.example"))
@@ -1136,7 +1142,7 @@ class ModulePackageManagerTest {
             parameters = emptyList(),
         )
 
-        val backend = RecordingBackend()
+        val backend = RecordingBackend(onExecute = simulateApkDel(rootfsDir, apkDbFile))
         val store = InstalledModulesStore(storeFile)
         val manager = ModulePackageManager(
             rootfsDir = rootfsDir,
@@ -1186,11 +1192,25 @@ class ModulePackageManagerTest {
 
         // 3. Partial v0.2.0 uninstall only removes currently-installed nikto package (never fails on missing perl-net-ssleay).
         manager.uninstall(niktoManifest)
-        assertEquals(listOf("apk", "del", "--", "nikto"), backend.executedCommands.last())
+        assertEquals(listOf("apk", "del", "--no-network", "--", "nikto"), backend.executedCommands.last())
 
         // 4. Once both nikto and perl-net-ssleay exist in apkDb, reconcile keeps nikto and full uninstall removes both without touching perl/exiftool.
-        apkDbFile.appendText(
-            "\n" + """
+        apkDbFile.writeText(
+            """
+            P:perl
+            F:usr/bin
+            R:perl
+
+            P:exiftool
+            D:perl
+            F:usr/bin
+            R:exiftool
+
+            P:nikto
+            D:perl
+            F:usr/bin
+            R:nikto.pl
+
             P:perl-net-ssleay
             D:perl
             F:usr/lib/perl5/vendor_perl/Net
@@ -1204,8 +1224,8 @@ class ModulePackageManagerTest {
         )
         assertTrue(manager.isInstalled("nikto"))
 
-        manager.uninstall(niktoManifest)
-        assertEquals(listOf("apk", "del", "--", "nikto", "perl-net-ssleay"), backend.executedCommands.last())
+        manager.uninstall(niktoManifest, installedManifestsById = mapOf("nikto" to niktoManifest, "exiftool" to exiftoolManifest))
+        assertEquals(listOf("apk", "del", "--no-network", "--", "nikto", "perl-net-ssleay"), backend.executedCommands.last())
         assertFalse(manager.isInstalled("nikto"))
         assertTrue("Shared perl must remain untouched", perlBin.isFile)
         assertTrue("ExifTool must remain installed after nikto uninstall", manager.isInstalled("exiftool") && exiftoolBin.isFile)
@@ -1314,6 +1334,319 @@ class ModulePackageManagerTest {
         )
     }
 
+    @Test
+    fun apkUninstallVerifiesRealRemovalAndRejectsGhostUninstalls(): Unit = runTest {
+        val rootfsDir = tempFolder.newFolder("rootfs-nmap-uninstall")
+        val cacheDir = tempFolder.newFolder("cache-nmap-uninstall")
+        val storeFile = File(tempFolder.root, "installed_nmap_uninstall.json")
+
+        val nmapManifest = ToolManifest(
+            id = "nmap",
+            name = "Nmap",
+            category = ModuleCategory.NETWORK,
+            binary = "nmap",
+            installSource = InstallSource.ALPINE_APK,
+            packages = listOf("nmap", "nmap-scripts"),
+            estimatedSizeMb = 6.5,
+            guidePath = "guides/nmap.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+
+        val apkDbFile = File(rootfsDir, "lib/apk/db/installed").apply { parentFile?.mkdirs() }
+        val nmapBin = File(rootfsDir, "usr/bin/nmap").apply { parentFile?.mkdirs() }
+        val nmapDbContent = """
+            P:busybox
+            F:bin
+            R:busybox
+
+            P:nmap
+            F:usr/bin
+            R:nmap
+
+            P:nmap-scripts
+            F:usr/share/nmap
+            R:script.nse
+        """.trimIndent() + "\n"
+
+        val store = InstalledModulesStore(storeFile)
+
+        // Case 1: Ghost uninstall where apk del returns 0 YET packages remain in lib/apk/db/installed.
+        apkDbFile.writeText(nmapDbContent, Charsets.UTF_8)
+        nmapBin.writeBytes(ByteArray(2_048) { 0x7F })
+        store.put(InstalledModuleRecord("nmap", InstallSource.ALPINE_APK, listOf(nmapBin.absolutePath), 1L))
+
+        val ghostManager = ModulePackageManager(
+            rootfsDir = rootfsDir,
+            cacheDir = cacheDir,
+            executionBackend = RecordingBackend(), // Returns exit 0 without deleting anything!
+            downloader = FakeDownloader(emptyMap()),
+            installedStore = store,
+            deviceAbi = "arm64-v8a",
+        )
+
+        var ghostErr: PackageOperationException? = null
+        try {
+            ghostManager.uninstall(nmapManifest, installedManifestsById = mapOf("nmap" to nmapManifest))
+        } catch (e: PackageOperationException) {
+            ghostErr = e
+        }
+        assertTrue("Ghost uninstall must throw PackageOperationException", ghostErr != null)
+        assertTrue(ghostErr!!.message!!.contains("still present in Alpine APK database"))
+        assertTrue("Installed store record must be preserved on ghost uninstall", ghostManager.isInstalled("nmap"))
+
+        // Case 2: Ghost binary where apk del removes DB entries and returns 0, YET /usr/bin/nmap survives.
+        val dbOnlyBackend = RecordingBackend(
+            onExecute = { cmd ->
+                if (cmd.take(2) == listOf("apk", "del")) {
+                    apkDbFile.writeText("P:busybox\nF:bin\nR:busybox\n", Charsets.UTF_8)
+                }
+            }
+        )
+        val ghostBinManager = ModulePackageManager(
+            rootfsDir = rootfsDir,
+            cacheDir = cacheDir,
+            executionBackend = dbOnlyBackend,
+            downloader = FakeDownloader(emptyMap()),
+            installedStore = store,
+            deviceAbi = "arm64-v8a",
+        )
+
+        var ghostBinErr: PackageOperationException? = null
+        try {
+            ghostBinManager.uninstall(nmapManifest, installedManifestsById = mapOf("nmap" to nmapManifest))
+        } catch (e: PackageOperationException) {
+            ghostBinErr = e
+        }
+        assertTrue("Surviving binary after apk del must throw PackageOperationException", ghostBinErr != null)
+        assertTrue(ghostBinErr!!.message!!.contains("binary 'nmap' still exists"))
+        assertTrue("Installed store record must be preserved when binary survives", ghostBinManager.isInstalled("nmap"))
+
+        // Case 3: Genuine uninstall removes DB entries AND /usr/bin/nmap -> succeeds and removes store record.
+        apkDbFile.writeText(nmapDbContent, Charsets.UTF_8)
+        nmapBin.writeBytes(ByteArray(2_048) { 0x7F })
+        val realBackend = RecordingBackend(onExecute = simulateApkDel(rootfsDir, apkDbFile))
+        var beforeCallbackModuleId: String? = null
+        val realManager = ModulePackageManager(
+            rootfsDir = rootfsDir,
+            cacheDir = cacheDir,
+            executionBackend = realBackend,
+            downloader = FakeDownloader(emptyMap()),
+            installedStore = store,
+            deviceAbi = "arm64-v8a",
+            onBeforeUninstall = { beforeCallbackModuleId = it.id },
+        )
+
+        realManager.uninstall(nmapManifest, installedManifestsById = mapOf("nmap" to nmapManifest))
+        assertEquals("nmap", beforeCallbackModuleId)
+        assertEquals(
+            listOf("apk", "del", "--no-network", "--", "nmap", "nmap-scripts"),
+            realBackend.executedCommands.last(),
+        )
+        assertFalse(nmapBin.exists())
+        assertFalse(realManager.isInstalled("nmap"))
+        assertEquals(0L, realManager.calculateModuleDiskUsageBytes("nmap"))
+    }
+
+    @Test
+    fun apkUninstallProtectsSharedPackagesAcrossAllInstalledModules(): Unit = runTest {
+        val rootfsDir = tempFolder.newFolder("rootfs-shared-pkg")
+        val cacheDir = tempFolder.newFolder("cache-shared-pkg")
+        val storeFile = File(tempFolder.root, "installed_shared_pkg.json")
+
+        val niktoManifest = ToolManifest(
+            id = "nikto",
+            name = "Nikto",
+            category = ModuleCategory.WEB,
+            binary = "nikto.pl",
+            installSource = InstallSource.ALPINE_APK,
+            packages = listOf("nikto", "perl", "perl-net-ssleay"),
+            estimatedSizeMb = 20.0,
+            guidePath = "guides/nikto.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+        val exiftoolManifest = ToolManifest(
+            id = "exiftool",
+            name = "ExifTool",
+            category = ModuleCategory.FORENSICS,
+            binary = "exiftool",
+            installSource = InstallSource.ALPINE_APK,
+            packages = listOf("exiftool", "perl"),
+            estimatedSizeMb = 5.0,
+            guidePath = "guides/exiftool.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+        val manifestsById = mapOf("nikto" to niktoManifest, "exiftool" to exiftoolManifest)
+
+        assertEquals(
+            listOf("nikto", "perl-net-ssleay"),
+            ModulePackageManager.computeExclusiveApkPackages(
+                manifest = niktoManifest,
+                installedModuleIds = setOf("nikto", "exiftool"),
+                manifestsById = manifestsById,
+            ),
+        )
+
+        val apkDbFile = File(rootfsDir, "lib/apk/db/installed").apply {
+            parentFile?.mkdirs()
+            writeText(
+                """
+                P:perl
+                F:usr/bin
+                R:perl
+
+                P:exiftool
+                F:usr/bin
+                R:exiftool
+
+                P:nikto
+                F:usr/bin
+                R:nikto.pl
+
+                P:perl-net-ssleay
+                F:usr/lib
+                R:ssleay.pm
+                """.trimIndent() + "\n",
+                Charsets.UTF_8,
+            )
+        }
+        val perlBin = File(rootfsDir, "usr/bin/perl").apply { parentFile?.mkdirs(); writeBytes(ByteArray(512)) }
+        val niktoBin = File(rootfsDir, "usr/bin/nikto.pl").apply { parentFile?.mkdirs(); writeBytes(ByteArray(512)) }
+
+        val store = InstalledModulesStore(storeFile).apply {
+            put(InstalledModuleRecord("nikto", InstallSource.ALPINE_APK, listOf(niktoBin.absolutePath), 1L))
+            put(InstalledModuleRecord("exiftool", InstallSource.ALPINE_APK, emptyList(), 2L))
+        }
+        val backend = RecordingBackend(onExecute = simulateApkDel(rootfsDir, apkDbFile))
+        val manager = ModulePackageManager(
+            rootfsDir = rootfsDir,
+            cacheDir = cacheDir,
+            executionBackend = backend,
+            downloader = FakeDownloader(emptyMap()),
+            installedStore = store,
+            deviceAbi = "arm64-v8a",
+        )
+
+        manager.uninstall(niktoManifest, installedManifestsById = manifestsById)
+        assertEquals(
+            listOf("apk", "del", "--no-network", "--", "nikto", "perl-net-ssleay"),
+            backend.executedCommands.last(),
+        )
+        assertFalse("Shared 'perl' must never be passed to apk del", "perl" in backend.executedCommands.last())
+        assertTrue("Shared perl binary must remain intact", perlBin.isFile)
+        assertFalse(niktoBin.exists())
+        assertFalse(manager.isInstalled("nikto"))
+        assertTrue(manager.isInstalled("exiftool"))
+    }
+
+    @Test
+    fun apkUninstallFailurePreservesRecordAndPartialStateCleansStrayUnownedBinary(): Unit = runTest {
+        val rootfsDir = tempFolder.newFolder("rootfs-partial-uninstall")
+        val cacheDir = tempFolder.newFolder("cache-partial-uninstall")
+        val storeFile = File(tempFolder.root, "installed_partial_uninstall.json")
+
+        val nmapManifest = ToolManifest(
+            id = "nmap",
+            name = "Nmap",
+            category = ModuleCategory.NETWORK,
+            binary = "nmap",
+            installSource = InstallSource.ALPINE_APK,
+            packages = listOf("nmap"),
+            estimatedSizeMb = 6.5,
+            guidePath = "guides/nmap.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+
+        val apkDbFile = File(rootfsDir, "lib/apk/db/installed").apply {
+            parentFile?.mkdirs()
+            writeText("P:nmap\nF:usr/bin\nR:nmap\n", Charsets.UTF_8)
+        }
+        val busyboxBin = File(rootfsDir, "bin/busybox").apply { parentFile?.mkdirs(); writeBytes(ByteArray(1_024)) }
+        val nmapBin = File(rootfsDir, "usr/bin/nmap").apply { parentFile?.mkdirs(); writeBytes(ByteArray(2_048)) }
+
+        val store = InstalledModulesStore(storeFile).apply {
+            put(InstalledModuleRecord("nmap", InstallSource.ALPINE_APK, listOf(nmapBin.absolutePath), 1L))
+        }
+
+        // 1. Non-zero exit (139 = SIGSEGV) throws diagnostic PackageOperationException and keeps store record.
+        val failingBackend = object : ExecutionBackend {
+            override val mode: ExecutionMode = ExecutionMode.PROOT
+            override fun isAvailable(): Boolean = true
+            override fun buildInvocation(command: List<String>, config: ExecutionConfig): ProcessInvocation =
+                ProcessInvocation(command)
+            override fun execute(
+                command: List<String>,
+                config: ExecutionConfig,
+                logStore: RingBufferLogStore?,
+            ): Flow<ExecutionEvent> = flowOf(ExecutionEvent.Exited(139))
+            override fun cancelAll() = Unit
+        }
+        val failingManager = ModulePackageManager(
+            rootfsDir = rootfsDir,
+            cacheDir = cacheDir,
+            executionBackend = failingBackend,
+            downloader = FakeDownloader(emptyMap()),
+            installedStore = store,
+            deviceAbi = "arm64-v8a",
+        )
+
+        var err: PackageOperationException? = null
+        try {
+            failingManager.uninstall(nmapManifest)
+        } catch (e: PackageOperationException) {
+            err = e
+        }
+        assertTrue(err != null && err.message!!.contains("SIGSEGV"))
+        assertTrue("Failed apk del must preserve installed record", failingManager.isInstalled("nmap"))
+
+        // 2. Partial/idempotent state: apkDb no longer lists nmap, yet unowned stray /usr/bin/nmap exists.
+        apkDbFile.writeText("P:busybox\nF:bin\nR:busybox\n", Charsets.UTF_8)
+        val backend = RecordingBackend()
+        val idempotentManager = ModulePackageManager(
+            rootfsDir = rootfsDir,
+            cacheDir = cacheDir,
+            executionBackend = backend,
+            downloader = FakeDownloader(emptyMap()),
+            installedStore = store,
+            deviceAbi = "arm64-v8a",
+        )
+
+        idempotentManager.uninstall(nmapManifest, installedManifestsById = mapOf("nmap" to nmapManifest))
+        assertTrue("No apk del needed when package already absent from apkDb", backend.executedCommands.isEmpty())
+        assertFalse("Unowned stray /usr/bin/nmap must be deleted", nmapBin.exists())
+        assertTrue("BusyBox must never be touched", busyboxBin.isFile)
+        assertFalse("Stale store record must be removed after cleanup", idempotentManager.isInstalled("nmap"))
+    }
+
+    private fun simulateApkDel(rootfsDir: File, apkDbFile: File): (List<String>) -> Unit = { cmd ->
+        if (cmd.size >= 4 && cmd[0] == "apk" && cmd[1] == "del") {
+            val sepIdx = cmd.indexOf("--")
+            val toRemove = if (sepIdx >= 0) cmd.drop(sepIdx + 1).toSet() else emptySet()
+            if (apkDbFile.isFile && toRemove.isNotEmpty()) {
+                val parsed = StorageUsageCalculator.parseApkInstalledDb(rootfsDir)
+                for (pkg in toRemove) {
+                    val entry = parsed[pkg] ?: continue
+                    for (relPath in entry.filePaths) {
+                        val file = File(rootfsDir, relPath)
+                        if (file.isFile) {
+                            file.delete()
+                        }
+                    }
+                }
+                val rawStanzas = apkDbFile.readText(Charsets.UTF_8).split("\n\n")
+                val kept = rawStanzas.filter { stanza ->
+                    val pkgLine = stanza.lineSequence().firstOrNull { it.startsWith("P:") }
+                    val pkgName = pkgLine?.removePrefix("P:")?.trim()
+                    pkgName == null || pkgName !in toRemove
+                }
+                apkDbFile.writeText(kept.joinToString("\n\n").trimEnd() + "\n", Charsets.UTF_8)
+            }
+        }
+    }
+
     private fun buildZipArchive(entries: Map<String, ByteArray>): ByteArray {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->
@@ -1326,7 +1659,9 @@ class ModulePackageManagerTest {
         return out.toByteArray()
     }
 
-    private class RecordingBackend : ExecutionBackend {
+    private class RecordingBackend(
+        private val onExecute: ((List<String>) -> Unit)? = null,
+    ) : ExecutionBackend {
         val executedCommands = mutableListOf<List<String>>()
         override val mode: ExecutionMode = ExecutionMode.PROOT
         override fun isAvailable(): Boolean = true
@@ -1340,6 +1675,7 @@ class ModulePackageManagerTest {
             logStore: RingBufferLogStore?,
         ): Flow<ExecutionEvent> {
             executedCommands.add(command)
+            onExecute?.invoke(command)
             return flowOf(ExecutionEvent.Exited(0))
         }
 

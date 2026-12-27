@@ -73,6 +73,7 @@ class InteractiveToolSessionManager(
     private val maxLineChars: Int = ProcessRunner.DEFAULT_MAX_LINE_CHARS,
     private val terminateGraceMs: Long = DEFAULT_TERMINATE_GRACE_MS,
     private val netcatQuietReadyDelayMs: Long = DEFAULT_NETCAT_QUIET_READY_DELAY_MS,
+    private val installedChecker: (String) -> Boolean = { true },
     private val onArchiveSaved: (() -> Unit)? = null,
 ) {
     init {
@@ -137,6 +138,7 @@ class InteractiveToolSessionManager(
         workingDirectory: String = ExecutionConfig.DEFAULT_WORKING_DIRECTORY,
     ) {
         require(argv.isNotEmpty()) { "argv must not be empty." }
+        ToolExecutionGuard.requireInstalled(manifest, installedChecker)
         scope.launch(ioDispatcher) {
             preemptActiveSession()
             sessionMutex.withLock {
@@ -348,8 +350,37 @@ class InteractiveToolSessionManager(
         }
     }
 
+    /**
+     * Terminates the active interactive PTY session only if it belongs to [toolId].
+     * Sessions belonging to unrelated tools are left untouched.
+     */
+    suspend fun terminateIfMatching(toolId: String) = withContext(ioDispatcher) {
+        val snapshot = activeSession
+        val matchesSnapshot = (snapshot != null && snapshot.toolId == toolId) ||
+            (_state.value.isRunning && _state.value.toolId == toolId)
+        if (!matchesSnapshot) return@withContext
+        if (snapshot != null && snapshot.toolId == toolId) {
+            preemptSession(snapshot)
+        }
+        sessionMutex.withLock {
+            val lockedSession = activeSession
+            val matchesLocked = (lockedSession != null && lockedSession.toolId == toolId) ||
+                (_state.value.isRunning && _state.value.toolId == toolId)
+            if (matchesLocked) {
+                if (lockedSession != null) {
+                    preemptSession(lockedSession)
+                }
+                stopLocked()
+            }
+        }
+    }
+
     private fun preemptActiveSession() {
         val session = activeSession ?: return
+        preemptSession(session)
+    }
+
+    private fun preemptSession(session: ActiveSession) {
         session.stopRequested.set(true)
         runCatching { session.handle.signalProcessGroup(PtyProcessBridge.SIGTERM) }
         runCatching { session.handle.closeMaster() }

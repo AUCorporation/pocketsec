@@ -217,8 +217,14 @@ class AppContainer(appContext: Context) {
         rootfsDir = rootfsDir,
         outputArchiver = outputArchiver,
         ptyBridge = NativePtyBridge,
+        installedChecker = { installedModulesStore.isInstalled(it) },
         onArchiveSaved = { refreshLogsAndStorage() },
     )
+
+    /**
+     * Defense-in-depth runtime installation check for standard, guided, and interactive runs.
+     */
+    fun isModuleInstalled(moduleId: String): Boolean = modulePackageManager.isInstalled(moduleId)
 
     private val _bootstrapState = MutableStateFlow<BootstrapState>(BootstrapState.Idle)
     val bootstrapState: StateFlow<BootstrapState> = _bootstrapState.asStateFlow()
@@ -571,6 +577,8 @@ class AppContainer(appContext: Context) {
 
     /**
      * Uninstalls [manifest] in [appScope], serialized under [runtimeOperationMutex].
+     * Terminates any active session for [manifest] first and preserves shared APK packages
+     * required by other installed modules.
      */
     fun uninstallModule(manifest: ToolManifest) {
         if (!markModuleBusy(manifest.id)) return
@@ -578,7 +586,12 @@ class AppContainer(appContext: Context) {
         appScope.launch {
             try {
                 runtimeOperationMutex.withLock {
-                    modulePackageManager.uninstall(manifest)
+                    interactiveToolSessionManager.terminateIfMatching(manifest.id)
+                    processRunner.cancelAll()
+                    modulePackageManager.uninstall(
+                        manifest = manifest,
+                        installedManifestsById = loadManifestsById(),
+                    )
                     _installedModuleIds.value = installedModulesStore.getAll().keys
                     workspaceFileRepository.refreshWordlists()
                     refreshLogsAndStorageSnapshotLocked()
@@ -592,6 +605,9 @@ class AppContainer(appContext: Context) {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
+                _installedModuleIds.value = runCatching { installedModulesStore.getAll().keys }
+                    .getOrDefault(_installedModuleIds.value)
+                refreshLogsAndStorageSnapshotLocked()
                 _operationMessages.tryEmit(
                     RuntimeOperationEvent(
                         type = RuntimeOperationEventType.MODULE_UNINSTALL_FAILED,
