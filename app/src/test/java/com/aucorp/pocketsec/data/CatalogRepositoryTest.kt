@@ -169,7 +169,7 @@ class CatalogRepositoryTest {
         )
 
         // Verify execution_mode & explorer_mode across all 22 modules:
-        // ssh is strictly INTERACTIVE; netcat and radare2 are HYBRID (compatible with STANDARD before catalog switch);
+        // ssh is strictly INTERACTIVE; netcat and radare2 are strictly HYBRID;
         // all other 19 modules are strictly STANDARD; all 22 modules default to ExplorerMode.NONE.
         val sshManifest = loadedById.getValue("ssh")
         assertEquals(
@@ -178,9 +178,10 @@ class CatalogRepositoryTest {
             sshManifest.executionMode,
         )
         assertTrue("Expected ssh to be interactive-capable", sshManifest.isInteractiveCapable)
+        assertFalse("Expected ssh not to be hybrid", sshManifest.isHybridInteractive)
         assertEquals(ExplorerMode.NONE, sshManifest.explorerMode)
 
-        val hybridCandidateIds = setOf("netcat", "radare2")
+        val hybridIds = setOf("netcat", "radare2")
         for ((id, manifest) in loadedById) {
             assertEquals(
                 "Expected '$id' manifest to use ExplorerMode.NONE",
@@ -189,20 +190,14 @@ class CatalogRepositoryTest {
             )
             when (id) {
                 "ssh" -> Unit
-                in hybridCandidateIds -> {
-                    assertTrue(
-                        "Expected '$id' manifest to use STANDARD or HYBRID execution_mode (got ${manifest.executionMode})",
-                        manifest.executionMode == ToolExecutionMode.HYBRID ||
-                            manifest.executionMode == ToolExecutionMode.STANDARD,
-                    )
+                in hybridIds -> {
                     assertEquals(
-                        manifest.executionMode == ToolExecutionMode.HYBRID,
-                        manifest.isInteractiveCapable,
+                        "Expected '$id' manifest to use hybrid execution_mode",
+                        ToolExecutionMode.HYBRID,
+                        manifest.executionMode,
                     )
-                    assertEquals(
-                        manifest.executionMode == ToolExecutionMode.HYBRID,
-                        manifest.isHybridInteractive,
-                    )
+                    assertTrue("Expected '$id' to be interactive-capable", manifest.isInteractiveCapable)
+                    assertTrue("Expected '$id' to be hybrid-interactive", manifest.isHybridInteractive)
                 }
                 else -> {
                     assertEquals(
@@ -214,9 +209,18 @@ class CatalogRepositoryTest {
                         "Expected '$id' manifest not to be interactive-capable",
                         manifest.isInteractiveCapable,
                     )
+                    assertFalse(
+                        "Expected '$id' manifest not to be hybrid-interactive",
+                        manifest.isHybridInteractive,
+                    )
                 }
             }
         }
+        assertEquals(
+            "Expected interactive-capable catalog modules to be strictly ssh, netcat, and radare2",
+            setOf("ssh", "netcat", "radare2"),
+            loadedById.values.filter { it.isInteractiveCapable }.map { it.id }.toSet(),
+        )
     }
 
     @Test

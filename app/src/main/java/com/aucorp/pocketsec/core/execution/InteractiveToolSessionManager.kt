@@ -83,11 +83,13 @@ class InteractiveToolSessionManager(
     }
 
     private class ActiveSession(
+        val sessionId: Long,
         val handle: PtyProcessHandle,
         val toolId: String,
         val writeLock: Any = Any(),
         val readinessLock: Any = Any(),
         var readinessAssessment: ReadinessAssessment = TerminalReadinessEvaluator.initialForStart(),
+        val streamEnded: AtomicBoolean = AtomicBoolean(false),
         val stopRequested: AtomicBoolean = AtomicBoolean(false),
         val terminationStarted: AtomicBoolean = AtomicBoolean(false),
         val reaped: AtomicBoolean = AtomicBoolean(false),
@@ -424,6 +426,7 @@ class InteractiveToolSessionManager(
                         cols = currentCols,
                     )
                     val session = ActiveSession(
+                        sessionId = newSessionId,
                         handle = handle,
                         toolId = manifest.id,
                     )
@@ -483,6 +486,7 @@ class InteractiveToolSessionManager(
 
                     try {
                         readPtyStream(session)
+                        session.streamEnded.set(true)
                         quietReadyJob?.cancel()
 
                         if (!session.stopRequested.get()) {
@@ -747,10 +751,10 @@ class InteractiveToolSessionManager(
     }
 
     private fun refreshEchoState(session: ActiveSession) {
-        if (session.stopRequested.get() || activeSession !== session) return
+        if (session.stopRequested.get() || session.streamEnded.get() || activeSession !== session) return
         val echoDisabled = runCatching { session.handle.isEchoDisabled() }.getOrDefault(false)
         val updatedReadiness = synchronized(session.readinessLock) {
-            if (session.stopRequested.get() || session.reaped.get() || activeSession !== session) {
+            if (session.stopRequested.get() || session.streamEnded.get() || session.reaped.get() || activeSession !== session) {
                 return
             }
             session.readinessAssessment = TerminalReadinessEvaluator.onEchoStateChanged(
@@ -763,7 +767,12 @@ class InteractiveToolSessionManager(
         }
         if (_state.value.isEchoDisabled != echoDisabled || _state.value.readiness != updatedReadiness) {
             _state.update { current ->
-                if (!current.isRunning || activeSession !== session) {
+                if (!current.isRunning ||
+                    current.sessionId != session.sessionId ||
+                    session.stopRequested.get() ||
+                    session.streamEnded.get() ||
+                    activeSession !== session
+                ) {
                     current
                 } else {
                     current.copy(
@@ -776,11 +785,11 @@ class InteractiveToolSessionManager(
     }
 
     private fun evaluateOutputReadiness(session: ActiveSession, line: String) {
-        if (session.stopRequested.get() || activeSession !== session) return
+        if (session.stopRequested.get() || session.streamEnded.get() || activeSession !== session) return
         val echoDisabled = _state.value.isEchoDisabled ||
             runCatching { session.handle.isEchoDisabled() }.getOrDefault(false)
         val updatedReadiness = synchronized(session.readinessLock) {
-            if (session.stopRequested.get() || session.reaped.get() || activeSession !== session) {
+            if (session.stopRequested.get() || session.streamEnded.get() || session.reaped.get() || activeSession !== session) {
                 return
             }
             session.readinessAssessment = TerminalReadinessEvaluator.onOutputLine(
@@ -794,7 +803,12 @@ class InteractiveToolSessionManager(
         }
         if (_state.value.readiness != updatedReadiness) {
             _state.update { current ->
-                if (!current.isRunning || activeSession !== session) {
+                if (!current.isRunning ||
+                    current.sessionId != session.sessionId ||
+                    session.stopRequested.get() ||
+                    session.streamEnded.get() ||
+                    activeSession !== session
+                ) {
                     current
                 } else {
                     current.copy(readiness = updatedReadiness)
@@ -804,11 +818,12 @@ class InteractiveToolSessionManager(
     }
 
     private fun evaluateQuietStability(session: ActiveSession) {
+        if (session.stopRequested.get() || session.streamEnded.get() || activeSession !== session) return
         val updatedReadiness = synchronized(session.readinessLock) {
-            if (session.stopRequested.get() || session.reaped.get() || activeSession !== session) {
+            if (session.stopRequested.get() || session.streamEnded.get() || session.reaped.get() || activeSession !== session) {
                 return
             }
-            if (!_state.value.isRunning) {
+            if (!_state.value.isRunning || _state.value.sessionId != session.sessionId) {
                 return
             }
             session.readinessAssessment = TerminalReadinessEvaluator.onQuietStabilityElapsed(
@@ -820,7 +835,12 @@ class InteractiveToolSessionManager(
         }
         if (_state.value.readiness != updatedReadiness) {
             _state.update { current ->
-                if (!current.isRunning || activeSession !== session) {
+                if (!current.isRunning ||
+                    current.sessionId != session.sessionId ||
+                    session.stopRequested.get() ||
+                    session.streamEnded.get() ||
+                    activeSession !== session
+                ) {
                     current
                 } else {
                     current.copy(readiness = updatedReadiness)

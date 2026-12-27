@@ -86,10 +86,13 @@ import com.aucorp.pocketsec.domain.model.FilePickerMode
 import com.aucorp.pocketsec.domain.model.ModuleType
 import com.aucorp.pocketsec.domain.model.OutputTip
 import com.aucorp.pocketsec.domain.model.OutputTipLevel
+import com.aucorp.pocketsec.domain.model.ResourceImpact
 import com.aucorp.pocketsec.domain.model.ToolExecutionMode
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.model.ToolParameter
+import com.aucorp.pocketsec.ui.components.HighImpactBadge
 import com.aucorp.pocketsec.ui.components.InteractiveBadge
+import com.aucorp.pocketsec.ui.components.RootBadge
 import com.aucorp.pocketsec.ui.form.CommandPreview
 import com.aucorp.pocketsec.ui.form.DynamicManifestForm
 import com.aucorp.pocketsec.ui.form.FormEffect
@@ -156,9 +159,18 @@ fun ToolDetailScreen(
     } else {
         remember { mutableStateOf(InteractiveSessionUiState()) }
     }
-    var interactiveToggleEnabled by rememberSaveable(manifest.id) { mutableStateOf(false) }
+    var interactiveToggleEnabled by rememberSaveable(manifest.id) {
+        mutableStateOf(
+            interactiveSessionManager != null &&
+                InteractiveSessionUiPolicy.initialInteractiveToggleEnabled(manifest, interactiveState)
+        )
+    }
     var lastRunWasInteractive by rememberSaveable(manifest.id) {
-        mutableStateOf(manifest.executionMode == ToolExecutionMode.INTERACTIVE)
+        mutableStateOf(
+            manifest.executionMode == ToolExecutionMode.INTERACTIVE ||
+                (interactiveSessionManager != null &&
+                    InteractiveSessionUiPolicy.initialLastRunWasInteractive(manifest, interactiveState))
+        )
     }
 
     val clipboardManager = LocalClipboardManager.current
@@ -482,20 +494,11 @@ fun ToolDetailScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = manifest.name,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        if (InteractiveSessionUiPolicy.shouldShowInteractiveBadge(manifest)) {
-                            InteractiveBadge()
-                        }
-                    }
+                    Text(
+                        text = manifest.name,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 },
                 navigationIcon = {
                     IconButton(onClick = ::requestBack) {
@@ -513,6 +516,33 @@ fun ToolDetailScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
+            val showInteractiveBadge = InteractiveSessionUiPolicy.shouldShowInteractiveBadge(manifest)
+            val showRootBadge = manifest.requiresRootAny
+            val showHighImpactBadge = when (manifest.resourceImpact) {
+                ResourceImpact.HIGH -> true
+                ResourceImpact.NORMAL -> false
+                null -> manifest.parameters.any { it.resourceImpact == ResourceImpact.HIGH }
+            }
+            if (showInteractiveBadge || showRootBadge || showHighImpactBadge) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (showRootBadge) {
+                        RootBadge(rootEnabled = executionMode == ExecutionMode.ROOT)
+                    }
+                    if (showInteractiveBadge) {
+                        InteractiveBadge()
+                    }
+                    if (showHighImpactBadge) {
+                        HighImpactBadge()
+                    }
+                }
+            }
+
             PrimaryTabRow(selectedTabIndex = selectedTabIndex) {
                 Tab(
                     selected = selectedTabIndex == 0,

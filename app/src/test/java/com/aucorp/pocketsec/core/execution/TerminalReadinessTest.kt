@@ -124,6 +124,108 @@ class TerminalReadinessTest {
     }
 
     @Test
+    fun evaluatorBlocksOpenSshHostKeyMismatchAndFatalTransportAuthErrors() {
+        // OpenSSH host-key mismatch banner must stay CONNECTING on every single line (never flash READY on @@@ border).
+        var assessment = TerminalReadinessEvaluator.initialForStart()
+        val hostKeyMismatchLines = listOf(
+            "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@",
+            "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @",
+            "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@",
+            "IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!",
+            "Offending ED25519 key in /root/.ssh/known_hosts:1",
+            "Host key verification failed.",
+        )
+        for (line in hostKeyMismatchLines) {
+            assessment = TerminalReadinessEvaluator.onOutputLine(
+                toolId = "ssh",
+                current = assessment,
+                line = line,
+                isRunning = true,
+                isEchoDisabled = false,
+            )
+            assertEquals(
+                "Host-key mismatch line '$line' must never promote ssh to READY",
+                TerminalReadiness.CONNECTING,
+                assessment.readiness,
+            )
+        }
+        assertTrue("Expected fatalErrorSeen after host-key mismatch", assessment.fatalErrorSeen)
+        assertEquals(
+            TerminalReadiness.ENDED,
+            TerminalReadinessEvaluator.onSessionEnded(assessment).readiness,
+        )
+
+        // Fatal OpenSSH transport, negotiation, auth, and config errors must never promote to READY.
+        for (fatalLine in listOf(
+            "kex_exchange_identification: read: Connection reset by peer",
+            "Unable to negotiate with 10.10.10.10 port 22: no matching host key type found.",
+            "Received disconnect from 10.10.10.10 port 22:2: Too many authentication failures",
+            "Connection closed by 10.10.10.10 port 22",
+            "Bad port '99999'",
+            "/root/.ssh/config: line 1: Bad configuration option: foo",
+        )) {
+            assertEquals(
+                "Expected fatal SSH line '$fatalLine' never to trigger READY",
+                TerminalReadiness.CONNECTING,
+                TerminalReadinessEvaluator.evaluateSnapshot(
+                    toolId = "ssh",
+                    isRunning = true,
+                    isEchoDisabled = false,
+                    lines = listOf(fatalLine),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun evaluatorIgnoresProotWarningsAndBlocksProotChrootStartupFailures() {
+        // Harmless proot warning alone stays CONNECTING, then transitions to READY once real prompt arrives.
+        var warningThenPrompt = TerminalReadinessEvaluator.initialForStart()
+        warningThenPrompt = TerminalReadinessEvaluator.onOutputLine(
+            toolId = "ssh",
+            current = warningThenPrompt,
+            line = "proot warning: can't sanitize binding \"/dev\": Permission denied",
+            isRunning = true,
+            isEchoDisabled = false,
+        )
+        assertEquals(TerminalReadiness.CONNECTING, warningThenPrompt.readiness)
+        assertFalse(warningThenPrompt.fatalErrorSeen)
+        warningThenPrompt = TerminalReadinessEvaluator.onOutputLine(
+            toolId = "ssh",
+            current = warningThenPrompt,
+            line = "demo@10.10.10.10's password: ",
+            isRunning = true,
+            isEchoDisabled = true,
+        )
+        assertEquals(TerminalReadiness.READY, warningThenPrompt.readiness)
+
+        // PRoot and chroot startup failures must stay non-ready across ssh, netcat (even past quiet timer), and radare2.
+        for (toolId in listOf("ssh", "netcat", "radare2")) {
+            for (failureSeq in listOf(
+                listOf(
+                    "proot warning: can't sanitize binding \"/proc\"",
+                    "proot error: '/usr/bin/tool' not found (root = /data/rootfs)",
+                ),
+                listOf("env: can't execute 'r2': No such file or directory"),
+                listOf("chroot: can't execute '/usr/bin/nc': Permission denied"),
+                listOf("cannot find file '/work/missing.elf'"),
+            )) {
+                assertEquals(
+                    "Expected PRoot/chroot failure $failureSeq on '$toolId' never to become READY",
+                    TerminalReadiness.CONNECTING,
+                    TerminalReadinessEvaluator.evaluateSnapshot(
+                        toolId = toolId,
+                        isRunning = true,
+                        isEchoDisabled = false,
+                        lines = failureSeq,
+                        quietStabilityElapsed = true,
+                    ),
+                )
+            }
+        }
+    }
+
+    @Test
     fun evaluatorNetcatBlocksFatalErrorsAndSupportsVerboseAndQuietReadiness() {
         for (fatalLine in listOf(
             "nc: connect to 10.10.10.10 port 80 (tcp) failed: Connection refused",
@@ -227,7 +329,7 @@ class TerminalReadinessTest {
     }
 
     @Test
-    fun managerSshReadinessTransitionsAndBlocksFatalFailures() = runBlocking {
+    fun managerSshReadinessTransitionsAndBlocksFatalFailures(): Unit = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val rootfsDir = tempFolder.newFolder("rootfs-ssh-ready")
         val logsDir = tempFolder.newFolder("logs-ssh-ready")
@@ -319,7 +421,7 @@ class TerminalReadinessTest {
     }
 
     @Test
-    fun managerNetcatQuietTimerPromotesLiveSessionAndBlocksFatalErrors() = runBlocking {
+    fun managerNetcatQuietTimerPromotesLiveSessionAndBlocksFatalErrors(): Unit = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val rootfsDir = tempFolder.newFolder("rootfs-nc-ready")
         val logsDir = tempFolder.newFolder("logs-nc-ready")
@@ -429,7 +531,7 @@ class TerminalReadinessTest {
     }
 
     @Test
-    fun managerRadare2ReadinessPromotesOnPromptAndEndsWithoutReadyOnOpenError() = runBlocking {
+    fun managerRadare2ReadinessPromotesOnPromptAndEndsWithoutReadyOnOpenError(): Unit = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val rootfsDir = tempFolder.newFolder("rootfs-r2-ready")
         val logsDir = tempFolder.newFolder("logs-r2-ready")

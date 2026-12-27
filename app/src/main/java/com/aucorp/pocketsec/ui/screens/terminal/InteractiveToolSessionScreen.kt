@@ -126,6 +126,29 @@ object InteractiveSessionUiPolicy {
                 state.errorMessage != null)
     }
 
+    /**
+     * Restores the Interactive Terminal Mode switch ON when returning to a hybrid tool that
+     * already owns an active or ended interactive session (e.g., after Detach/Back).
+     */
+    fun initialInteractiveToggleEnabled(
+        manifest: ToolManifest,
+        state: InteractiveSessionUiState,
+    ): Boolean {
+        return manifest.isHybridInteractive && isMatchingInteractiveSession(state, manifest.id)
+    }
+
+    /**
+     * Restores interactive output/status/Save Log binding when returning to a tool that is
+     * always interactive or already owns an active or ended interactive session.
+     */
+    fun initialLastRunWasInteractive(
+        manifest: ToolManifest,
+        state: InteractiveSessionUiState,
+    ): Boolean {
+        return manifest.executionMode == ToolExecutionMode.INTERACTIVE ||
+            isMatchingInteractiveSession(state, manifest.id)
+    }
+
     fun shouldShowOpenTerminalButton(
         useInteractivePty: Boolean,
         state: InteractiveSessionUiState,

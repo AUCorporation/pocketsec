@@ -1038,6 +1038,32 @@ class ToolFormStateReducerTest {
         assertTrue("-q" in restoredPreview.argv)
     }
 
+    @Test
+    fun suppressedParametersAreTreatedAsInactiveForWarningsAndConflicts() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val netcatManifest = repository.loadManifest("netcat")
+
+        // Enable listen_mode (conflicts with source_port) and low source_port in PROOT,
+        // plus high-impact all_ports check on nmap.
+        var ncState = reducer.initialState(netcatManifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        ncState = reducer.onToggleChanged(ncState, "listen_mode", true).state
+        assertEquals("Listen Mode", ncState.disabledByConflict["source_port"])
+
+        // Suppressing listen_mode clears it as an active conflict blocker for source_port.
+        ncState = reducer.onSuppressedParametersChanged(ncState, setOf("listen_mode")).state
+        assertEquals(null, ncState.disabledByConflict["source_port"])
+
+        val radare2Manifest = repository.loadManifest("radare2")
+        var r2State = reducer.initialState(radare2Manifest, ExecutionMode.PROOT, isLowRamDevice = true)
+        r2State = reducer.onTextChanged(r2State, "file_path", "/work/sample.elf").state
+        r2State = reducer.onToggleChanged(r2State, "auto_analyze", true).state
+        assertTrue("auto_analyze" in r2State.activeHighImpactWarnings)
+
+        // Suppressing a high-impact parameter removes its active warning metadata.
+        r2State = reducer.onSuppressedParametersChanged(r2State, setOf("auto_analyze")).state
+        assertFalse("auto_analyze" in r2State.activeHighImpactWarnings)
+    }
+
     private fun resolveAssetsDir(): File {
         val candidates = listOf(
             File("src/main/assets"),

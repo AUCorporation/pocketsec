@@ -46,6 +46,19 @@ object TerminalReadinessEvaluator {
         "bind failed",
         "cannot assign requested address",
         "temporary failure in name resolution",
+        "proot error:",
+        "chroot:",
+        "can't execute",
+        "host key verification failed",
+        "remote host identification has changed",
+        "connection closed by",
+        "connection reset by peer",
+        "unable to negotiate",
+        "received disconnect",
+        "too many authentication failures",
+        "bad port",
+        "bad configuration option",
+        "cannot find file",
     )
 
     private val SSH_INTERACTIVE_PROMPT_SIGNATURES: List<String> = listOf(
@@ -132,7 +145,7 @@ object TerminalReadinessEvaluator {
         }
 
         val lower = trimmed.lowercase(Locale.ROOT)
-        if (lower.startsWith(POCKETSEC_SYNTHETIC_PREFIX)) {
+        if (lower.startsWith(POCKETSEC_SYNTHETIC_PREFIX) || lower.startsWith(PROOT_WARNING_PREFIX)) {
             return current
         }
 
@@ -148,7 +161,7 @@ object TerminalReadinessEvaluator {
         }
 
         return when (toolId) {
-            "ssh" -> evaluateSshLine(current, lower, isEchoDisabled)
+            "ssh" -> evaluateSshLine(current, trimmed, lower, isEchoDisabled)
             "netcat" -> evaluateNetcatLine(current, lower)
             "radare2" -> evaluateRadare2Line(current, trimmed, lower)
             else -> evaluateGenericLine(current, isEchoDisabled)
@@ -205,11 +218,15 @@ object TerminalReadinessEvaluator {
 
     private fun evaluateSshLine(
         current: ReadinessAssessment,
+        trimmed: String,
         lower: String,
         isEchoDisabled: Boolean,
     ): ReadinessAssessment {
         if (isEchoDisabled) {
             return current.copy(readiness = TerminalReadiness.READY)
+        }
+        if (trimmed.length >= 3 && trimmed.all { it == '@' }) {
+            return current
         }
         if (SSH_INTERACTIVE_PROMPT_SIGNATURES.any { it in lower }) {
             return current.copy(readiness = TerminalReadiness.READY)
@@ -264,4 +281,5 @@ object TerminalReadinessEvaluator {
     }
 
     private const val POCKETSEC_SYNTHETIC_PREFIX: String = "[pocketsec]"
+    private const val PROOT_WARNING_PREFIX: String = "proot warning:"
 }

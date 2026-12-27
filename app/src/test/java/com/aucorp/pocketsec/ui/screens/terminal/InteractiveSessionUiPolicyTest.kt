@@ -212,6 +212,46 @@ class InteractiveSessionUiPolicyTest {
     }
 
     @Test
+    fun hybridReturnFromDetachedOrEndedSessionRestoresInteractiveState() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val netcat = repository.loadManifest("netcat")
+        val radare2 = repository.loadManifest("radare2")
+        val ssh = repository.loadManifest("ssh")
+
+        // Fresh open without any matching session keeps hybrid toggle and lastRun false.
+        val emptyState = InteractiveSessionUiState()
+        assertFalse(InteractiveSessionUiPolicy.initialInteractiveToggleEnabled(netcat, emptyState))
+        assertFalse(InteractiveSessionUiPolicy.initialLastRunWasInteractive(netcat, emptyState))
+        assertFalse(InteractiveSessionUiPolicy.initialInteractiveToggleEnabled(radare2, emptyState))
+        assertFalse(InteractiveSessionUiPolicy.initialLastRunWasInteractive(radare2, emptyState))
+        assertFalse(InteractiveSessionUiPolicy.initialInteractiveToggleEnabled(ssh, emptyState))
+        assertTrue(InteractiveSessionUiPolicy.initialLastRunWasInteractive(ssh, emptyState))
+
+        // Active running matching session (e.g., after Detach/Back) restores both flags to true.
+        val activeNetcat = InteractiveSessionUiState(
+            toolId = "netcat",
+            isRunning = true,
+            readiness = TerminalReadiness.READY,
+        )
+        assertTrue(InteractiveSessionUiPolicy.initialInteractiveToggleEnabled(netcat, activeNetcat))
+        assertTrue(InteractiveSessionUiPolicy.initialLastRunWasInteractive(netcat, activeNetcat))
+        assertFalse(InteractiveSessionUiPolicy.initialInteractiveToggleEnabled(radare2, activeNetcat))
+        assertFalse(InteractiveSessionUiPolicy.initialLastRunWasInteractive(radare2, activeNetcat))
+
+        // Ended matching session preserves toggle + interactive output/status/Save Log binding.
+        val endedRadare2 = InteractiveSessionUiState(
+            toolId = "radare2",
+            isRunning = false,
+            readiness = TerminalReadiness.ENDED,
+            exitCode = 0,
+        )
+        assertTrue(InteractiveSessionUiPolicy.initialInteractiveToggleEnabled(radare2, endedRadare2))
+        assertTrue(InteractiveSessionUiPolicy.initialLastRunWasInteractive(radare2, endedRadare2))
+        assertFalse(InteractiveSessionUiPolicy.initialInteractiveToggleEnabled(netcat, endedRadare2))
+        assertFalse(InteractiveSessionUiPolicy.initialLastRunWasInteractive(netcat, endedRadare2))
+    }
+
+    @Test
     fun resolveInteractiveBackActionDependsOnRunningState() {
         assertEquals(
             InteractiveBackAction.SHOW_TERMINATE_CONFIRM,
