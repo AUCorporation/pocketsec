@@ -4,6 +4,7 @@
   "description": "Network discovery and port scanner for identifying open ports, running services, and operating systems.",
   "category": "network",
   "binary": "nmap",
+  "explorer_mode": "ports",
   "install_source": "alpine_apk",
   "packages": [
     "nmap",

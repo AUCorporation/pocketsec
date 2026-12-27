@@ -46,6 +46,17 @@ Broadens tests to include additional HTTP headers and cookies when level 1 finds
 sqlmap -u "http://10.10.10.10/item.php?id=1" --batch --dbs --level 3
 ```
 
+## Guided Explorer Mode
+
+Use the output view toggle to switch between **Explorer** (**Guided Explorer**) and **Raw Output** for a safer, step-by-step database workflow instead of typing flags by hand or dumping everything at once:
+
+1. **Databases:** Run discovery to list available database names.
+2. **Tables:** Select a database to enumerate its tables (`-D <db> --tables`).
+3. **Columns:** Select a table to inspect its column names (`-D <db> -T <table> --columns`).
+4. **Bounded Preview:** Fetch only the **first 20 rows** (`--dump --start 1 --stop 20`) to verify findings without overwhelming device storage or the target.
+
+Each step runs non-interactively (`--batch`) on top of your form's target URL and options. Only use Guided Explorer against authorized CTF labs or targets where you have explicit permission to test. Switch to **Raw Output** anytime to inspect full payload details and DBMS diagnostics.
+
 ## Reading the Output
 - **`is vulnerable`:** sqlmap confirmed a parameter responds to SQL injection payloads.
 - **`back-end DBMS:`:** Identifies the database engine (MySQL, PostgreSQL, SQLite, etc.).

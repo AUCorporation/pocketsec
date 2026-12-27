@@ -50,6 +50,14 @@ Sweeps all 65,535 TCP ports in non-root compatibility mode to uncover hidden ser
 nmap --unprivileged -sT -Pn -p- -T4 10.10.10.10
 ```
 
+## Visual Explorer Mode
+
+After a scan finishes, use the output view toggle to switch between **Explorer** (**Visual Summary**) and **Raw Output**:
+
+- **Visual Summary:** Parses Nmap XML output into clean **Host / Port / Service** cards showing each host's status, open port numbers, protocol, service name, and detected version.
+- **One-Tap Handoff (`Send to…`):** From any open port card, tap **Send to…** to pre-fill the target host and port directly in the right follow-up tool: **`ssh`**, **`nikto`**, **`ffuf`**, **`sslscan`**, **`netcat`**, or **`searchsploit`**.
+- **Raw Output:** Switch back anytime to review NSE script details, timing lines, and diagnostic messages in full.
+
 ## Reading the Output
 - **`Failed to determine route`:** Android 10+ SELinux blocks route-table reads under `proot` fake UID 0. Keep **Non-Root Compatibility Mode** (`--unprivileged`) enabled in proot mode, or pass `-e wlan0` in Root mode.
 - **`open`:** An application is actively accepting TCP connections on this port. Prioritize these for further enumeration.

@@ -4,6 +4,7 @@
   "description": "Automated SQL injection detection and database enumeration tool (authorized labs only).",
   "category": "web",
   "binary": "sqlmap",
+  "explorer_mode": "guided_db",
   "install_source": "python_pip",
   "packages": [
     "sqlmap"

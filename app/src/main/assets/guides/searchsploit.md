@@ -34,6 +34,15 @@ Finds Exploit-DB references tied to a specific CVE identifier.
 pocketsec-searchsploit --cve CVE-2021-44228 --limit 30 --www
 ```
 
+## Visual Explorer Mode
+
+After a search completes, switch between **Explorer** (**Card View**) and **Raw Output** (**Raw Table**) using the output view toggle:
+
+- **Card View:** Displays each matching exploit as a compact card with its title, EDB-ID, platform, type, and path so results stay readable on narrow phone screens.
+- **Filter Results:** Narrow the displayed cards by keyword without re-running the search.
+- **One-Tap Actions:** Tap **Copy Path** to copy the relative exploit path or **Copy EDB-ID / URL** to copy the identifier or `exploit-db.com` reference link for your notes.
+- **Raw Table & Save Log:** Switch back to **Raw Output** at any time to inspect the original terminal text. **Save Log** always exports the complete raw output regardless of which view is active.
+
 ## Reading the Output
 - **`exploit-db.com/exploits/`:** Direct web reference for reading the exploit details and PoC.
 - **`Verified: True`:** Indicates Exploit-DB maintainers verified the entry.

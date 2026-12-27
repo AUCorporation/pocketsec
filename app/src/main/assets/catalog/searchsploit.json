@@ -4,6 +4,7 @@
   "description": "Lightweight offline Exploit-DB CSV index search powered by Python stdlib.",
   "category": "web",
   "binary": "pocketsec-searchsploit",
+  "explorer_mode": "cards",
   "install_source": "python_dataset",
   "packages": [
     "python3"
