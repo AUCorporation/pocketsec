@@ -283,7 +283,8 @@ enum class ModuleType {
  * Execution style for an executable tool module.
  *
  * [STANDARD] runs non-interactively via pipes with streaming output.
- * [INTERACTIVE] launches inside a real POSIX PTY session supporting live user input and prompts.
+ * [INTERACTIVE] always launches inside a real POSIX PTY session supporting live user input and prompts.
+ * [HYBRID] defaults to standard streaming mode while offering an opt-in Interactive Terminal Mode toggle.
  */
 @Serializable
 enum class ToolExecutionMode {
@@ -292,6 +293,27 @@ enum class ToolExecutionMode {
 
     @SerialName("interactive")
     INTERACTIVE,
+
+    @SerialName("hybrid")
+    HYBRID,
+}
+
+/**
+ * Optional structured GUI explorer mode supported by an executable tool.
+ */
+@Serializable
+enum class ExplorerMode {
+    @SerialName("none")
+    NONE,
+
+    @SerialName("cards")
+    CARDS,
+
+    @SerialName("ports")
+    PORTS,
+
+    @SerialName("guided_db")
+    GUIDED_DB,
 }
 
 /**
@@ -305,6 +327,8 @@ data class ToolManifest(
     val moduleType: ModuleType = ModuleType.TOOL,
     @SerialName("execution_mode")
     val executionMode: ToolExecutionMode = ToolExecutionMode.STANDARD,
+    @SerialName("explorer_mode")
+    val explorerMode: ExplorerMode = ExplorerMode.NONE,
     val description: String? = null,
     val category: ModuleCategory,
     val binary: String? = null,
@@ -327,9 +351,24 @@ data class ToolManifest(
     @SerialName("output_tips")
     val outputTips: List<OutputTip> = emptyList(),
 ) {
+    /**
+     * True when the module supports interactive PTY sessions or a structured GUI explorer.
+     */
+    val isInteractiveCapable: Boolean
+        get() = executionMode != ToolExecutionMode.STANDARD || explorerMode != ExplorerMode.NONE
+
+    /**
+     * True when the module supports opt-in Interactive Terminal Mode toggling alongside standard mode.
+     */
+    val isHybridInteractive: Boolean
+        get() = executionMode == ToolExecutionMode.HYBRID
+
     init {
-        require(!(moduleType == ModuleType.RESOURCE && executionMode == ToolExecutionMode.INTERACTIVE)) {
-            "Resource module '$id' cannot use interactive execution_mode."
+        require(!(moduleType == ModuleType.RESOURCE && executionMode != ToolExecutionMode.STANDARD)) {
+            "Resource module '$id' must use standard execution_mode (got '$executionMode')."
+        }
+        require(!(moduleType == ModuleType.RESOURCE && explorerMode != ExplorerMode.NONE)) {
+            "Resource module '$id' must use explorer_mode 'none' (got '$explorerMode')."
         }
     }
 }

@@ -3,6 +3,7 @@ package com.aucorp.pocketsec.data
 import com.aucorp.pocketsec.core.ExecutionMode
 import com.aucorp.pocketsec.domain.CommandBuildException
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
+import com.aucorp.pocketsec.domain.model.ExplorerMode
 import com.aucorp.pocketsec.domain.model.InputFormat
 import com.aucorp.pocketsec.domain.model.LegalDistribution
 import com.aucorp.pocketsec.domain.model.ModuleType
@@ -167,19 +168,53 @@ class CatalogRepositoryTest {
             nikto.legal.licenseNotes?.contains("perl-net-ssleay") == true,
         )
 
-        // Verify execution_mode: ssh uses interactive PTY; all other 21 modules default to standard.
+        // Verify execution_mode & explorer_mode across all 22 modules:
+        // ssh is strictly INTERACTIVE; netcat and radare2 are HYBRID (compatible with STANDARD before catalog switch);
+        // all other 19 modules are strictly STANDARD; all 22 modules default to ExplorerMode.NONE.
+        val sshManifest = loadedById.getValue("ssh")
         assertEquals(
             "Expected ssh manifest to use interactive execution_mode",
             ToolExecutionMode.INTERACTIVE,
-            loadedById.getValue("ssh").executionMode,
+            sshManifest.executionMode,
         )
+        assertTrue("Expected ssh to be interactive-capable", sshManifest.isInteractiveCapable)
+        assertEquals(ExplorerMode.NONE, sshManifest.explorerMode)
+
+        val hybridCandidateIds = setOf("netcat", "radare2")
         for ((id, manifest) in loadedById) {
-            if (id != "ssh") {
-                assertEquals(
-                    "Expected '$id' manifest to use standard execution_mode",
-                    ToolExecutionMode.STANDARD,
-                    manifest.executionMode,
-                )
+            assertEquals(
+                "Expected '$id' manifest to use ExplorerMode.NONE",
+                ExplorerMode.NONE,
+                manifest.explorerMode,
+            )
+            when (id) {
+                "ssh" -> Unit
+                in hybridCandidateIds -> {
+                    assertTrue(
+                        "Expected '$id' manifest to use STANDARD or HYBRID execution_mode (got ${manifest.executionMode})",
+                        manifest.executionMode == ToolExecutionMode.HYBRID ||
+                            manifest.executionMode == ToolExecutionMode.STANDARD,
+                    )
+                    assertEquals(
+                        manifest.executionMode == ToolExecutionMode.HYBRID,
+                        manifest.isInteractiveCapable,
+                    )
+                    assertEquals(
+                        manifest.executionMode == ToolExecutionMode.HYBRID,
+                        manifest.isHybridInteractive,
+                    )
+                }
+                else -> {
+                    assertEquals(
+                        "Expected '$id' manifest to use standard execution_mode",
+                        ToolExecutionMode.STANDARD,
+                        manifest.executionMode,
+                    )
+                    assertFalse(
+                        "Expected '$id' manifest not to be interactive-capable",
+                        manifest.isInteractiveCapable,
+                    )
+                }
             }
         }
     }
@@ -283,6 +318,9 @@ class CatalogRepositoryTest {
             """.trimIndent()
         ).loadManifest("demo")
         assertEquals(ToolExecutionMode.STANDARD, defaultStandard.executionMode)
+        assertEquals(ExplorerMode.NONE, defaultStandard.explorerMode)
+        assertFalse(defaultStandard.isInteractiveCapable)
+        assertFalse(defaultStandard.isHybridInteractive)
 
         val interactiveTool = repoForJson(
             """
@@ -307,19 +345,56 @@ class CatalogRepositoryTest {
             """.trimIndent()
         ).loadManifest("demo")
         assertEquals(ToolExecutionMode.INTERACTIVE, interactiveTool.executionMode)
+        assertEquals(ExplorerMode.NONE, interactiveTool.explorerMode)
+        assertTrue(interactiveTool.isInteractiveCapable)
+        assertFalse(interactiveTool.isHybridInteractive)
 
-        assertThrows(IllegalArgumentException::class.java) {
-            repoForJson(
+        val hybridTool = repoForJson(
+            """
+            {
+              "id": "demo",
+              "name": "Demo",
+              "module_type": "tool",
+              "execution_mode": "hybrid",
+              "category": "network",
+              "binary": "demo",
+              "install_source": "alpine_apk",
+              "estimated_size_mb": 1.0,
+              "guide_path": "guides/demo.md",
+              "legal": {
+                "license_spdx": "MIT",
+                "upstream_url": "https://example.org",
+                "license_url": "https://example.org/LICENSE",
+                "distribution": "runtime_download"
+              },
+              "parameters": []
+            }
+            """.trimIndent()
+        ).loadManifest("demo")
+        assertEquals(ToolExecutionMode.HYBRID, hybridTool.executionMode)
+        assertEquals(ExplorerMode.NONE, hybridTool.explorerMode)
+        assertTrue(hybridTool.isInteractiveCapable)
+        assertTrue(hybridTool.isHybridInteractive)
+
+        for ((rawMode, expectedMode) in listOf(
+            "none" to ExplorerMode.NONE,
+            "cards" to ExplorerMode.CARDS,
+            "ports" to ExplorerMode.PORTS,
+            "guided_db" to ExplorerMode.GUIDED_DB,
+        )) {
+            val explorerTool = repoForJson(
                 """
                 {
-                  "id": "demo-pack",
-                  "name": "Demo Pack",
-                  "module_type": "resource",
-                  "execution_mode": "interactive",
-                  "category": "web",
-                  "install_source": "wordlist_pack",
+                  "id": "demo",
+                  "name": "Demo",
+                  "module_type": "tool",
+                  "execution_mode": "standard",
+                  "explorer_mode": "$rawMode",
+                  "category": "network",
+                  "binary": "demo",
+                  "install_source": "alpine_apk",
                   "estimated_size_mb": 1.0,
-                  "guide_path": "guides/demo-pack.md",
+                  "guide_path": "guides/demo.md",
                   "legal": {
                     "license_spdx": "MIT",
                     "upstream_url": "https://example.org",
@@ -329,7 +404,45 @@ class CatalogRepositoryTest {
                   "parameters": []
                 }
                 """.trimIndent()
-            ).loadManifest("demo-pack")
+            ).loadManifest("demo")
+            assertEquals(expectedMode, explorerTool.explorerMode)
+            assertEquals(expectedMode != ExplorerMode.NONE, explorerTool.isInteractiveCapable)
+        }
+
+        // Resource packs must reject interactive, hybrid, and any non-none explorer_mode.
+        for (invalidFields in listOf(
+            """"execution_mode": "interactive",""",
+            """"execution_mode": "hybrid",""",
+            """"explorer_mode": "cards",""",
+            """"explorer_mode": "ports",""",
+            """"explorer_mode": "guided_db",""",
+        )) {
+            assertThrows(
+                "Expected resource pack rejection for $invalidFields",
+                IllegalArgumentException::class.java,
+            ) {
+                repoForJson(
+                    """
+                    {
+                      "id": "demo-pack",
+                      "name": "Demo Pack",
+                      "module_type": "resource",
+                      $invalidFields
+                      "category": "web",
+                      "install_source": "wordlist_pack",
+                      "estimated_size_mb": 1.0,
+                      "guide_path": "guides/demo-pack.md",
+                      "legal": {
+                        "license_spdx": "MIT",
+                        "upstream_url": "https://example.org",
+                        "license_url": "https://example.org/LICENSE",
+                        "distribution": "runtime_download"
+                      },
+                      "parameters": []
+                    }
+                    """.trimIndent()
+                ).loadManifest("demo-pack")
+            }
         }
     }
 

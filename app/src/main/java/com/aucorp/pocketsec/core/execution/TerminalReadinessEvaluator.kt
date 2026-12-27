@@ -1,0 +1,267 @@
+package com.aucorp.pocketsec.core.execution
+
+import java.util.Locale
+
+/**
+ * Readiness lifecycle for safely enabling the full-screen `Open Terminal` button on a PTY session.
+ */
+enum class TerminalReadiness {
+    NOT_APPLICABLE,
+    CONNECTING,
+    READY,
+    ENDED,
+}
+
+/**
+ * Immutable readiness tracking snapshot for a single running PTY session.
+ */
+data class ReadinessAssessment(
+    val readiness: TerminalReadiness,
+    val fatalErrorSeen: Boolean = false,
+)
+
+/**
+ * Pure, deterministic state-machine evaluator governing [TerminalReadiness] transitions for
+ * interactive and hybrid PTY sessions (`ssh`, `netcat`, `radare2`, and generic fallback tools).
+ */
+object TerminalReadinessEvaluator {
+
+    private val RADARE2_PROMPT_REGEX = Regex("""\[0x[0-9a-fA-F]+\]>""")
+
+    private val FATAL_ERROR_SIGNATURES: List<String> = listOf(
+        "connection refused",
+        "could not resolve hostname",
+        "name does not resolve",
+        "no route to host",
+        "connection timed out",
+        "network is unreachable",
+        "usage:",
+        "cannot open",
+        "no such file or directory",
+        "permission denied",
+        "failed to open",
+        "invalid option",
+        "unknown option",
+        "address already in use",
+        "bind failed",
+        "cannot assign requested address",
+        "temporary failure in name resolution",
+    )
+
+    private val SSH_INTERACTIVE_PROMPT_SIGNATURES: List<String> = listOf(
+        "continue connecting",
+        "yes/no",
+        "fingerprint",
+        "password:",
+        "passphrase",
+        "verification code",
+        "enter pin",
+    )
+
+    private val SSH_NON_READY_TRACE_PREFIXES: List<String> = listOf(
+        "debug1:",
+        "debug2:",
+        "debug3:",
+        "openssh_",
+        "warning: permanently added",
+        "authenticated to ",
+        "pseudo-terminal will not be allocated",
+        "kex_exchange_identification",
+        "banner exchange",
+        "ssh: ",
+    )
+
+    private val NETCAT_READY_SIGNATURES: List<String> = listOf(
+        "listening on",
+        "bound on",
+        "open",
+        "succeeded",
+        "connection from",
+        "received",
+    )
+
+    fun initialForStart(): ReadinessAssessment = ReadinessAssessment(
+        readiness = TerminalReadiness.CONNECTING,
+        fatalErrorSeen = false,
+    )
+
+    fun isFatalErrorLine(line: String): Boolean {
+        val lower = line.trim().lowercase(Locale.ROOT)
+        if (lower.isEmpty()) return false
+        return FATAL_ERROR_SIGNATURES.any { it in lower }
+    }
+
+    fun onEchoStateChanged(
+        toolId: String,
+        current: ReadinessAssessment,
+        isRunning: Boolean,
+        isEchoDisabled: Boolean,
+    ): ReadinessAssessment {
+        if (!isRunning) {
+            return current.copy(readiness = TerminalReadiness.ENDED)
+        }
+        if (current.readiness == TerminalReadiness.READY) {
+            return current
+        }
+        if (current.fatalErrorSeen) {
+            return current
+        }
+        if (isEchoDisabled && toolId != "netcat") {
+            return current.copy(readiness = TerminalReadiness.READY)
+        }
+        return current
+    }
+
+    fun onOutputLine(
+        toolId: String,
+        current: ReadinessAssessment,
+        line: String,
+        isRunning: Boolean,
+        isEchoDisabled: Boolean,
+    ): ReadinessAssessment {
+        if (!isRunning) {
+            return current.copy(readiness = TerminalReadiness.ENDED)
+        }
+        if (current.readiness == TerminalReadiness.READY) {
+            return current
+        }
+
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) {
+            return onEchoStateChanged(toolId, current, isRunning = true, isEchoDisabled = isEchoDisabled)
+        }
+
+        val lower = trimmed.lowercase(Locale.ROOT)
+        if (lower.startsWith(POCKETSEC_SYNTHETIC_PREFIX)) {
+            return current
+        }
+
+        if (isFatalErrorLine(trimmed)) {
+            return ReadinessAssessment(
+                readiness = TerminalReadiness.CONNECTING,
+                fatalErrorSeen = true,
+            )
+        }
+
+        if (current.fatalErrorSeen) {
+            return current
+        }
+
+        return when (toolId) {
+            "ssh" -> evaluateSshLine(current, lower, isEchoDisabled)
+            "netcat" -> evaluateNetcatLine(current, lower)
+            "radare2" -> evaluateRadare2Line(current, trimmed, lower)
+            else -> evaluateGenericLine(current, isEchoDisabled)
+        }
+    }
+
+    fun onQuietStabilityElapsed(
+        toolId: String,
+        current: ReadinessAssessment,
+        isRunning: Boolean,
+    ): ReadinessAssessment {
+        if (!isRunning) {
+            return current.copy(readiness = TerminalReadiness.ENDED)
+        }
+        if (toolId != "netcat") {
+            return current
+        }
+        if (current.readiness == TerminalReadiness.CONNECTING && !current.fatalErrorSeen) {
+            return current.copy(readiness = TerminalReadiness.READY)
+        }
+        return current
+    }
+
+    fun onSessionEnded(current: ReadinessAssessment): ReadinessAssessment =
+        current.copy(readiness = TerminalReadiness.ENDED)
+
+    /**
+     * Convenience pure snapshot evaluator for replaying an ordered sequence of output lines.
+     */
+    fun evaluateSnapshot(
+        toolId: String,
+        isRunning: Boolean,
+        isEchoDisabled: Boolean,
+        lines: List<String>,
+        quietStabilityElapsed: Boolean = false,
+    ): TerminalReadiness {
+        if (!isRunning) return TerminalReadiness.ENDED
+        var assessment = initialForStart()
+        assessment = onEchoStateChanged(toolId, assessment, isRunning = true, isEchoDisabled = isEchoDisabled)
+        for (line in lines) {
+            assessment = onOutputLine(
+                toolId = toolId,
+                current = assessment,
+                line = line,
+                isRunning = true,
+                isEchoDisabled = isEchoDisabled,
+            )
+        }
+        if (quietStabilityElapsed) {
+            assessment = onQuietStabilityElapsed(toolId, assessment, isRunning = true)
+        }
+        return assessment.readiness
+    }
+
+    private fun evaluateSshLine(
+        current: ReadinessAssessment,
+        lower: String,
+        isEchoDisabled: Boolean,
+    ): ReadinessAssessment {
+        if (isEchoDisabled) {
+            return current.copy(readiness = TerminalReadiness.READY)
+        }
+        if (SSH_INTERACTIVE_PROMPT_SIGNATURES.any { it in lower }) {
+            return current.copy(readiness = TerminalReadiness.READY)
+        }
+        if (SSH_NON_READY_TRACE_PREFIXES.any { lower.startsWith(it) }) {
+            return current
+        }
+        return current.copy(readiness = TerminalReadiness.READY)
+    }
+
+    private fun evaluateNetcatLine(
+        current: ReadinessAssessment,
+        lower: String,
+    ): ReadinessAssessment {
+        if (lower.startsWith("nc:") || lower.startsWith("netcat:")) {
+            return ReadinessAssessment(
+                readiness = TerminalReadiness.CONNECTING,
+                fatalErrorSeen = true,
+            )
+        }
+        if (NETCAT_READY_SIGNATURES.any { it in lower }) {
+            return current.copy(readiness = TerminalReadiness.READY)
+        }
+        return current.copy(readiness = TerminalReadiness.READY)
+    }
+
+    private fun evaluateRadare2Line(
+        current: ReadinessAssessment,
+        trimmed: String,
+        lower: String,
+    ): ReadinessAssessment {
+        if (lower.startsWith("error:") || lower.startsWith("r_core_file_open")) {
+            return ReadinessAssessment(
+                readiness = TerminalReadiness.CONNECTING,
+                fatalErrorSeen = true,
+            )
+        }
+        if (RADARE2_PROMPT_REGEX.containsMatchIn(trimmed)) {
+            return current.copy(readiness = TerminalReadiness.READY)
+        }
+        return current.copy(readiness = TerminalReadiness.READY)
+    }
+
+    private fun evaluateGenericLine(
+        current: ReadinessAssessment,
+        isEchoDisabled: Boolean,
+    ): ReadinessAssessment {
+        if (isEchoDisabled) {
+            return current.copy(readiness = TerminalReadiness.READY)
+        }
+        return current.copy(readiness = TerminalReadiness.READY)
+    }
+
+    private const val POCKETSEC_SYNTHETIC_PREFIX: String = "[pocketsec]"
+}

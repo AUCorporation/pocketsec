@@ -62,11 +62,16 @@ object SafeCommandBuilder {
      * Builds an immutable argv list starting with [manifest.binary], followed by flags and
      * positional arguments, strictly enforcing required fields, root locks, conflict rules,
      * select allowlists, and [InputValidator] checks.
+     *
+     * Any parameter ID in [suppressedParameterIds] is excluded from argv emission without mutating
+     * the caller's underlying [values] map (used e.g. to bypass `radare2`'s `-q` in Interactive
+     * Terminal Mode).
      */
     fun build(
         manifest: ToolManifest,
         values: Map<String, Any?>,
         executionMode: ExecutionMode,
+        suppressedParameterIds: Set<String> = emptySet(),
     ): List<String> {
         if (manifest.moduleType == ModuleType.RESOURCE) {
             throw CommandBuildException.InvalidManifestException(
@@ -184,6 +189,7 @@ object SafeCommandBuilder {
 
         val activeValues = LinkedHashMap<String, Any>()
         for (parameter in manifest.parameters) {
+            if (parameter.id in suppressedParameterIds) continue
             val rawValue = values[parameter.id] ?: continue
             if (rawValue is JsonNull) continue
 
@@ -398,6 +404,29 @@ object SafeCommandBuilder {
     )
 
     /**
+     * Evaluates [InteractiveExecutionPolicy] for [manifest] and builds the validated argv vector
+     * with any policy-suppressed parameters (such as `radare2`'s `-q`) cleanly excluded.
+     */
+    fun buildForInteractiveMode(
+        manifest: ToolManifest,
+        values: Map<String, Any?>,
+        executionMode: ExecutionMode,
+        interactiveToggleEnabled: Boolean,
+    ): List<String> {
+        val decision = InteractiveExecutionPolicy.evaluate(
+            manifest = manifest,
+            formValues = values,
+            interactiveToggleEnabled = interactiveToggleEnabled,
+        )
+        return build(
+            manifest = manifest,
+            values = values,
+            executionMode = executionMode,
+            suppressedParameterIds = decision.suppressedParameterIds,
+        )
+    }
+
+    /**
      * Convenience helper for building a command from a [ToolPreset] plus user [overrides]
      * (such as a required `target` value).
      */
@@ -406,11 +435,12 @@ object SafeCommandBuilder {
         preset: ToolPreset,
         overrides: Map<String, Any?> = emptyMap(),
         executionMode: ExecutionMode,
+        suppressedParameterIds: Set<String> = emptySet(),
     ): List<String> {
         val merged = LinkedHashMap<String, Any?>(preset.values.size + overrides.size)
         merged.putAll(preset.values)
         merged.putAll(overrides)
-        return build(manifest, merged, executionMode)
+        return build(manifest, merged, executionMode, suppressedParameterIds)
     }
 
     private fun validateBinary(binary: String) {

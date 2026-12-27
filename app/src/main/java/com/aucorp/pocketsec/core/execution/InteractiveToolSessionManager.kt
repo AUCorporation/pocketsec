@@ -45,7 +45,14 @@ data class InteractiveSessionUiState(
     val lines: List<LogLine> = emptyList(),
     val totalDroppedLines: Long = 0L,
     val isEchoDisabled: Boolean = false,
-)
+    val readiness: TerminalReadiness = TerminalReadiness.NOT_APPLICABLE,
+) {
+    /**
+     * True only while the interactive PTY session is alive and confirmed ready for terminal input.
+     */
+    val canOpenTerminal: Boolean
+        get() = isRunning && readiness == TerminalReadiness.READY
+}
 
 /**
  * Manages a single interactive POSIX PTY tool session (such as `ssh`) using [PtyProcessBridge],
@@ -65,17 +72,22 @@ class InteractiveToolSessionManager(
     private val maxLines: Int = RingBufferLogStore.DEFAULT_MAX_LINES,
     private val maxLineChars: Int = ProcessRunner.DEFAULT_MAX_LINE_CHARS,
     private val terminateGraceMs: Long = DEFAULT_TERMINATE_GRACE_MS,
+    private val netcatQuietReadyDelayMs: Long = DEFAULT_NETCAT_QUIET_READY_DELAY_MS,
     private val onArchiveSaved: (() -> Unit)? = null,
 ) {
     init {
         require(flushIntervalMs > 0L) { "flushIntervalMs must be positive." }
         require(maxLineChars > 0) { "maxLineChars must be positive." }
         require(terminateGraceMs >= 0L) { "terminateGraceMs must be non-negative." }
+        require(netcatQuietReadyDelayMs >= 0L) { "netcatQuietReadyDelayMs must be non-negative." }
     }
 
     private class ActiveSession(
         val handle: PtyProcessHandle,
+        val toolId: String,
         val writeLock: Any = Any(),
+        val readinessLock: Any = Any(),
+        var readinessAssessment: ReadinessAssessment = TerminalReadinessEvaluator.initialForStart(),
         val stopRequested: AtomicBoolean = AtomicBoolean(false),
         val terminationStarted: AtomicBoolean = AtomicBoolean(false),
         val reaped: AtomicBoolean = AtomicBoolean(false),
@@ -245,6 +257,7 @@ class InteractiveToolSessionManager(
                 lines = emptyList(),
                 totalDroppedLines = 0L,
                 errorMessage = null,
+                readiness = if (it.isRunning) it.readiness else TerminalReadiness.NOT_APPLICABLE,
             )
         }
     }
@@ -394,6 +407,7 @@ class InteractiveToolSessionManager(
             lines = emptyList(),
             totalDroppedLines = 0L,
             isEchoDisabled = false,
+            readiness = TerminalReadiness.CONNECTING,
         )
 
         val readySignal = CompletableDeferred<Unit>()
@@ -409,7 +423,10 @@ class InteractiveToolSessionManager(
                         rows = currentRows,
                         cols = currentCols,
                     )
-                    val session = ActiveSession(handle = handle)
+                    val session = ActiveSession(
+                        handle = handle,
+                        toolId = manifest.id,
+                    )
                     activeSession = session
 
                     val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
@@ -421,6 +438,15 @@ class InteractiveToolSessionManager(
                     }
 
                     val initialEchoDisabled = runCatching { handle.isEchoDisabled() }.getOrDefault(false)
+                    val initialReadiness = synchronized(session.readinessLock) {
+                        session.readinessAssessment = TerminalReadinessEvaluator.onEchoStateChanged(
+                            toolId = session.toolId,
+                            current = session.readinessAssessment,
+                            isRunning = true,
+                            isEchoDisabled = initialEchoDisabled,
+                        )
+                        session.readinessAssessment.readiness
+                    }
                     _state.update {
                         it.copy(
                             isRunning = true,
@@ -429,6 +455,7 @@ class InteractiveToolSessionManager(
                             errorMessage = null,
                             exitCode = null,
                             isEchoDisabled = initialEchoDisabled,
+                            readiness = initialReadiness,
                         )
                     }
                     flushSnapshot()
@@ -443,8 +470,20 @@ class InteractiveToolSessionManager(
                         }
                     }
 
+                    val quietReadyJob = if (session.toolId == "netcat") {
+                        launch(ioDispatcher) {
+                            delay(netcatQuietReadyDelayMs)
+                            if (isActive && !session.stopRequested.get() && activeSession === session) {
+                                evaluateQuietStability(session)
+                            }
+                        }
+                    } else {
+                        null
+                    }
+
                     try {
                         readPtyStream(session)
+                        quietReadyJob?.cancel()
 
                         if (!session.stopRequested.get()) {
                             runCatching { handle.closeMaster() }
@@ -457,12 +496,14 @@ class InteractiveToolSessionManager(
                                         _state.update { it.copy(exitCode = it.exitCode ?: normalizedCode) }
                                     }
                                     if (!session.stopRequested.get()) {
+                                        markSessionEnded(session)
                                         appendExitDiagnosticOnce(session, normalizedCode)
                                         _state.update {
                                             it.copy(
                                                 isRunning = false,
                                                 exitCode = normalizedCode,
                                                 isEchoDisabled = false,
+                                                readiness = TerminalReadiness.ENDED,
                                             )
                                         }
                                         flushSnapshot()
@@ -473,6 +514,7 @@ class InteractiveToolSessionManager(
                     } finally {
                         cancelHandle?.dispose()
                         withContext(NonCancellable + ioDispatcher) {
+                            quietReadyJob?.cancel()
                             flusherJob.cancel()
                             var finalCode: Int? = null
                             if (!session.reaped.get()) {
@@ -484,6 +526,7 @@ class InteractiveToolSessionManager(
                                 runCatching { handle.closeMaster() }
                             }
                             if (activeSession === session) {
+                                markSessionEnded(session)
                                 val resolvedCode = _state.value.exitCode ?: finalCode
                                 if (resolvedCode != null || session.reaped.get()) {
                                     appendExitDiagnosticOnce(session, resolvedCode)
@@ -493,6 +536,7 @@ class InteractiveToolSessionManager(
                                     it.copy(
                                         isRunning = false,
                                         isEchoDisabled = false,
+                                        readiness = TerminalReadiness.ENDED,
                                     )
                                 }
                                 flushSnapshot()
@@ -511,6 +555,7 @@ class InteractiveToolSessionManager(
                         isRunning = false,
                         errorMessage = message,
                         isEchoDisabled = false,
+                        readiness = TerminalReadiness.ENDED,
                     )
                 }
                 flushSnapshot()
@@ -543,6 +588,7 @@ class InteractiveToolSessionManager(
         }
         val resolvedExitCode = _state.value.exitCode ?: exitCode
         if (session != null) {
+            markSessionEnded(session)
             appendExitDiagnosticOnce(session, resolvedExitCode)
         }
         activeSession = null
@@ -552,6 +598,11 @@ class InteractiveToolSessionManager(
                 isRunning = false,
                 isEchoDisabled = false,
                 exitCode = resolvedExitCode,
+                readiness = if (session != null || state.readiness != TerminalReadiness.NOT_APPLICABLE) {
+                    TerminalReadiness.ENDED
+                } else {
+                    TerminalReadiness.NOT_APPLICABLE
+                },
             )
         }
         flushSnapshot()
@@ -608,6 +659,7 @@ class InteractiveToolSessionManager(
                     )
                 )
                 dirty.set(true)
+                evaluateOutputReadiness(session, text)
             },
             onUpsertProgress = { text ->
                 logStore.upsertTransient(
@@ -618,6 +670,7 @@ class InteractiveToolSessionManager(
                     )
                 )
                 dirty.set(true)
+                evaluateOutputReadiness(session, text)
             },
             onFinalizeProgress = {
                 logStore.finalizeTransient(StreamType.STDOUT)
@@ -696,8 +749,89 @@ class InteractiveToolSessionManager(
     private fun refreshEchoState(session: ActiveSession) {
         if (session.stopRequested.get() || activeSession !== session) return
         val echoDisabled = runCatching { session.handle.isEchoDisabled() }.getOrDefault(false)
-        if (_state.value.isEchoDisabled != echoDisabled) {
-            _state.update { it.copy(isEchoDisabled = echoDisabled) }
+        val updatedReadiness = synchronized(session.readinessLock) {
+            if (session.stopRequested.get() || session.reaped.get() || activeSession !== session) {
+                return
+            }
+            session.readinessAssessment = TerminalReadinessEvaluator.onEchoStateChanged(
+                toolId = session.toolId,
+                current = session.readinessAssessment,
+                isRunning = true,
+                isEchoDisabled = echoDisabled,
+            )
+            session.readinessAssessment.readiness
+        }
+        if (_state.value.isEchoDisabled != echoDisabled || _state.value.readiness != updatedReadiness) {
+            _state.update { current ->
+                if (!current.isRunning || activeSession !== session) {
+                    current
+                } else {
+                    current.copy(
+                        isEchoDisabled = echoDisabled,
+                        readiness = updatedReadiness,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun evaluateOutputReadiness(session: ActiveSession, line: String) {
+        if (session.stopRequested.get() || activeSession !== session) return
+        val echoDisabled = _state.value.isEchoDisabled ||
+            runCatching { session.handle.isEchoDisabled() }.getOrDefault(false)
+        val updatedReadiness = synchronized(session.readinessLock) {
+            if (session.stopRequested.get() || session.reaped.get() || activeSession !== session) {
+                return
+            }
+            session.readinessAssessment = TerminalReadinessEvaluator.onOutputLine(
+                toolId = session.toolId,
+                current = session.readinessAssessment,
+                line = line,
+                isRunning = true,
+                isEchoDisabled = echoDisabled,
+            )
+            session.readinessAssessment.readiness
+        }
+        if (_state.value.readiness != updatedReadiness) {
+            _state.update { current ->
+                if (!current.isRunning || activeSession !== session) {
+                    current
+                } else {
+                    current.copy(readiness = updatedReadiness)
+                }
+            }
+        }
+    }
+
+    private fun evaluateQuietStability(session: ActiveSession) {
+        val updatedReadiness = synchronized(session.readinessLock) {
+            if (session.stopRequested.get() || session.reaped.get() || activeSession !== session) {
+                return
+            }
+            if (!_state.value.isRunning) {
+                return
+            }
+            session.readinessAssessment = TerminalReadinessEvaluator.onQuietStabilityElapsed(
+                toolId = session.toolId,
+                current = session.readinessAssessment,
+                isRunning = true,
+            )
+            session.readinessAssessment.readiness
+        }
+        if (_state.value.readiness != updatedReadiness) {
+            _state.update { current ->
+                if (!current.isRunning || activeSession !== session) {
+                    current
+                } else {
+                    current.copy(readiness = updatedReadiness)
+                }
+            }
+        }
+    }
+
+    private fun markSessionEnded(session: ActiveSession) {
+        synchronized(session.readinessLock) {
+            session.readinessAssessment = TerminalReadinessEvaluator.onSessionEnded(session.readinessAssessment)
         }
     }
 
@@ -796,6 +930,7 @@ class InteractiveToolSessionManager(
     companion object {
         const val DEFAULT_FLUSH_INTERVAL_MS: Long = 75L
         const val DEFAULT_TERMINATE_GRACE_MS: Long = 500L
+        const val DEFAULT_NETCAT_QUIET_READY_DELAY_MS: Long = 500L
         const val MAX_INPUT_LENGTH: Int = 8_192
         const val MAX_HISTORY_SIZE: Int = 200
         private const val READ_BUFFER_SIZE: Int = 4_096
