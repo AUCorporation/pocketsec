@@ -41,6 +41,20 @@ Lists readable strings from the binary's data sections.
 r2 -q -c iz /work/challenge.elf
 ```
 
+## Interactive Session Commands
+
+By default, PocketSec runs `radare2` in fast batch mode using `-q -c` to print output and exit. Turn on **Interactive Terminal Mode** when you want to explore a binary step by step: PocketSec automatically bypasses `-q` while still running any `-c` startup command (such as `aaa`) before dropping you into the `[0x...]>` prompt.
+
+### Core In-Session Commands
+- **`aaa`:** Runs deep auto-analysis to discover functions, strings, and cross-references (skip on very large binaries on low-RAM devices).
+- **`afl`:** Lists discovered functions with their addresses and sizes.
+- **`iz`:** Prints readable strings found in the binary's data sections.
+- **`iS`:** Displays ELF/binary sections, permissions, and memory offsets.
+- **`s main`:** Seeks (moves the current cursor) to the `main` function.
+- **`pdf`:** Disassembles the function at the current seek address.
+- **`px 64`:** Prints a 64-byte hex and ASCII dump starting at the current address.
+- **`q`:** Quits the interactive `r2` session cleanly.
+
 ## Reading the Output
 - **`sym.main`:** Entry function where most C/C++ program logic begins.
 - **`strcmp`:** Imported string comparison function—often near a password or flag check.

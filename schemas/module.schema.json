@@ -28,6 +28,9 @@
       "execution_mode": {
         "const": "standard"
       },
+      "explorer_mode": {
+        "const": "none"
+      },
       "parameters": {
         "maxItems": 0
       },
@@ -66,10 +69,22 @@
       "type": "string",
       "enum": [
         "standard",
-        "interactive"
+        "interactive",
+        "hybrid"
       ],
       "default": "standard",
-      "description": "Controls whether an executable tool runs in standard output-streaming mode ('standard') or a dedicated POSIX PTY interactive session screen ('interactive')."
+      "description": "Controls whether an executable tool runs in standard streaming mode ('standard'), always in a POSIX PTY session ('interactive'), or supports an opt-in Interactive Terminal Mode toggle ('hybrid')."
+    },
+    "explorer_mode": {
+      "type": "string",
+      "enum": [
+        "none",
+        "cards",
+        "ports",
+        "guided_db"
+      ],
+      "default": "none",
+      "description": "Optional structured GUI explorer mode ('none' default; 'cards', 'ports', or 'guided_db' permitted strictly on executable tools)."
     },
     "category": {
       "type": "string",

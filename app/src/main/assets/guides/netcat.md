@@ -42,6 +42,28 @@ Opens a local verbose TCP listener on port `4444` for authorized lab exercises. 
 nc -l -v 4444
 ```
 
+## Interactive Session Commands
+
+Netcat supports **Interactive Terminal Mode** in PocketSec whenever **Zero-I/O Port Scan (`-z`)** is turned off. Turn on Interactive Terminal Mode before running to talk directly with a remote service or an incoming lab connection over a live PTY.
+
+### 1. Sending a Raw HTTP Request
+Connect to a web port (for example `80`) with `-z` disabled and `-v` enabled, then type the request lines manually followed by a **blank line** (press Enter twice at the end):
+
+```text
+GET / HTTP/1.1
+Host: target
+
+```
+
+Replace `target` with the remote hostname or IP address. The server waits for that trailing blank line before sending back headers and body.
+
+### 2. Interactive TCP Listener
+Enable **Listen Mode (`-l`)** and set a positional port such as `4444` (leave the target host empty to bind all interfaces). Because Alpine ships OpenBSD `nc`, the listen port is passed **positionally**, never with `-p`. Once a client connects, anything you type is sent over the socket and incoming data prints live.
+
+### 3. Clean Disconnect
+- **`Ctrl+C` (`^C`):** Immediately closes the active connection or stops the listener.
+- **`Ctrl+D` (`^D`):** Sends EOF on standard input to close the outgoing stream cleanly.
+
 ## Reading the Output
 - **`succeeded!`:** The remote TCP or UDP port accepted the probe and is reachable.
 - **`Connection refused`:** The host responded, but no service is currently listening on that port.

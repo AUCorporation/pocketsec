@@ -245,13 +245,23 @@ def main() -> int:
         is_resource = module_type == "resource"
 
         execution_mode = data.get("execution_mode", "standard")
-        if execution_mode not in ("standard", "interactive"):
+        if execution_mode not in ("standard", "interactive", "hybrid"):
             errors.append(
-                f"{rel_manifest}: invalid execution_mode '{execution_mode}' (allowed: 'standard', 'interactive')"
+                f"{rel_manifest}: invalid execution_mode '{execution_mode}' (allowed: 'standard', 'interactive', 'hybrid')"
             )
-        elif execution_mode == "interactive" and is_resource:
+        elif execution_mode != "standard" and is_resource:
             errors.append(
-                f"{rel_manifest}: execution_mode 'interactive' is only permitted when module_type == 'tool'"
+                f"{rel_manifest}: execution_mode '{execution_mode}' is only permitted when module_type == 'tool'"
+            )
+
+        explorer_mode = data.get("explorer_mode", "none")
+        if explorer_mode not in ("none", "cards", "ports", "guided_db"):
+            errors.append(
+                f"{rel_manifest}: invalid explorer_mode '{explorer_mode}' (allowed: 'none', 'cards', 'ports', 'guided_db')"
+            )
+        elif explorer_mode != "none" and is_resource:
+            errors.append(
+                f"{rel_manifest}: explorer_mode '{explorer_mode}' is only permitted when module_type == 'tool'"
             )
 
         binary = data.get("binary")

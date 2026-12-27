@@ -4,6 +4,7 @@
   "description": "Lightweight TCP/UDP networking utility for banner grabbing, port checks, and listeners.",
   "category": "network",
   "binary": "nc",
+  "execution_mode": "hybrid",
   "install_source": "alpine_apk",
   "packages": [
     "netcat-openbsd"

@@ -4,6 +4,7 @@
   "description": "Lightweight reverse engineering framework for inspecting binaries, functions, and imports.",
   "category": "forensics",
   "binary": "r2",
+  "execution_mode": "hybrid",
   "install_source": "alpine_apk",
   "packages": [
     "radare2"
