@@ -17,6 +17,7 @@ data class InteractiveModeDecision(
     val disabledReason: String? = null,
     val suppressedParameterIds: Set<String> = emptySet(),
     val suppressionNote: String? = null,
+    val suppressedParameterNotes: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -26,6 +27,9 @@ object InteractiveExecutionPolicy {
 
     const val NETCAT_ZERO_IO_DISABLED_REASON: String =
         "Disabled while Zero-I/O scan (-z) is enabled"
+
+    const val NETCAT_TIMEOUT_SUPPRESSION_NOTE: String =
+        "Disabled in Interactive Terminal Mode so idle sessions stay open"
 
     const val RADARE2_QUIET_SUPPRESSION_NOTE: String =
         "Quiet mode (-q) is bypassed in Interactive Terminal Mode so radare2 stays open at its prompt."
@@ -78,9 +82,17 @@ object InteractiveExecutionPolicy {
                         canEnableInteractiveMode = false,
                         disabledReason = NETCAT_ZERO_IO_DISABLED_REASON,
                     )
+                } else if (interactiveToggleEnabled) {
+                    InteractiveModeDecision(
+                        useInteractivePty = true,
+                        canEnableInteractiveMode = true,
+                        suppressedParameterIds = setOf("timeout"),
+                        suppressionNote = NETCAT_TIMEOUT_SUPPRESSION_NOTE,
+                        suppressedParameterNotes = mapOf("timeout" to NETCAT_TIMEOUT_SUPPRESSION_NOTE),
+                    )
                 } else {
                     InteractiveModeDecision(
-                        useInteractivePty = interactiveToggleEnabled,
+                        useInteractivePty = false,
                         canEnableInteractiveMode = true,
                     )
                 }
@@ -93,6 +105,7 @@ object InteractiveExecutionPolicy {
                         canEnableInteractiveMode = true,
                         suppressedParameterIds = setOf("quiet"),
                         suppressionNote = RADARE2_QUIET_SUPPRESSION_NOTE,
+                        suppressedParameterNotes = mapOf("quiet" to RADARE2_QUIET_SUPPRESSION_NOTE),
                     )
                 } else {
                     InteractiveModeDecision(

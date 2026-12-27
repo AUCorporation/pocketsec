@@ -46,7 +46,7 @@ class InteractiveExecutionPolicyTest {
     }
 
     @Test
-    fun sshIsAlwaysInteractiveRegardlessOfToggleState() {
+    fun sshIsAlwaysInteractiveRegardlessOfToggleState(): Unit {
         val whenOff = InteractiveExecutionPolicy.evaluate(
             manifest = sshManifest,
             formValues = mapOf("target" to "10.10.10.10"),
@@ -67,7 +67,7 @@ class InteractiveExecutionPolicyTest {
     }
 
     @Test
-    fun standardToolsAndResourcesAreNeverInteractive() {
+    fun standardToolsAndResourcesAreNeverInteractive(): Unit {
         val nmapDecision = InteractiveExecutionPolicy.evaluate(
             manifest = nmapManifest,
             formValues = mapOf("target" to "10.10.10.10"),
@@ -88,7 +88,7 @@ class InteractiveExecutionPolicyTest {
     }
 
     @Test
-    fun netcatZeroIoDisablesInteractiveModeAndPreservesAllExistingPresets() {
+    fun netcatZeroIoDisablesInteractiveModeAndPreservesAllExistingPresets(): Unit {
         // String "true", Boolean true, and JsonPrimitive(true) all disable interactive mode.
         for (zeroIoValue in listOf<Any>("true", true, JsonPrimitive(true))) {
             val decision = InteractiveExecutionPolicy.evaluate(
@@ -100,26 +100,36 @@ class InteractiveExecutionPolicyTest {
             assertFalse(decision.useInteractivePty)
             assertEquals(InteractiveExecutionPolicy.NETCAT_ZERO_IO_DISABLED_REASON, decision.disabledReason)
             assertTrue(decision.suppressedParameterIds.isEmpty())
+            assertTrue(decision.suppressedParameterNotes.isEmpty())
         }
 
         // Without zero_io, netcat honors interactiveToggleEnabled.
         val listenOff = InteractiveExecutionPolicy.evaluate(
             manifest = netcatHybridManifest,
-            formValues = mapOf("listen_mode" to "true", "port" to "4444"),
+            formValues = mapOf("listen_mode" to "true", "port" to "4444", "timeout" to "3"),
             interactiveToggleEnabled = false,
         )
         assertTrue(listenOff.canEnableInteractiveMode)
         assertFalse(listenOff.useInteractivePty)
         assertNull(listenOff.disabledReason)
+        assertTrue(listenOff.suppressedParameterIds.isEmpty())
+        assertNull(listenOff.suppressionNote)
+        assertTrue(listenOff.suppressedParameterNotes.isEmpty())
 
         val listenOn = InteractiveExecutionPolicy.evaluate(
             manifest = netcatHybridManifest,
-            formValues = mapOf("listen_mode" to "true", "zero_io" to "false", "port" to "4444"),
+            formValues = mapOf("listen_mode" to "true", "zero_io" to "false", "port" to "4444", "timeout" to "3"),
             interactiveToggleEnabled = true,
         )
         assertTrue(listenOn.canEnableInteractiveMode)
         assertTrue(listenOn.useInteractivePty)
         assertNull(listenOn.disabledReason)
+        assertEquals(setOf("timeout"), listenOn.suppressedParameterIds)
+        assertEquals(InteractiveExecutionPolicy.NETCAT_TIMEOUT_SUPPRESSION_NOTE, listenOn.suppressionNote)
+        assertEquals(
+            mapOf("timeout" to InteractiveExecutionPolicy.NETCAT_TIMEOUT_SUPPRESSION_NOTE),
+            listenOn.suppressedParameterNotes,
+        )
 
         // All existing netcat presets remain 100% intact.
         val tcpCheck = netcatHybridManifest.presets.first { it.id == "tcp_port_check" }
@@ -157,7 +167,55 @@ class InteractiveExecutionPolicyTest {
     }
 
     @Test
-    fun radare2PreservesQuietInStandardModeAndSuppressesQuietInInteractiveMode() {
+    fun netcatSuppressesTimeoutInInteractiveModeAndRestoresItInStandardMode(): Unit {
+        val values = linkedMapOf<String, Any?>(
+            "target" to "10.10.10.10",
+            "port" to "4444",
+            "verbose" to true,
+            "timeout" to "3",
+        )
+
+        val interactiveDecision = InteractiveExecutionPolicy.evaluate(
+            manifest = netcatHybridManifest,
+            formValues = values,
+            interactiveToggleEnabled = true,
+        )
+        assertTrue(interactiveDecision.useInteractivePty)
+        assertTrue(interactiveDecision.canEnableInteractiveMode)
+        assertEquals(setOf("timeout"), interactiveDecision.suppressedParameterIds)
+        assertEquals(
+            InteractiveExecutionPolicy.NETCAT_TIMEOUT_SUPPRESSION_NOTE,
+            interactiveDecision.suppressionNote,
+        )
+        assertEquals(
+            InteractiveExecutionPolicy.NETCAT_TIMEOUT_SUPPRESSION_NOTE,
+            interactiveDecision.suppressedParameterNotes["timeout"],
+        )
+
+        val interactiveArgv = SafeCommandBuilder.buildForInteractiveMode(
+            manifest = netcatHybridManifest,
+            values = values,
+            executionMode = ExecutionMode.PROOT,
+            interactiveToggleEnabled = true,
+        )
+        assertEquals(listOf("nc", "-v", "10.10.10.10", "4444"), interactiveArgv)
+        assertFalse("-w" in interactiveArgv)
+        assertFalse("3" in interactiveArgv)
+        // Underlying form value must remain preserved for when interactive mode is turned off.
+        assertEquals("3", values["timeout"])
+
+        // Turning interactive mode back off restores `-w 3` cleanly.
+        val standardArgv = SafeCommandBuilder.buildForInteractiveMode(
+            manifest = netcatHybridManifest,
+            values = values,
+            executionMode = ExecutionMode.PROOT,
+            interactiveToggleEnabled = false,
+        )
+        assertEquals(listOf("nc", "-v", "-w", "3", "10.10.10.10", "4444"), standardArgv)
+    }
+
+    @Test
+    fun radare2PreservesQuietInStandardModeAndSuppressesQuietInInteractiveMode(): Unit {
         val values = linkedMapOf<String, Any?>(
             "file_path" to "/work/challenge.elf",
             "auto_analyze" to true,
@@ -174,6 +232,7 @@ class InteractiveExecutionPolicyTest {
         assertFalse(standardDecision.useInteractivePty)
         assertTrue(standardDecision.suppressedParameterIds.isEmpty())
         assertNull(standardDecision.suppressionNote)
+        assertTrue(standardDecision.suppressedParameterNotes.isEmpty())
 
         val standardArgv = SafeCommandBuilder.buildForInteractiveMode(
             manifest = radare2HybridManifest,
@@ -198,6 +257,10 @@ class InteractiveExecutionPolicyTest {
             InteractiveExecutionPolicy.RADARE2_QUIET_SUPPRESSION_NOTE,
             interactiveDecision.suppressionNote,
         )
+        assertEquals(
+            mapOf("quiet" to InteractiveExecutionPolicy.RADARE2_QUIET_SUPPRESSION_NOTE),
+            interactiveDecision.suppressedParameterNotes,
+        )
 
         val interactiveArgv = SafeCommandBuilder.buildForInteractiveMode(
             manifest = radare2HybridManifest,
@@ -215,7 +278,7 @@ class InteractiveExecutionPolicyTest {
     }
 
     @Test
-    fun suppressedParametersNeverWeakenValidationOnRemainingActiveArguments() {
+    fun suppressedParametersNeverWeakenValidationOnRemainingActiveArguments(): Unit {
         assertThrows(CommandBuildException.InvalidInputException::class.java) {
             SafeCommandBuilder.buildForInteractiveMode(
                 manifest = radare2HybridManifest,
@@ -231,7 +294,7 @@ class InteractiveExecutionPolicyTest {
     }
 
     @Test
-    fun genericHybridToolHonorsToggleWithoutParameterSuppression() {
+    fun genericHybridToolHonorsToggleWithoutParameterSuppression(): Unit {
         val genericHybrid = ToolManifest(
             id = "custom-hybrid",
             name = "Custom Hybrid",
