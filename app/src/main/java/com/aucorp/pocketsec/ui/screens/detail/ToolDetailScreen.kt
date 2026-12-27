@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
@@ -723,7 +724,9 @@ fun ToolDetailScreen(
         snackbarHost = {
             SnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier.imePadding(),
+                modifier = Modifier
+                    .consumeWindowInsets(WindowInsets.navigationBars)
+                    .imePadding(),
             )
         },
         topBar = {
@@ -1498,7 +1501,9 @@ private fun ResourcePackDetailScreen(
         snackbarHost = {
             SnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier.imePadding(),
+                modifier = Modifier
+                    .consumeWindowInsets(WindowInsets.navigationBars)
+                    .imePadding(),
             )
         },
         topBar = {

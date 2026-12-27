@@ -191,6 +191,10 @@ class InteractiveSessionUiPolicyTest {
         assertTrue(ncInteractive.useInteractivePty)
         assertEquals(setOf("timeout"), ncInteractive.suppressedParameterIds)
         assertEquals(
+            InteractiveExecutionPolicy.NETCAT_TIMEOUT_CARD_SUPPRESSION_NOTE,
+            ncInteractive.suppressionNote,
+        )
+        assertEquals(
             InteractiveExecutionPolicy.NETCAT_TIMEOUT_SUPPRESSION_NOTE,
             ncInteractive.suppressedParameterNotes["timeout"],
         )

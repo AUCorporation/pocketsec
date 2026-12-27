@@ -1073,6 +1073,7 @@ class ToolFormStateReducerTest {
         var state = reducer.initialState(netcatManifest, ExecutionMode.PROOT, isLowRamDevice = false)
         state = reducer.onTextChanged(state, "target", "10.10.10.10").state
         state = reducer.onTextChanged(state, "port", "4444").state
+        state = reducer.onTextChanged(state, "timeout", "3").state
         assertEquals("3", state.values["timeout"])
 
         val standardPreview = state.preview as CommandPreview.Ready
@@ -1085,6 +1086,10 @@ class ToolFormStateReducerTest {
             interactiveToggleEnabled = true,
         )
         assertEquals(setOf("timeout"), interactiveDecision.suppressedParameterIds)
+        assertEquals(
+            InteractiveExecutionPolicy.NETCAT_TIMEOUT_CARD_SUPPRESSION_NOTE,
+            interactiveDecision.suppressionNote,
+        )
         assertEquals(
             InteractiveExecutionPolicy.NETCAT_TIMEOUT_SUPPRESSION_NOTE,
             interactiveDecision.suppressedParameterNotes["timeout"],
@@ -1110,6 +1115,20 @@ class ToolFormStateReducerTest {
         val interactivePreview = state.preview as CommandPreview.Ready
         assertFalse("-w" in interactivePreview.argv)
         assertEquals("3", state.values["timeout"])
+
+        // Toggling zero_io ON while interactiveToggleEnabled = true disables interactive mode and restores -w 3.
+        val withZeroIo = reducer.onToggleChanged(state, "zero_io", true).state
+        val zeroIoDecision = InteractiveExecutionPolicy.evaluate(
+            manifest = netcatManifest,
+            formValues = withZeroIo.values,
+            interactiveToggleEnabled = true,
+        )
+        assertFalse(zeroIoDecision.canEnableInteractiveMode)
+        assertFalse(zeroIoDecision.useInteractivePty)
+        assertTrue(zeroIoDecision.suppressedParameterIds.isEmpty())
+        val zeroIoSynced = reducer.onSuppressedParametersChanged(withZeroIo, zeroIoDecision.suppressedParameterIds).state
+        val zeroIoPreview = zeroIoSynced.preview as CommandPreview.Ready
+        assertTrue("-w" in zeroIoPreview.argv && "3" in zeroIoPreview.argv)
 
         // Disabling interactive mode restores -w 3 immediately in the live command preview.
         state = reducer.onSuppressedParametersChanged(state, emptySet()).state

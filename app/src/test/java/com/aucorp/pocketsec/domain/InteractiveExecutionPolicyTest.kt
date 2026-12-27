@@ -125,7 +125,7 @@ class InteractiveExecutionPolicyTest {
         assertTrue(listenOn.useInteractivePty)
         assertNull(listenOn.disabledReason)
         assertEquals(setOf("timeout"), listenOn.suppressedParameterIds)
-        assertEquals(InteractiveExecutionPolicy.NETCAT_TIMEOUT_SUPPRESSION_NOTE, listenOn.suppressionNote)
+        assertEquals(InteractiveExecutionPolicy.NETCAT_TIMEOUT_CARD_SUPPRESSION_NOTE, listenOn.suppressionNote)
         assertEquals(
             mapOf("timeout" to InteractiveExecutionPolicy.NETCAT_TIMEOUT_SUPPRESSION_NOTE),
             listenOn.suppressedParameterNotes,
@@ -184,7 +184,7 @@ class InteractiveExecutionPolicyTest {
         assertTrue(interactiveDecision.canEnableInteractiveMode)
         assertEquals(setOf("timeout"), interactiveDecision.suppressedParameterIds)
         assertEquals(
-            InteractiveExecutionPolicy.NETCAT_TIMEOUT_SUPPRESSION_NOTE,
+            InteractiveExecutionPolicy.NETCAT_TIMEOUT_CARD_SUPPRESSION_NOTE,
             interactiveDecision.suppressionNote,
         )
         assertEquals(

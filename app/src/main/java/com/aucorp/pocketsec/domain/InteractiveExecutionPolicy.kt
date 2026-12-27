@@ -31,6 +31,9 @@ object InteractiveExecutionPolicy {
     const val NETCAT_TIMEOUT_SUPPRESSION_NOTE: String =
         "Disabled in Interactive Terminal Mode so idle sessions stay open"
 
+    const val NETCAT_TIMEOUT_CARD_SUPPRESSION_NOTE: String =
+        "Timeout (-w) is bypassed in Interactive Terminal Mode so idle sessions stay open."
+
     const val RADARE2_QUIET_SUPPRESSION_NOTE: String =
         "Quiet mode (-q) is bypassed in Interactive Terminal Mode so radare2 stays open at its prompt."
 
@@ -87,7 +90,7 @@ object InteractiveExecutionPolicy {
                         useInteractivePty = true,
                         canEnableInteractiveMode = true,
                         suppressedParameterIds = setOf("timeout"),
-                        suppressionNote = NETCAT_TIMEOUT_SUPPRESSION_NOTE,
+                        suppressionNote = NETCAT_TIMEOUT_CARD_SUPPRESSION_NOTE,
                         suppressedParameterNotes = mapOf("timeout" to NETCAT_TIMEOUT_SUPPRESSION_NOTE),
                     )
                 } else {

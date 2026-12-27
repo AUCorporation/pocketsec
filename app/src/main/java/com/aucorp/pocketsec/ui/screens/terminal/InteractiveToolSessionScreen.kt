@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
@@ -50,7 +51,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -276,11 +279,17 @@ fun InteractiveToolSessionScreen(
         }
     }
 
-    // Keep the latest line visible right above the input bar when the soft keyboard opens.
-    val imeBottomPx = WindowInsets.ime.getBottom(LocalDensity.current)
-    LaunchedEffect(imeBottomPx) {
-        if (imeBottomPx > 0 && state.lines.isNotEmpty()) {
-            listState.scrollToItem(state.lines.lastIndex)
+    // Keep the latest line visible right above the input bar only when the soft keyboard opens.
+    val imeInsets = WindowInsets.ime
+    val density = LocalDensity.current
+    val currentLineCount by rememberUpdatedState(state.lines.size)
+    LaunchedEffect(imeInsets, density) {
+        var previousBottomPx = 0
+        snapshotFlow { imeInsets.getBottom(density) }.collect { bottomPx ->
+            if (bottomPx > previousBottomPx && currentLineCount > 0) {
+                listState.scrollToItem(currentLineCount - 1)
+            }
+            previousBottomPx = bottomPx
         }
     }
 
@@ -369,7 +378,9 @@ fun InteractiveToolSessionScreen(
         snackbarHost = {
             SnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier.imePadding(),
+                modifier = Modifier
+                    .consumeWindowInsets(WindowInsets.navigationBars)
+                    .imePadding(),
             )
         },
         topBar = {
