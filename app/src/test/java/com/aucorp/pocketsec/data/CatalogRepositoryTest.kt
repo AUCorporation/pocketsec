@@ -169,56 +169,48 @@ class CatalogRepositoryTest {
         )
 
         // Verify execution_mode & explorer_mode across all 22 modules:
-        // ssh is strictly INTERACTIVE; netcat and radare2 are strictly HYBRID;
-        // all other 19 modules are strictly STANDARD; all 22 modules default to ExplorerMode.NONE.
-        val sshManifest = loadedById.getValue("ssh")
-        assertEquals(
-            "Expected ssh manifest to use interactive execution_mode",
-            ToolExecutionMode.INTERACTIVE,
-            sshManifest.executionMode,
-        )
-        assertTrue("Expected ssh to be interactive-capable", sshManifest.isInteractiveCapable)
-        assertFalse("Expected ssh not to be hybrid", sshManifest.isHybridInteractive)
-        assertEquals(ExplorerMode.NONE, sshManifest.explorerMode)
-
+        // - execution_mode: ssh = INTERACTIVE; netcat & radare2 = HYBRID; all other 19 = STANDARD.
+        // - explorer_mode: searchsploit = CARDS; nmap = PORTS; sqlmap = GUIDED_DB; all other 19 = NONE.
         val hybridIds = setOf("netcat", "radare2")
+        val expectedExplorerModes = mapOf(
+            "searchsploit" to ExplorerMode.CARDS,
+            "nmap" to ExplorerMode.PORTS,
+            "sqlmap" to ExplorerMode.GUIDED_DB,
+        )
+        val expectedInteractiveCapableIds = setOf("ssh", "netcat", "radare2", "searchsploit", "nmap", "sqlmap")
+
         for ((id, manifest) in loadedById) {
+            val expectedExplorer = expectedExplorerModes[id] ?: ExplorerMode.NONE
             assertEquals(
-                "Expected '$id' manifest to use ExplorerMode.NONE",
-                ExplorerMode.NONE,
+                "Expected '$id' manifest to use ExplorerMode.$expectedExplorer",
+                expectedExplorer,
                 manifest.explorerMode,
             )
-            when (id) {
-                "ssh" -> Unit
-                in hybridIds -> {
-                    assertEquals(
-                        "Expected '$id' manifest to use hybrid execution_mode",
-                        ToolExecutionMode.HYBRID,
-                        manifest.executionMode,
-                    )
-                    assertTrue("Expected '$id' to be interactive-capable", manifest.isInteractiveCapable)
-                    assertTrue("Expected '$id' to be hybrid-interactive", manifest.isHybridInteractive)
-                }
-                else -> {
-                    assertEquals(
-                        "Expected '$id' manifest to use standard execution_mode",
-                        ToolExecutionMode.STANDARD,
-                        manifest.executionMode,
-                    )
-                    assertFalse(
-                        "Expected '$id' manifest not to be interactive-capable",
-                        manifest.isInteractiveCapable,
-                    )
-                    assertFalse(
-                        "Expected '$id' manifest not to be hybrid-interactive",
-                        manifest.isHybridInteractive,
-                    )
-                }
+
+            val expectedExec = when (id) {
+                "ssh" -> ToolExecutionMode.INTERACTIVE
+                in hybridIds -> ToolExecutionMode.HYBRID
+                else -> ToolExecutionMode.STANDARD
             }
+            assertEquals(
+                "Expected '$id' manifest to use ToolExecutionMode.$expectedExec",
+                expectedExec,
+                manifest.executionMode,
+            )
+            assertEquals(
+                "Expected '$id' isHybridInteractive mismatch",
+                id in hybridIds,
+                manifest.isHybridInteractive,
+            )
+            assertEquals(
+                "Expected '$id' isInteractiveCapable mismatch",
+                id in expectedInteractiveCapableIds,
+                manifest.isInteractiveCapable,
+            )
         }
         assertEquals(
-            "Expected interactive-capable catalog modules to be strictly ssh, netcat, and radare2",
-            setOf("ssh", "netcat", "radare2"),
+            "Expected interactive-capable catalog modules to be strictly ssh, netcat, radare2, searchsploit, nmap, and sqlmap",
+            expectedInteractiveCapableIds,
             loadedById.values.filter { it.isInteractiveCapable }.map { it.id }.toSet(),
         )
     }
