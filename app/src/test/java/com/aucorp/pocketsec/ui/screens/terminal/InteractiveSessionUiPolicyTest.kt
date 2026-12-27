@@ -65,9 +65,13 @@ class InteractiveSessionUiPolicyTest {
             .filter { InteractiveSessionUiPolicy.shouldShowInteractiveBadge(it) }
             .map { it.id }
             .toSet()
-        assertEquals(setOf("ssh", "netcat", "radare2"), badgedIds)
+        assertEquals(
+            setOf("ssh", "netcat", "radare2", "searchsploit", "nmap", "sqlmap"),
+            badgedIds,
+        )
 
-        assertFalse(InteractiveSessionUiPolicy.shouldShowInteractiveBadge(repository.loadManifest("nmap")))
+        assertFalse(InteractiveSessionUiPolicy.shouldShowInteractiveBadge(repository.loadManifest("curl")))
+        assertFalse(InteractiveSessionUiPolicy.shouldShowInteractiveBadge(repository.loadManifest("dig")))
         assertFalse(
             InteractiveSessionUiPolicy.shouldShowInteractiveBadge(
                 repository.loadManifest("ctf-mini-wordlists")

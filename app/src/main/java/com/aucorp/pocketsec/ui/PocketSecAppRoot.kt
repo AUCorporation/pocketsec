@@ -47,7 +47,10 @@ import com.aucorp.pocketsec.domain.model.ResourceImpact
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.ui.components.RootEnableConfirmDialog
 import com.aucorp.pocketsec.ui.navigation.PocketSecTab
+import com.aucorp.pocketsec.ui.screens.detail.HandoffResolution
 import com.aucorp.pocketsec.ui.screens.detail.ToolDetailScreen
+import com.aucorp.pocketsec.ui.screens.detail.ToolHandoffRequest
+import com.aucorp.pocketsec.ui.screens.detail.VisualExplorerUiPolicy
 import com.aucorp.pocketsec.ui.screens.mytools.MyToolsScreen
 import com.aucorp.pocketsec.ui.screens.store.StoreModuleItem
 import com.aucorp.pocketsec.ui.screens.store.StoreScreen
@@ -86,11 +89,16 @@ fun PocketSecAppRoot(container: AppContainer) {
     }
     var openedToolId by rememberSaveable { mutableStateOf<String?>(null) }
     var activeInteractiveToolName by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingHandoff by remember { mutableStateOf<ToolHandoffRequest?>(null) }
+    var nextHandoffToken by remember { mutableStateOf(1L) }
     var selectedCategory by remember { mutableStateOf<ModuleCategory?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var showRootConfirmDialog by remember { mutableStateOf(false) }
 
     var catalogEntries by remember { mutableStateOf<List<CatalogModuleMeta>>(emptyList()) }
+    val catalogNames = remember(catalogEntries) {
+        catalogEntries.associate { it.entry.id to it.entry.name }
+    }
 
     val catalogItems = remember(catalogEntries, installedModuleIds) {
         catalogEntries.map { meta ->
@@ -323,10 +331,52 @@ fun PocketSecAppRoot(container: AppContainer) {
                         snackbarHostState = snackbarHostState,
                         onLockedRootRowClick = { _ -> showRootRequiredSnackbar() },
                         onLogSaved = { container.refreshLogsAndStorage() },
-                        onBack = { openedToolId = null },
+                        onBack = {
+                            pendingHandoff = null
+                            openedToolId = null
+                        },
                         interactiveSessionManager = container.interactiveToolSessionManager,
                         onOpenInteractiveTerminal = { manifest ->
                             activeInteractiveToolName = manifest.name
+                        },
+                        pendingHandoff = pendingHandoff,
+                        onHandoffConsumed = { token ->
+                            if (pendingHandoff?.token == token) {
+                                pendingHandoff = null
+                            }
+                        },
+                        onPortHandoff = { target ->
+                            when (val resolution = VisualExplorerUiPolicy.resolveHandoffTarget(
+                                target = target,
+                                installedModuleIds = installedModuleIds,
+                                catalogNames = catalogNames,
+                            )) {
+                                is HandoffResolution.OpenTool -> {
+                                    pendingHandoff = ToolHandoffRequest(
+                                        token = nextHandoffToken++,
+                                        toolId = resolution.toolId,
+                                        prefillValues = resolution.prefillValues,
+                                    )
+                                    openedToolId = resolution.toolId
+                                }
+                                is HandoffResolution.NotInstalled -> {
+                                    scope.launch {
+                                        val result = snackbarHostState.showSnackbar(
+                                            message = context.getString(
+                                                R.string.explorer_handoff_not_installed,
+                                                resolution.displayName,
+                                            ),
+                                            actionLabel = context.getString(R.string.tab_store),
+                                            duration = SnackbarDuration.Short,
+                                        )
+                                        if (result == SnackbarResult.ActionPerformed) {
+                                            pendingHandoff = null
+                                            openedToolId = null
+                                            selectedTabName = PocketSecTab.STORE.name
+                                        }
+                                    }
+                                }
+                            }
                         },
                     )
                 }

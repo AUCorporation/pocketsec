@@ -313,6 +313,70 @@ class ToolFormStateReducer(
         )
     }
 
+    /**
+     * Applies cross-tool handoff [prefillValues] safely onto [state], coercing `"true"`/`"false"`
+     * strings for [ParameterType.TOGGLE] fields, keeping valid text/number/select strings,
+     * ignoring unknown parameter IDs, and recomputing preview/warnings/validation metadata.
+     */
+    fun applyPrefillValues(
+        state: ToolFormState,
+        prefillValues: Map<String, String>,
+    ): ReductionResult {
+        if (prefillValues.isEmpty()) return ReductionResult(state)
+        val updated = LinkedHashMap(state.values)
+        val effects = mutableListOf<FormEffect>()
+
+        for ((paramId, rawValue) in prefillValues) {
+            val parameter = state.manifest.findParameter(paramId) ?: continue
+            when (parameter.type) {
+                ParameterType.TOGGLE -> {
+                    val parsedBool = when (rawValue.trim().lowercase()) {
+                        "true" -> true
+                        "false" -> false
+                        else -> continue
+                    }
+                    if (parsedBool && parameter.requiresRoot && state.executionMode != ExecutionMode.ROOT) {
+                        effects.add(FormEffect.ShowRootRequiredSnackbar(parameter.label))
+                        continue
+                    }
+                    updated[paramId] = parsedBool
+                    if (parsedBool) {
+                        clearConflicts(state.manifest, updated, paramId)
+                    }
+                }
+                ParameterType.TEXT, ParameterType.NUMBER, ParameterType.SELECT -> {
+                    if (rawValue.isBlank()) {
+                        updated.remove(paramId)
+                    } else {
+                        if (parameter.requiresRoot && state.executionMode != ExecutionMode.ROOT) {
+                            effects.add(FormEffect.ShowRootRequiredSnackbar(parameter.label))
+                            continue
+                        }
+                        if (parameter.type == ParameterType.SELECT &&
+                            parameter.options.isNotEmpty() &&
+                            rawValue !in parameter.options
+                        ) {
+                            continue
+                        }
+                        updated[paramId] = rawValue
+                        clearConflicts(state.manifest, updated, paramId)
+                    }
+                }
+            }
+        }
+
+        return ReductionResult(
+            state = recomputeState(
+                manifest = state.manifest,
+                values = updated,
+                executionMode = state.executionMode,
+                isLowRamDevice = state.isLowRamDevice,
+                suppressedParameterIds = state.suppressedParameterIds,
+            ),
+            effects = effects,
+        )
+    }
+
     fun onExecutionModeChanged(
         state: ToolFormState,
         newMode: ExecutionMode,

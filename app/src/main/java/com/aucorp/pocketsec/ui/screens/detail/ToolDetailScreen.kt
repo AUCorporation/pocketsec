@@ -36,6 +36,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -78,10 +81,18 @@ import com.aucorp.pocketsec.core.execution.OutputArchiver
 import com.aucorp.pocketsec.core.execution.RingBufferLogStore
 import com.aucorp.pocketsec.core.execution.StreamType
 import com.aucorp.pocketsec.core.execution.TerminalReadiness
+import com.aucorp.pocketsec.core.explorer.NmapScanSummary
+import com.aucorp.pocketsec.core.explorer.NmapXmlSidecar
+import com.aucorp.pocketsec.core.explorer.PortHandoffTarget
+import com.aucorp.pocketsec.core.explorer.SearchSploitExplorerParser
+import com.aucorp.pocketsec.core.explorer.SqlmapGuidedActionBuilder
+import com.aucorp.pocketsec.core.explorer.SqlmapGuidedExplorerParser
+import com.aucorp.pocketsec.core.explorer.SqlmapGuidedStep
 import com.aucorp.pocketsec.data.files.WorkspaceFileRepository
 import com.aucorp.pocketsec.domain.CommandBuildException
 import com.aucorp.pocketsec.domain.InteractiveExecutionPolicy
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
+import com.aucorp.pocketsec.domain.model.ExplorerMode
 import com.aucorp.pocketsec.domain.model.FilePickerMode
 import com.aucorp.pocketsec.domain.model.ModuleType
 import com.aucorp.pocketsec.domain.model.OutputTip
@@ -138,6 +149,9 @@ fun ToolDetailScreen(
     modifier: Modifier = Modifier,
     interactiveSessionManager: InteractiveToolSessionManager? = null,
     onOpenInteractiveTerminal: ((manifest: ToolManifest) -> Unit)? = null,
+    pendingHandoff: ToolHandoffRequest? = null,
+    onHandoffConsumed: (Long) -> Unit = {},
+    onPortHandoff: (PortHandoffTarget) -> Unit = {},
 ) {
     if (manifest.moduleType == ModuleType.RESOURCE) {
         BackHandler(onBack = onBack)
@@ -266,6 +280,21 @@ fun ToolDetailScreen(
         formState = reducer.onExecutionModeChanged(formState, executionMode).state
     }
 
+    // Consume one-shot cross-tool handoff prefill values strictly once.
+    LaunchedEffect(manifest.id, pendingHandoff?.token) {
+        val request = pendingHandoff ?: return@LaunchedEffect
+        if (request.toolId == manifest.id) {
+            val result = reducer.applyPrefillValues(formState, request.prefillValues)
+            formState = result.state
+            result.effects.forEach { effect ->
+                if (effect is FormEffect.ShowRootRequiredSnackbar) {
+                    onLockedRootRowClick(effect.parameterLabel)
+                }
+            }
+            onHandoffConsumed(request.token)
+        }
+    }
+
     val hasWordlistPicker = remember(manifest.id) {
         manifest.parameters.any { it.filePicker?.mode == FilePickerMode.PERSISTENT_WORDLIST }
     }
@@ -349,6 +378,19 @@ fun ToolDetailScreen(
     var runningJob by remember(manifest.id) { mutableStateOf<Job?>(null) }
     val outputDirty = remember(manifest.id) { AtomicBoolean(false) }
 
+    var outputViewMode by remember(manifest.id) {
+        mutableStateOf(VisualExplorerUiPolicy.defaultOutputViewMode(manifest))
+    }
+    var nmapSummary by remember(manifest.id) { mutableStateOf<NmapScanSummary?>(null) }
+    var sqlmapGuidedState by remember(manifest.id) { mutableStateOf(SqlmapGuidedUiState()) }
+
+    val currentTargetUrl = (formState.values["url"] as? String).orEmpty()
+    LaunchedEffect(manifest.id, currentTargetUrl) {
+        if (manifest.explorerMode == ExplorerMode.GUIDED_DB) {
+            sqlmapGuidedState = SqlmapGuidedUiState()
+        }
+    }
+
     val parsedGuideBlocks = remember(guideMarkdown) {
         LightweightMarkdownParser.parse(guideMarkdown)
     }
@@ -358,6 +400,189 @@ fun ToolDetailScreen(
         onDispose {
             runningJob?.cancel()
         }
+    }
+
+    fun launchStandardProcess(
+        argv: List<String>,
+        enableNmapSidecar: Boolean,
+        onFinished: ((List<LogLine>) -> Unit)? = null,
+    ) {
+        val previousJob = runningJob
+        var currentJob: Job? = null
+        currentJob = scope.launch {
+            // Ensure previous execution exits and releases its resources before clearing the buffer.
+            previousJob?.cancelAndJoin()
+            logStore.clear()
+            outputDirty.set(false)
+            outputLines = emptyList()
+            if (enableNmapSidecar) {
+                nmapSummary = null
+            }
+
+            val sidecar = if (enableNmapSidecar) {
+                try {
+                    withContext(Dispatchers.IO) {
+                        NmapXmlSidecar.prepare(argv, rootfsDir)
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    null
+                }
+            } else {
+                null
+            }
+            val effectiveArgv = sidecar?.effectiveArgv ?: argv
+
+            val config = ExecutionConfig(
+                mode = executionMode,
+                workingDirectory = ExecutionConfig.DEFAULT_WORKING_DIRECTORY,
+                rootfsPath = withContext(Dispatchers.IO) { rootfsDir.canonicalPath },
+            )
+
+            // Coalesce rapid stdout/stderr bursts onto a ~75 ms cadence to keep Compose responsive.
+            val tickerJob = launch {
+                while (isActive) {
+                    delay(LOG_FLUSH_INTERVAL_MS)
+                    if (outputDirty.compareAndSet(true, false)) {
+                        outputLines = logStore.snapshot()
+                    }
+                }
+            }
+
+            var lastFlushMs = SystemClock.elapsedRealtime()
+            try {
+                executionBackend.execute(effectiveArgv, config, logStore).collect { event ->
+                    when (event) {
+                        is ExecutionEvent.Output -> {
+                            outputDirty.set(true)
+                            val now = SystemClock.elapsedRealtime()
+                            if (now - lastFlushMs >= LOG_FLUSH_INTERVAL_MS &&
+                                outputDirty.compareAndSet(true, false)
+                            ) {
+                                lastFlushMs = now
+                                outputLines = logStore.snapshot()
+                            }
+                        }
+
+                        is ExecutionEvent.Exited -> {
+                            logStore.append(
+                                LogLine(
+                                    timestampMs = System.currentTimeMillis(),
+                                    stream = StreamType.SYSTEM,
+                                    text = context.getString(R.string.form_exit_code, event.exitCode),
+                                )
+                            )
+                            outputDirty.set(false)
+                            outputLines = logStore.snapshot()
+                        }
+                    }
+                }
+                if (sidecar != null) {
+                    val parsed = withContext(Dispatchers.IO) {
+                        sidecar.parseAndCleanup()
+                    }
+                    if (parsed != null) {
+                        nmapSummary = parsed
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (throwable: Throwable) {
+                logStore.append(
+                    LogLine(
+                        timestampMs = System.currentTimeMillis(),
+                        stream = StreamType.STDERR,
+                        text = context.getString(
+                            R.string.form_execution_error,
+                            throwable.message ?: throwable::class.java.simpleName,
+                        ),
+                    )
+                )
+                outputDirty.set(false)
+                outputLines = logStore.snapshot()
+            } finally {
+                sidecar?.cleanup()
+                tickerJob.cancel()
+                if (outputDirty.compareAndSet(true, false)) {
+                    outputLines = logStore.snapshot()
+                }
+                onFinished?.invoke(logStore.snapshot())
+                if (runningJob === currentJob) {
+                    runningJob = null
+                }
+            }
+        }
+        runningJob = currentJob
+    }
+
+    fun triggerSqlmapGuidedStep(
+        step: SqlmapGuidedStep,
+        database: String?,
+        table: String?,
+    ) {
+        if (!isRootfsReady) {
+            scope.launch {
+                snackbarHostState.showSnackbar(context.getString(R.string.form_runtime_required))
+            }
+            return
+        }
+        if (!VisualExplorerUiPolicy.canTriggerGuidedStep(
+                isRunning = runningJob?.isActive == true,
+                step = step,
+                database = database,
+                table = table,
+            )
+        ) {
+            return
+        }
+        val guidedArgv = try {
+            SqlmapGuidedActionBuilder.buildCommand(
+                manifest = manifest,
+                baseValues = formState.values,
+                executionMode = executionMode,
+                step = step,
+                database = database,
+                table = table,
+            )
+        } catch (exception: Exception) {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    exception.message ?: context.getString(R.string.form_runtime_required)
+                )
+            }
+            return
+        }
+        sqlmapGuidedState = sqlmapGuidedState.copy(
+            selectedDatabase = when (step) {
+                SqlmapGuidedStep.LIST_DATABASES -> null
+                SqlmapGuidedStep.LIST_TABLES,
+                SqlmapGuidedStep.LIST_COLUMNS,
+                SqlmapGuidedStep.DUMP_PREVIEW,
+                -> database
+            },
+            selectedTable = when (step) {
+                SqlmapGuidedStep.LIST_DATABASES,
+                SqlmapGuidedStep.LIST_TABLES,
+                -> null
+                SqlmapGuidedStep.LIST_COLUMNS,
+                SqlmapGuidedStep.DUMP_PREVIEW,
+                -> table
+            },
+            activeStep = step,
+            activeDisplayCommand = guidedArgv.joinToString(separator = " "),
+        )
+        launchStandardProcess(
+            argv = guidedArgv,
+            enableNmapSidecar = false,
+            onFinished = { finalLines ->
+                val parsed = SqlmapGuidedExplorerParser.parseLogLines(finalLines)
+                sqlmapGuidedState = VisualExplorerUiPolicy.mergeSqlmapResult(
+                    current = sqlmapGuidedState,
+                    parsed = parsed,
+                ).copy(activeStep = null)
+            },
+        )
     }
 
     fun startExecution() {
@@ -406,86 +631,22 @@ fun ToolDetailScreen(
         }
 
         lastRunWasInteractive = false
-
-        val previousJob = runningJob
-        var currentJob: Job? = null
-        currentJob = scope.launch {
-            // Ensure previous execution exits and releases its resources before clearing the buffer.
-            previousJob?.cancelAndJoin()
-            logStore.clear()
-            outputDirty.set(false)
-            outputLines = emptyList()
-
-            val config = ExecutionConfig(
-                mode = executionMode,
-                workingDirectory = ExecutionConfig.DEFAULT_WORKING_DIRECTORY,
-                rootfsPath = withContext(Dispatchers.IO) { rootfsDir.canonicalPath },
-            )
-
-            // Coalesce rapid stdout/stderr bursts onto a ~75 ms cadence to keep Compose responsive.
-            val tickerJob = launch {
-                while (isActive) {
-                    delay(LOG_FLUSH_INTERVAL_MS)
-                    if (outputDirty.compareAndSet(true, false)) {
-                        outputLines = logStore.snapshot()
-                    }
-                }
-            }
-
-            var lastFlushMs = SystemClock.elapsedRealtime()
-            try {
-                executionBackend.execute(validatedArgv, config, logStore).collect { event ->
-                    when (event) {
-                        is ExecutionEvent.Output -> {
-                            outputDirty.set(true)
-                            val now = SystemClock.elapsedRealtime()
-                            if (now - lastFlushMs >= LOG_FLUSH_INTERVAL_MS &&
-                                outputDirty.compareAndSet(true, false)
-                            ) {
-                                lastFlushMs = now
-                                outputLines = logStore.snapshot()
-                            }
-                        }
-
-                        is ExecutionEvent.Exited -> {
-                            logStore.append(
-                                LogLine(
-                                    timestampMs = System.currentTimeMillis(),
-                                    stream = StreamType.SYSTEM,
-                                    text = context.getString(R.string.form_exit_code, event.exitCode),
-                                )
-                            )
-                            outputDirty.set(false)
-                            outputLines = logStore.snapshot()
-                        }
-                    }
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (throwable: Throwable) {
-                logStore.append(
-                    LogLine(
-                        timestampMs = System.currentTimeMillis(),
-                        stream = StreamType.STDERR,
-                        text = context.getString(
-                            R.string.form_execution_error,
-                            throwable.message ?: throwable::class.java.simpleName,
-                        ),
+        val isSqlmapGuided = manifest.explorerMode == ExplorerMode.GUIDED_DB
+        launchStandardProcess(
+            argv = validatedArgv,
+            enableNmapSidecar = manifest.explorerMode == ExplorerMode.PORTS,
+            onFinished = if (isSqlmapGuided) {
+                { finalLines ->
+                    val parsed = SqlmapGuidedExplorerParser.parseLogLines(finalLines)
+                    sqlmapGuidedState = VisualExplorerUiPolicy.mergeSqlmapResult(
+                        current = sqlmapGuidedState,
+                        parsed = parsed,
                     )
-                )
-                outputDirty.set(false)
-                outputLines = logStore.snapshot()
-            } finally {
-                tickerJob.cancel()
-                if (outputDirty.compareAndSet(true, false)) {
-                    outputLines = logStore.snapshot()
                 }
-                if (runningJob === currentJob) {
-                    runningJob = null
-                }
-            }
-        }
-        runningJob = currentJob
+            } else {
+                null
+            },
+        )
     }
 
     Scaffold(
@@ -872,6 +1033,38 @@ fun ToolDetailScreen(
                             }
                         }
 
+                        val showExplorerToggle = VisualExplorerUiPolicy.shouldShowOutputModeSelector(manifest)
+                        if (showExplorerToggle) {
+                            item(key = "output_mode_selector") {
+                                SingleChoiceSegmentedButtonRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    SegmentedButton(
+                                        selected = outputViewMode == OutputViewMode.EXPLORER,
+                                        onClick = { outputViewMode = OutputViewMode.EXPLORER },
+                                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.explorer_mode_explorer),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    SegmentedButton(
+                                        selected = outputViewMode == OutputViewMode.RAW_OUTPUT,
+                                        onClick = { outputViewMode = OutputViewMode.RAW_OUTPUT },
+                                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.explorer_mode_raw_output),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         val activeOutputLines = if (isInteractiveRunning ||
                             (lastRunWasInteractive && isMatchingInteractiveSession)
                         ) {
@@ -879,7 +1072,68 @@ fun ToolDetailScreen(
                         } else {
                             outputLines
                         }
-                        if (activeOutputLines.isEmpty()) {
+                        if (showExplorerToggle && outputViewMode == OutputViewMode.EXPLORER) {
+                            item(key = "visual_explorer") {
+                                when (manifest.explorerMode) {
+                                    ExplorerMode.CARDS -> {
+                                        val searchSploitResult = remember(activeOutputLines) {
+                                            SearchSploitExplorerParser.parseLogLines(activeOutputLines)
+                                        }
+                                        SearchSploitExplorerView(
+                                            result = searchSploitResult,
+                                            onCopyPath = { path ->
+                                                clipboardManager.setText(AnnotatedString(path))
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar(
+                                                        context.getString(R.string.explorer_copied_snackbar, path)
+                                                    )
+                                                }
+                                            },
+                                            onCopyIdOrUrl = { value ->
+                                                clipboardManager.setText(AnnotatedString(value))
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar(
+                                                        context.getString(R.string.explorer_copied_snackbar, value)
+                                                    )
+                                                }
+                                            },
+                                            onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
+                                        )
+                                    }
+                                    ExplorerMode.PORTS -> {
+                                        NmapPortsExplorerView(
+                                            summary = nmapSummary,
+                                            onPortHandoff = onPortHandoff,
+                                            onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
+                                        )
+                                    }
+                                    ExplorerMode.GUIDED_DB -> {
+                                        SqlmapGuidedExplorerView(
+                                            state = sqlmapGuidedState,
+                                            hasTargetUrl = currentTargetUrl.isNotBlank(),
+                                            isRunning = runningJob?.isActive == true,
+                                            onTriggerStep = { step, db, table ->
+                                                triggerSqlmapGuidedStep(step, db, table)
+                                            },
+                                            onNavigateDatabases = {
+                                                sqlmapGuidedState = sqlmapGuidedState.copy(
+                                                    selectedDatabase = null,
+                                                    selectedTable = null,
+                                                )
+                                            },
+                                            onNavigateTables = { db ->
+                                                sqlmapGuidedState = sqlmapGuidedState.copy(
+                                                    selectedDatabase = db,
+                                                    selectedTable = null,
+                                                )
+                                            },
+                                            onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
+                                        )
+                                    }
+                                    ExplorerMode.NONE -> Unit
+                                }
+                            }
+                        } else if (activeOutputLines.isEmpty()) {
                             item(key = "output_empty") {
                                 Surface(
                                     modifier = Modifier.fillMaxWidth(),

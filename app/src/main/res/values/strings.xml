@@ -246,4 +246,33 @@
     <string name="licenses_runtime_empty">No runtime modules found in the catalog.</string>
     <string name="tool_legal_header">License &amp; Source</string>
     <string name="tool_legal_runtime_note">Downloaded at runtime from upstream — not bundled in APK</string>
+
+    <!-- Visual Explorers & Cross-Tool Handoffs -->
+    <string name="explorer_mode_explorer">Explorer</string>
+    <string name="explorer_mode_raw_output">Raw Output</string>
+    <string name="explorer_view_raw_output">View Raw Output</string>
+    <string name="explorer_badge_verified">Verified</string>
+    <string name="explorer_copy_path">Copy Path</string>
+    <string name="explorer_copy_url">Copy URL</string>
+    <string name="explorer_copy_edb_id">Copy EDB-ID</string>
+    <string name="explorer_copied_snackbar">Copied: %1$s</string>
+    <string name="explorer_searchsploit_filter_hint">Filter results…</string>
+    <string name="explorer_searchsploit_empty">No structured exploit cards yet. Run SearchSploit or switch to Raw Output.</string>
+    <string name="explorer_searchsploit_no_matches">No exploits match this filter.</string>
+    <string name="explorer_searchsploit_truncated">Showing first %1$d results (additional entries truncated).</string>
+    <string name="explorer_nmap_empty">No structured port summary yet. Run Nmap to inspect hosts and open ports.</string>
+    <string name="explorer_nmap_truncated">Output truncated to safe display limits.</string>
+    <string name="explorer_nmap_no_ports">No port entries reported for this host.</string>
+    <string name="explorer_nmap_send_to">Send to…</string>
+    <string name="explorer_sqlmap_databases">Databases</string>
+    <string name="explorer_sqlmap_list_dbs">List Databases</string>
+    <string name="explorer_sqlmap_tables">Tables</string>
+    <string name="explorer_sqlmap_columns">Columns</string>
+    <string name="explorer_sqlmap_preview_title">Data Preview (max 20 rows)</string>
+    <string name="explorer_sqlmap_preview_rows">Preview (20 rows)</string>
+    <string name="explorer_sqlmap_preview_truncated">Preview capped at 20 rows.</string>
+    <string name="explorer_sqlmap_empty_dbs">Run List Databases to enumerate schemas on the target URL.</string>
+    <string name="explorer_sqlmap_empty_tables">No tables parsed for this database yet.</string>
+    <string name="explorer_sqlmap_empty_table_detail">Tap Columns or Preview (20 rows) to inspect this table.</string>
+    <string name="explorer_handoff_not_installed">%1$s is not installed. Install it from Store to use this handoff.</string>
 </resources>

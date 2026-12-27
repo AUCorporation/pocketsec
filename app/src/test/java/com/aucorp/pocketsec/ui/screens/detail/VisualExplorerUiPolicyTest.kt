@@ -1,0 +1,252 @@
+package com.aucorp.pocketsec.ui.screens.detail
+
+import com.aucorp.pocketsec.core.ExecutionMode
+import com.aucorp.pocketsec.core.explorer.PortHandoffTarget
+import com.aucorp.pocketsec.core.explorer.SqlmapColumn
+import com.aucorp.pocketsec.core.explorer.SqlmapDumpTable
+import com.aucorp.pocketsec.core.explorer.SqlmapGuidedParseResult
+import com.aucorp.pocketsec.core.explorer.SqlmapGuidedStep
+import com.aucorp.pocketsec.data.AssetReader
+import com.aucorp.pocketsec.data.CatalogRepository
+import com.aucorp.pocketsec.ui.form.CommandPreview
+import com.aucorp.pocketsec.ui.form.ToolFormStateReducer
+import com.aucorp.pocketsec.ui.screens.terminal.InteractiveSessionUiPolicy
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class VisualExplorerUiPolicyTest {
+
+    private val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+    private val reducer = ToolFormStateReducer()
+
+    @Test
+    fun interactiveBadgeMatchesExactSixCapableTools() {
+        val manifests = repository.loadAllManifests()
+        val badgedIds = manifests
+            .filter { InteractiveSessionUiPolicy.shouldShowInteractiveBadge(it) }
+            .map { it.id }
+            .toSet()
+
+        assertEquals(
+            setOf("ssh", "netcat", "radare2", "searchsploit", "nmap", "sqlmap"),
+            badgedIds,
+        )
+        assertFalse(InteractiveSessionUiPolicy.shouldShowInteractiveBadge(repository.loadManifest("curl")))
+        assertFalse(InteractiveSessionUiPolicy.shouldShowInteractiveBadge(repository.loadManifest("dig")))
+        assertFalse(
+            InteractiveSessionUiPolicy.shouldShowInteractiveBadge(
+                repository.loadManifest("ctf-mini-wordlists")
+            )
+        )
+    }
+
+    @Test
+    fun explorerSelectorDefaultsAndSaveLogAvailability() {
+        val nmap = repository.loadManifest("nmap")
+        val searchsploit = repository.loadManifest("searchsploit")
+        val sqlmap = repository.loadManifest("sqlmap")
+        val curl = repository.loadManifest("curl")
+
+        assertTrue(VisualExplorerUiPolicy.shouldShowOutputModeSelector(nmap))
+        assertTrue(VisualExplorerUiPolicy.shouldShowOutputModeSelector(searchsploit))
+        assertTrue(VisualExplorerUiPolicy.shouldShowOutputModeSelector(sqlmap))
+        assertFalse(VisualExplorerUiPolicy.shouldShowOutputModeSelector(curl))
+
+        assertEquals(OutputViewMode.EXPLORER, VisualExplorerUiPolicy.defaultOutputViewMode(nmap))
+        assertEquals(OutputViewMode.EXPLORER, VisualExplorerUiPolicy.defaultOutputViewMode(searchsploit))
+        assertEquals(OutputViewMode.EXPLORER, VisualExplorerUiPolicy.defaultOutputViewMode(sqlmap))
+        assertEquals(OutputViewMode.RAW_OUTPUT, VisualExplorerUiPolicy.defaultOutputViewMode(curl))
+
+        assertTrue(VisualExplorerUiPolicy.shouldShowExplorerEmptyState(hasStructuredData = false))
+        assertFalse(VisualExplorerUiPolicy.shouldShowExplorerEmptyState(hasStructuredData = true))
+
+        // Save Log remains available in both Explorer and Raw Output views when raw lines exist.
+        assertFalse(VisualExplorerUiPolicy.canSaveLog(OutputViewMode.EXPLORER, rawLinesCount = 0))
+        assertTrue(VisualExplorerUiPolicy.canSaveLog(OutputViewMode.EXPLORER, rawLinesCount = 12))
+        assertTrue(VisualExplorerUiPolicy.canSaveLog(OutputViewMode.RAW_OUTPUT, rawLinesCount = 12))
+    }
+
+    @Test
+    fun handoffResolutionDistinguishesInstalledAndMissingTargets() {
+        val target = PortHandoffTarget(
+            toolId = "nikto",
+            label = "Scan with Nikto",
+            prefillValues = mapOf("target" to "10.0.0.1", "port" to "443", "force_ssl" to "true"),
+        )
+        val catalogNames = mapOf("nikto" to "Nikto", "ffuf" to "ffuf")
+
+        val installed = VisualExplorerUiPolicy.resolveHandoffTarget(
+            target = target,
+            installedModuleIds = setOf("nmap", "nikto"),
+            catalogNames = catalogNames,
+        )
+        assertTrue(installed is HandoffResolution.OpenTool)
+        val open = installed as HandoffResolution.OpenTool
+        assertEquals("nikto", open.toolId)
+        assertEquals(target.prefillValues, open.prefillValues)
+
+        val missing = VisualExplorerUiPolicy.resolveHandoffTarget(
+            target = target,
+            installedModuleIds = setOf("nmap"),
+            catalogNames = catalogNames,
+        )
+        assertTrue(missing is HandoffResolution.NotInstalled)
+        val notInstalled = missing as HandoffResolution.NotInstalled
+        assertEquals("nikto", notInstalled.toolId)
+        assertEquals("Nikto", notInstalled.displayName)
+    }
+
+    @Test
+    fun applyPrefillValuesCoercesBooleansSetsFieldsAndIgnoresUnknownKeys() {
+        // nikto: force_ssl = "true" coerces to Boolean
+        val nikto = repository.loadManifest("nikto")
+        var niktoState = reducer.initialState(nikto, ExecutionMode.PROOT, isLowRamDevice = false)
+        niktoState = reducer.applyPrefillValues(
+            state = niktoState,
+            prefillValues = mapOf(
+                "target" to "10.0.0.1",
+                "port" to "443",
+                "force_ssl" to "true",
+                "nonexistent_key" to "ignored",
+            ),
+        ).state
+        assertEquals("10.0.0.1", niktoState.values["target"])
+        assertEquals("443", niktoState.values["port"])
+        assertEquals(true, niktoState.values["force_ssl"])
+        assertFalse("nonexistent_key" in niktoState.values)
+        assertTrue(niktoState.preview is CommandPreview.Ready)
+
+        // netcat: udp_mode = "true" coerces to Boolean
+        val netcat = repository.loadManifest("netcat")
+        var ncState = reducer.initialState(netcat, ExecutionMode.PROOT, isLowRamDevice = false)
+        ncState = reducer.applyPrefillValues(
+            state = ncState,
+            prefillValues = mapOf("target" to "10.0.0.1", "port" to "53", "udp_mode" to "true"),
+        ).state
+        assertEquals(true, ncState.values["udp_mode"])
+        assertEquals("10.0.0.1", ncState.values["target"])
+        assertEquals("53", ncState.values["port"])
+        assertTrue(ncState.preview is CommandPreview.Ready)
+
+        // ffuf: url prefilled cleanly
+        val ffuf = repository.loadManifest("ffuf")
+        var ffufState = reducer.initialState(ffuf, ExecutionMode.PROOT, isLowRamDevice = false)
+        ffufState = reducer.applyPrefillValues(
+            state = ffufState,
+            prefillValues = mapOf("url" to "http://10.0.0.1:8080/FUZZ", "unknown" to "x"),
+        ).state
+        assertEquals("http://10.0.0.1:8080/FUZZ", ffufState.values["url"])
+        assertFalse("unknown" in ffufState.values)
+
+        // ssh: target + port prefilled
+        val ssh = repository.loadManifest("ssh")
+        var sshState = reducer.initialState(ssh, ExecutionMode.PROOT, isLowRamDevice = false)
+        sshState = reducer.applyPrefillValues(
+            state = sshState,
+            prefillValues = mapOf("target" to "10.0.0.1", "port" to "2222"),
+        ).state
+        assertEquals("10.0.0.1", sshState.values["target"])
+        assertEquals("2222", sshState.values["port"])
+        assertTrue(sshState.preview is CommandPreview.Ready)
+
+        // searchsploit: query prefilled
+        val searchsploit = repository.loadManifest("searchsploit")
+        var ssState = reducer.initialState(searchsploit, ExecutionMode.PROOT, isLowRamDevice = false)
+        ssState = reducer.applyPrefillValues(
+            state = ssState,
+            prefillValues = mapOf("query" to "OpenSSH 8.2"),
+        ).state
+        assertEquals("OpenSSH 8.2", ssState.values["query"])
+        assertTrue(ssState.preview is CommandPreview.Ready)
+    }
+
+    @Test
+    fun sqlmapGuidedStepConcurrencyLockAndIdentifierValidation() {
+        // Locked whenever running
+        assertFalse(VisualExplorerUiPolicy.canTriggerGuidedStep(true, SqlmapGuidedStep.LIST_DATABASES))
+        assertFalse(VisualExplorerUiPolicy.canTriggerGuidedStep(true, SqlmapGuidedStep.LIST_TABLES, database = "app"))
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerGuidedStep(
+                true,
+                SqlmapGuidedStep.DUMP_PREVIEW,
+                database = "app",
+                table = "users",
+            )
+        )
+
+        // Invalid identifiers rejected even when idle
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerGuidedStep(false, SqlmapGuidedStep.LIST_TABLES, database = "--os-shell")
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerGuidedStep(false, SqlmapGuidedStep.LIST_TABLES, database = "bad db")
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerGuidedStep(
+                false,
+                SqlmapGuidedStep.LIST_COLUMNS,
+                database = "app",
+                table = "../users",
+            )
+        )
+
+        // Valid + idle allowed
+        assertTrue(VisualExplorerUiPolicy.canTriggerGuidedStep(false, SqlmapGuidedStep.LIST_DATABASES))
+        assertTrue(VisualExplorerUiPolicy.canTriggerGuidedStep(false, SqlmapGuidedStep.LIST_TABLES, database = "app_db"))
+        assertTrue(
+            VisualExplorerUiPolicy.canTriggerGuidedStep(
+                false,
+                SqlmapGuidedStep.LIST_COLUMNS,
+                database = "app_db",
+                table = "users",
+            )
+        )
+        assertTrue(
+            VisualExplorerUiPolicy.canTriggerGuidedStep(
+                false,
+                SqlmapGuidedStep.DUMP_PREVIEW,
+                database = "app_db",
+                table = "users",
+            )
+        )
+
+        // Merging preserves prior DBs/tables while updating columns and dump preview
+        val initial = SqlmapGuidedUiState(databases = listOf("app_db"))
+        val merged = VisualExplorerUiPolicy.mergeSqlmapResult(
+            current = initial,
+            parsed = SqlmapGuidedParseResult(
+                databases = listOf("app_db", "info"),
+                tablesByDb = mapOf("app_db" to listOf("users")),
+                columnsByTable = mapOf("users" to listOf(SqlmapColumn("id", "int"))),
+                dumpTable = SqlmapDumpTable(
+                    database = "app_db",
+                    table = "users",
+                    headers = listOf("id"),
+                    rows = listOf(listOf("1")),
+                    truncated = false,
+                ),
+            ),
+        )
+        assertEquals(listOf("app_db", "info"), merged.databases)
+        assertEquals(listOf("users"), merged.tablesByDb["app_db"])
+        assertEquals(1, merged.columnsByTable["users"]?.size)
+        assertEquals("users", merged.dumpTable?.table)
+    }
+
+    private fun resolveAssetsDir(): File {
+        val candidates = listOf(
+            File("src/main/assets"),
+            File("app/src/main/assets"),
+        )
+        return candidates.firstOrNull(File::isDirectory)
+            ?: error("Could not locate app/src/main/assets from ${File(".").absolutePath}")
+    }
+
+    private class FileAssetReader(private val root: File) : AssetReader {
+        override fun readText(assetPath: String): String =
+            File(root, assetPath).readText(Charsets.UTF_8)
+    }
+}
