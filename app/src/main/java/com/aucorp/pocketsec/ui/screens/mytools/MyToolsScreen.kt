@@ -2,6 +2,8 @@ package com.aucorp.pocketsec.ui.screens.mytools
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,6 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.aucorp.pocketsec.R
 import com.aucorp.pocketsec.ui.components.HighImpactBadge
+import com.aucorp.pocketsec.ui.components.InteractiveBadge
 import com.aucorp.pocketsec.ui.components.RootBadge
 import com.aucorp.pocketsec.ui.screens.store.StoreFilter
 import com.aucorp.pocketsec.ui.screens.store.StoreModuleItem
@@ -36,6 +39,7 @@ import com.aucorp.pocketsec.ui.screens.store.StoreModuleItem
 /**
  * Displays only installed PocketSec modules for quick launch into the dynamic form.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MyToolsScreen(
     items: List<StoreModuleItem>,
@@ -139,9 +143,9 @@ fun MyToolsScreen(
                         )
                     }
 
-                    Row(
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
                             text = stringResource(R.string.format_size_mb, item.entry.estimatedSizeMb),
@@ -150,6 +154,9 @@ fun MyToolsScreen(
                         )
                         if (item.entry.requiresRootAny) {
                             RootBadge(rootEnabled = rootModeEnabled)
+                        }
+                        if (item.isInteractiveCapable) {
+                            InteractiveBadge()
                         }
                         if (item.hasHighImpactFlag) {
                             HighImpactBadge()

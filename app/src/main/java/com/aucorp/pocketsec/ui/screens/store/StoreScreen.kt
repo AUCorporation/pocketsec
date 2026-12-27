@@ -3,6 +3,8 @@ package com.aucorp.pocketsec.ui.screens.store
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,6 +46,7 @@ import com.aucorp.pocketsec.core.bootstrap.BootstrapState
 import com.aucorp.pocketsec.domain.ModuleCategory
 import com.aucorp.pocketsec.domain.model.ModuleType
 import com.aucorp.pocketsec.ui.components.HighImpactBadge
+import com.aucorp.pocketsec.ui.components.InteractiveBadge
 import com.aucorp.pocketsec.ui.components.RootBadge
 
 /**
@@ -230,6 +233,7 @@ private fun AlpineSetupCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StoreModuleCard(
     item: StoreModuleItem,
@@ -281,9 +285,9 @@ private fun StoreModuleCard(
             }
 
             val isResource = item.entry.moduleType == ModuleType.RESOURCE
-            Row(
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (isResource) {
                     Surface(
@@ -304,6 +308,9 @@ private fun StoreModuleCard(
                 }
                 if (item.entry.requiresRootAny) {
                     RootBadge(rootEnabled = rootModeEnabled)
+                }
+                if (item.isInteractiveCapable) {
+                    InteractiveBadge()
                 }
                 if (item.hasHighImpactFlag) {
                     HighImpactBadge()

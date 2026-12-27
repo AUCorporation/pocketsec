@@ -90,14 +90,15 @@ fun PocketSecAppRoot(container: AppContainer) {
     var searchQuery by remember { mutableStateOf("") }
     var showRootConfirmDialog by remember { mutableStateOf(false) }
 
-    var catalogEntries by remember { mutableStateOf<List<Pair<CatalogIndexEntry, Boolean>>>(emptyList()) }
+    var catalogEntries by remember { mutableStateOf<List<CatalogModuleMeta>>(emptyList()) }
 
     val catalogItems = remember(catalogEntries, installedModuleIds) {
-        catalogEntries.map { (entry, hasHighImpact) ->
+        catalogEntries.map { meta ->
             StoreModuleItem(
-                entry = entry,
-                isInstalled = entry.id in installedModuleIds,
-                hasHighImpactFlag = hasHighImpact,
+                entry = meta.entry,
+                isInstalled = meta.entry.id in installedModuleIds,
+                hasHighImpactFlag = meta.hasHighImpactFlag,
+                isInteractiveCapable = meta.isInteractiveCapable,
             )
         }
     }
@@ -109,19 +110,26 @@ fun PocketSecAppRoot(container: AppContainer) {
             withContext(Dispatchers.IO) {
                 val index = container.catalogRepository.loadIndex()
                 index.modules.map { entry ->
-                    val hasHighImpact = try {
+                    var hasHighImpact = false
+                    var isInteractiveCapable = false
+                    try {
                         val manifest = container.catalogRepository.loadManifest(entry.id)
-                        when (manifest.resourceImpact) {
+                        hasHighImpact = when (manifest.resourceImpact) {
                             ResourceImpact.HIGH -> true
                             ResourceImpact.NORMAL -> false
                             null -> manifest.parameters.any { it.resourceImpact == ResourceImpact.HIGH }
                         }
+                        isInteractiveCapable = manifest.isInteractiveCapable
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (_: Exception) {
-                        false
+                        // Fall back to default badge flags if a manifest fails to load.
                     }
-                    entry to hasHighImpact
+                    CatalogModuleMeta(
+                        entry = entry,
+                        hasHighImpactFlag = hasHighImpact,
+                        isInteractiveCapable = isInteractiveCapable,
+                    )
                 }
             }
         } catch (ce: CancellationException) {
@@ -461,3 +469,9 @@ fun PocketSecAppRoot(container: AppContainer) {
         }
     }
 }
+
+private data class CatalogModuleMeta(
+    val entry: CatalogIndexEntry,
+    val hasHighImpactFlag: Boolean,
+    val isInteractiveCapable: Boolean,
+)

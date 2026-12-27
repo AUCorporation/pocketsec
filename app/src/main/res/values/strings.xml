@@ -30,6 +30,7 @@
     <string name="action_search">Search</string>
     <string name="badge_root">ROOT</string>
     <string name="badge_high">HIGH</string>
+    <string name="badge_interactive">INTERACTIVE</string>
     <string name="badge_low_ram">Low-RAM Mode</string>
     <string name="badge_wordlist_pack">Wordlist Pack</string>
     <string name="badge_resource_pack">Resource</string>
@@ -96,7 +97,13 @@
 
     <!-- Interactive Tool Session (PTY) -->
     <string name="interactive_session_title">%1$s Session</string>
+    <string name="interactive_mode_switch_title">Interactive Terminal Mode</string>
+    <string name="interactive_mode_switch_subtitle">Run in a live interactive terminal session</string>
+    <string name="interactive_mode_suppressed_param">Bypassed in Interactive Terminal Mode</string>
+    <string name="interactive_status_connecting">Connecting…</string>
+    <string name="interactive_status_ready">Terminal ready</string>
     <string name="interactive_status_exited">Exited (%1$d)</string>
+    <string name="interactive_status_exited_no_code">Exited</string>
     <string name="interactive_terminate_title">Terminate active session?</string>
     <string name="interactive_terminate_body">Terminate the running session, detach back to the tool screen while keeping it active, or stay here.</string>
     <string name="interactive_detail_terminate_body">An interactive session is still running. Terminate it and leave this tool?</string>

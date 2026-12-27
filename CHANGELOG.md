@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Unified `INTERACTIVE` Capability, Hybrid Execution Mode (`netcat`, `radare2`) & Safe `Open Terminal` Readiness Gate:**
+  - Extended `schemas/module.schema.json`, `scripts/validate_catalog.py`, and `ToolManifest` with backward-compatible `execution_mode: "hybrid"` and `explorer_mode` (`"none"` default; `"cards"`, `"ports"`, `"guided_db"` permitted strictly on `module_type == "tool"`), plus derived `ToolManifest.isInteractiveCapable` (`executionMode != STANDARD || explorerMode != NONE`).
+  - Added `InteractiveExecutionPolicy` and `SafeCommandBuilder` suppressed-parameter support (`buildForInteractiveMode`): `netcat` disables Interactive Terminal Mode when Zero-I/O scan (`-z`) is active; `radare2` preserves `-q` / `-c` batch mode by default and safely bypasses `-q` in Interactive Terminal Mode while keeping optional `-c` startup commands intact before dropping to the `[0x...]>` prompt.
+  - Added `TerminalReadiness` (`NOT_APPLICABLE`, `CONNECTING`, `READY`, `ENDED`) and `TerminalReadinessEvaluator` in `InteractiveToolSessionManager`, enabling **Open Terminal** strictly when `isRunning && readiness == READY` (blocking premature transitions on fatal errors or unreachable hosts, supporting `ssh` prompts/`ECHO`-off, `netcat` verbose confirmations or 500 ms quiet-session stability, and `radare2` prompts/startup output, and preserving output for **Save Log** on exit).
+  - Updated `netcat.json` and `radare2.json` to `"execution_mode": "hybrid"` and added **Interactive Session Commands** sections to `guides/netcat.md` and `guides/radare2.md`.
+  - Added tonal Material 3 `INTERACTIVE` badges (`FlowRow`-wrapped alongside `ROOT`/`HIGH`) across **Store**, **My Tools**, and **Tool Detail**, an opt-in **Interactive Terminal Mode** switch for hybrid tools, single-line inline status indicators (`Connecting…`, `Terminal ready`, `Exited (<code>)`), and comprehensive JUnit policy, readiness, and reducer tests.
+
 ## [0.2.3] - 2026-12-26
 
 > **First stable release superseding `v0.2.0`:** Replaces `[BROKEN]` pre-releases `v0.2.1` and `v0.2.2` by fixing AGP `llvm-strip` corruption of bundled `proot`/`talloc` ELF binaries, and delivers working Nikto HTTPS (`perl-net-ssleay`) + `-nolookup` fixes, preset target/primary-input preservation, and the first-party POSIX PTY engine (`libpocketsec_pty.so`) with inline **Output** + **Open Terminal** interactive SSH sessions.

@@ -997,6 +997,47 @@ class ToolFormStateReducerTest {
         assertEquals(null, ssState.values["cve"])
     }
 
+    @Test
+    fun radare2SuppressedQuietParameterUpdatesPreviewAndPreservesPresetTarget() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val radare2Manifest = repository.loadManifest("radare2")
+
+        var state = reducer.initialState(radare2Manifest, ExecutionMode.PROOT, isLowRamDevice = false)
+        state = reducer.onTextChanged(state, "file_path", "/work/.ephemeral/radare2/crackme").state
+        state = reducer.onToggleChanged(state, "quiet", true).state
+
+        val batchPreview = state.preview as CommandPreview.Ready
+        assertTrue("-q" in batchPreview.argv)
+
+        // Enabling interactive suppression removes -q from preview without mutating underlying values.
+        state = reducer.onSuppressedParametersChanged(state, setOf("quiet")).state
+        val interactivePreview = state.preview as CommandPreview.Ready
+        assertFalse("-q" in interactivePreview.argv)
+        assertEquals(true, state.values["quiet"])
+        assertEquals(
+            SafeCommandBuilder.buildForInteractiveMode(
+                manifest = radare2Manifest,
+                values = state.values,
+                executionMode = ExecutionMode.PROOT,
+                interactiveToggleEnabled = true,
+            ),
+            interactivePreview.argv,
+        )
+
+        // Applying a preset preserves the user's file_path and keeps suppression active.
+        val firstPreset = radare2Manifest.presets.first()
+        state = reducer.onApplyPreset(state, firstPreset).state
+        assertEquals("/work/.ephemeral/radare2/crackme", state.values["file_path"])
+        val presetPreview = state.preview as CommandPreview.Ready
+        assertFalse("-q" in presetPreview.argv)
+
+        // Disabling suppression restores -q in the live command preview.
+        state = reducer.onSuppressedParametersChanged(state, emptySet()).state
+        assertEquals(true, state.values["quiet"])
+        val restoredPreview = state.preview as CommandPreview.Ready
+        assertTrue("-q" in restoredPreview.argv)
+    }
+
     private fun resolveAssetsDir(): File {
         val candidates = listOf(
             File("src/main/assets"),

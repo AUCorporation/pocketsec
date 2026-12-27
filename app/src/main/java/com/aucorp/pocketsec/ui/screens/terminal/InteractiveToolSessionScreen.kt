@@ -65,6 +65,9 @@ import com.aucorp.pocketsec.core.ExecutionMode
 import com.aucorp.pocketsec.core.execution.InteractiveSessionUiState
 import com.aucorp.pocketsec.core.execution.InteractiveToolSessionManager
 import com.aucorp.pocketsec.core.execution.StreamType
+import com.aucorp.pocketsec.core.execution.TerminalReadiness
+import com.aucorp.pocketsec.domain.InteractiveExecutionPolicy
+import com.aucorp.pocketsec.domain.InteractiveModeDecision
 import com.aucorp.pocketsec.domain.model.ModuleType
 import com.aucorp.pocketsec.domain.model.ToolExecutionMode
 import com.aucorp.pocketsec.domain.model.ToolManifest
@@ -86,17 +89,84 @@ enum class InteractiveBackAction {
  */
 object InteractiveSessionUiPolicy {
 
+    const val STATUS_CONNECTING: String = "Connecting…"
+    const val STATUS_READY: String = "Terminal ready"
+    const val STATUS_EXITED: String = "Exited"
+
+    fun shouldShowInteractiveBadge(manifest: ToolManifest): Boolean {
+        return manifest.isInteractiveCapable
+    }
+
     fun shouldLaunchInteractiveSession(manifest: ToolManifest): Boolean {
         return manifest.moduleType == ModuleType.TOOL &&
             manifest.executionMode == ToolExecutionMode.INTERACTIVE
     }
 
-    fun canOpenInteractiveTerminal(
+    fun resolveExecutionDecision(
+        manifest: ToolManifest,
+        formValues: Map<String, Any?>,
+        interactiveToggleEnabled: Boolean,
+    ): InteractiveModeDecision {
+        return InteractiveExecutionPolicy.evaluate(
+            manifest = manifest,
+            formValues = formValues,
+            interactiveToggleEnabled = interactiveToggleEnabled,
+        )
+    }
+
+    fun isMatchingInteractiveSession(
         state: InteractiveSessionUiState,
         toolId: String,
     ): Boolean {
         return state.toolId == toolId &&
-            (state.isRunning || state.lines.isNotEmpty() || state.exitCode != null || state.errorMessage != null)
+            (state.isRunning ||
+                state.readiness == TerminalReadiness.ENDED ||
+                state.lines.isNotEmpty() ||
+                state.exitCode != null ||
+                state.errorMessage != null)
+    }
+
+    fun shouldShowOpenTerminalButton(
+        useInteractivePty: Boolean,
+        state: InteractiveSessionUiState,
+        toolId: String,
+    ): Boolean {
+        return useInteractivePty || isMatchingInteractiveSession(state, toolId)
+    }
+
+    /**
+     * Strict readiness gate: Open Terminal is enabled ONLY when this tool owns the active session
+     * and the PTY session is alive and confirmed ready for terminal input.
+     */
+    fun canOpenInteractiveTerminal(
+        state: InteractiveSessionUiState,
+        toolId: String,
+    ): Boolean {
+        return state.toolId == toolId && state.canOpenTerminal
+    }
+
+    /**
+     * Pure JVM-testable single-line status label for an interactive PTY session.
+     */
+    fun formatStatusLabel(state: InteractiveSessionUiState): String? = when (state.readiness) {
+        TerminalReadiness.NOT_APPLICABLE -> null
+        TerminalReadiness.CONNECTING -> STATUS_CONNECTING
+        TerminalReadiness.READY -> {
+            if (state.isRunning) {
+                STATUS_READY
+            } else if (state.exitCode != null) {
+                "$STATUS_EXITED (${state.exitCode})"
+            } else {
+                STATUS_EXITED
+            }
+        }
+        TerminalReadiness.ENDED -> {
+            if (state.exitCode != null) {
+                "$STATUS_EXITED (${state.exitCode})"
+            } else {
+                STATUS_EXITED
+            }
+        }
     }
 
     fun canSaveInteractiveLog(
@@ -223,10 +293,29 @@ fun InteractiveToolSessionScreen(
         ExecutionMode.PROOT -> stringResource(R.string.terminal_mode_proot)
         ExecutionMode.ROOT -> stringResource(R.string.terminal_mode_root)
     }
-    val statusText = when {
-        state.isRunning -> stringResource(R.string.terminal_status_running, modeLabel)
-        state.exitCode != null -> stringResource(R.string.interactive_status_exited, state.exitCode ?: 0)
-        else -> stringResource(R.string.terminal_status_stopped, modeLabel)
+    val statusText = when (state.readiness) {
+        TerminalReadiness.CONNECTING -> stringResource(R.string.interactive_status_connecting)
+        TerminalReadiness.READY -> {
+            if (state.isRunning) {
+                stringResource(R.string.interactive_status_ready)
+            } else if (state.exitCode != null) {
+                stringResource(R.string.interactive_status_exited, state.exitCode ?: 0)
+            } else {
+                stringResource(R.string.interactive_status_exited_no_code)
+            }
+        }
+        TerminalReadiness.ENDED -> {
+            if (state.exitCode != null) {
+                stringResource(R.string.interactive_status_exited, state.exitCode ?: 0)
+            } else {
+                stringResource(R.string.interactive_status_exited_no_code)
+            }
+        }
+        TerminalReadiness.NOT_APPLICABLE -> when {
+            state.isRunning -> stringResource(R.string.terminal_status_running, modeLabel)
+            state.exitCode != null -> stringResource(R.string.interactive_status_exited, state.exitCode ?: 0)
+            else -> stringResource(R.string.terminal_status_stopped, modeLabel)
+        }
     }
 
     Scaffold(

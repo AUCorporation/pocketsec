@@ -30,6 +30,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
@@ -38,6 +39,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -75,15 +77,19 @@ import com.aucorp.pocketsec.core.execution.LogLine
 import com.aucorp.pocketsec.core.execution.OutputArchiver
 import com.aucorp.pocketsec.core.execution.RingBufferLogStore
 import com.aucorp.pocketsec.core.execution.StreamType
+import com.aucorp.pocketsec.core.execution.TerminalReadiness
 import com.aucorp.pocketsec.data.files.WorkspaceFileRepository
 import com.aucorp.pocketsec.domain.CommandBuildException
+import com.aucorp.pocketsec.domain.InteractiveExecutionPolicy
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
 import com.aucorp.pocketsec.domain.model.FilePickerMode
 import com.aucorp.pocketsec.domain.model.ModuleType
 import com.aucorp.pocketsec.domain.model.OutputTip
 import com.aucorp.pocketsec.domain.model.OutputTipLevel
+import com.aucorp.pocketsec.domain.model.ToolExecutionMode
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.model.ToolParameter
+import com.aucorp.pocketsec.ui.components.InteractiveBadge
 import com.aucorp.pocketsec.ui.form.CommandPreview
 import com.aucorp.pocketsec.ui.form.DynamicManifestForm
 import com.aucorp.pocketsec.ui.form.FormEffect
@@ -145,22 +151,63 @@ fun ToolDetailScreen(
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val isInteractiveTool = InteractiveSessionUiPolicy.shouldLaunchInteractiveSession(manifest) &&
-        interactiveSessionManager != null
     val interactiveState by if (interactiveSessionManager != null) {
         interactiveSessionManager.state.collectAsStateWithLifecycle()
     } else {
         remember { mutableStateOf(InteractiveSessionUiState()) }
     }
-    val isInteractiveRunning = isInteractiveTool &&
-        interactiveState.toolId == manifest.id &&
-        interactiveState.isRunning
-    val canOpenTerminal = isInteractiveTool &&
+    var interactiveToggleEnabled by rememberSaveable(manifest.id) { mutableStateOf(false) }
+    var lastRunWasInteractive by rememberSaveable(manifest.id) {
+        mutableStateOf(manifest.executionMode == ToolExecutionMode.INTERACTIVE)
+    }
+
+    val clipboardManager = LocalClipboardManager.current
+    val reducer = remember { ToolFormStateReducer(SafeCommandBuilder) }
+
+    var selectedTabIndex by remember { mutableIntStateOf(0) }
+    var formState by remember(manifest.id) {
+        mutableStateOf(
+            reducer.initialState(
+                manifest = manifest,
+                executionMode = executionMode,
+                isLowRamDevice = isLowRamDevice,
+            )
+        )
+    }
+
+    val interactiveDecision = remember(manifest, formState.values, interactiveToggleEnabled) {
+        InteractiveExecutionPolicy.evaluate(
+            manifest = manifest,
+            formValues = formState.values,
+            interactiveToggleEnabled = interactiveToggleEnabled,
+        )
+    }
+    val useInteractiveForRun = interactiveDecision.useInteractivePty && interactiveSessionManager != null
+    val isMatchingInteractiveSession = interactiveSessionManager != null &&
+        InteractiveSessionUiPolicy.isMatchingInteractiveSession(interactiveState, manifest.id)
+    val isInteractiveRunning = isMatchingInteractiveSession && interactiveState.isRunning
+    val showOpenTerminalButton = interactiveSessionManager != null &&
+        InteractiveSessionUiPolicy.shouldShowOpenTerminalButton(
+            useInteractivePty = useInteractiveForRun,
+            state = interactiveState,
+            toolId = manifest.id,
+        )
+    val canOpenTerminal = isMatchingInteractiveSession &&
         InteractiveSessionUiPolicy.canOpenInteractiveTerminal(interactiveState, manifest.id)
     var showTerminateDialog by remember(manifest.id) { mutableStateOf(false) }
 
+    // Keep live command preview and DynamicManifestForm suppressed parameters strictly in sync.
+    LaunchedEffect(manifest.id, interactiveDecision.suppressedParameterIds) {
+        if (formState.suppressedParameterIds != interactiveDecision.suppressedParameterIds) {
+            formState = reducer.onSuppressedParametersChanged(
+                formState,
+                interactiveDecision.suppressedParameterIds,
+            ).state
+        }
+    }
+
     fun requestBack() {
-        if (isInteractiveTool &&
+        if (isInteractiveRunning &&
             InteractiveSessionUiPolicy.resolveInteractiveBackAction(isInteractiveRunning) ==
             InteractiveBackAction.SHOW_TERMINATE_CONFIRM
         ) {
@@ -199,19 +246,6 @@ fun ToolDetailScreen(
                     Text(text = stringResource(R.string.interactive_terminate_stay))
                 }
             },
-        )
-    }
-    val clipboardManager = LocalClipboardManager.current
-    val reducer = remember { ToolFormStateReducer(SafeCommandBuilder) }
-
-    var selectedTabIndex by remember { mutableIntStateOf(0) }
-    var formState by remember(manifest.id) {
-        mutableStateOf(
-            reducer.initialState(
-                manifest = manifest,
-                executionMode = executionMode,
-                isLowRamDevice = isLowRamDevice,
-            )
         )
     }
 
@@ -321,9 +355,19 @@ fun ToolDetailScreen(
             }
             return
         }
+        val runDecision = InteractiveExecutionPolicy.evaluate(
+            manifest = manifest,
+            formValues = formState.values,
+            interactiveToggleEnabled = interactiveToggleEnabled,
+        )
         val validatedArgv = try {
             // Re-validate strictly through SafeCommandBuilder on every Run click.
-            SafeCommandBuilder.build(manifest, formState.values, executionMode)
+            SafeCommandBuilder.buildForInteractiveMode(
+                manifest = manifest,
+                values = formState.values,
+                executionMode = executionMode,
+                interactiveToggleEnabled = interactiveToggleEnabled,
+            )
         } catch (exception: CommandBuildException) {
             scope.launch {
                 snackbarHostState.showSnackbar(
@@ -333,9 +377,14 @@ fun ToolDetailScreen(
             return
         }
 
-        if (isInteractiveTool && interactiveSessionManager != null) {
-            val displayCommand = (formState.preview as? CommandPreview.Ready)?.displayCommand
-                ?: validatedArgv.joinToString(separator = " ")
+        if (runDecision.useInteractivePty && interactiveSessionManager != null) {
+            lastRunWasInteractive = true
+            val displayCommand = if (formState.suppressedParameterIds == runDecision.suppressedParameterIds) {
+                (formState.preview as? CommandPreview.Ready)?.displayCommand
+                    ?: validatedArgv.joinToString(separator = " ")
+            } else {
+                validatedArgv.joinToString(separator = " ")
+            }
             interactiveSessionManager.start(
                 manifest = manifest,
                 argv = validatedArgv,
@@ -343,6 +392,8 @@ fun ToolDetailScreen(
             )
             return
         }
+
+        lastRunWasInteractive = false
 
         val previousJob = runningJob
         var currentJob: Job? = null
@@ -430,7 +481,22 @@ fun ToolDetailScreen(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text(text = manifest.name) },
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = manifest.name,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (InteractiveSessionUiPolicy.shouldShowInteractiveBadge(manifest)) {
+                            InteractiveBadge()
+                        }
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = ::requestBack) {
                         Icon(
@@ -473,6 +539,22 @@ fun ToolDetailScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        if (manifest.isHybridInteractive) {
+                            item(key = "hybrid_interactive_mode") {
+                                HybridInteractiveModeCard(
+                                    checked = interactiveDecision.useInteractivePty,
+                                    enabled = interactiveDecision.canEnableInteractiveMode,
+                                    disabledReason = interactiveDecision.disabledReason,
+                                    suppressionNote = if (interactiveDecision.useInteractivePty) {
+                                        interactiveDecision.suppressionNote
+                                    } else {
+                                        null
+                                    },
+                                    onCheckedChange = { interactiveToggleEnabled = it },
+                                )
+                            }
+                        }
+
                         item(key = "dynamic_form") {
                             DynamicManifestForm(
                                 state = formState,
@@ -575,17 +657,19 @@ fun ToolDetailScreen(
                         }
 
                         item(key = "run_controls") {
-                            val isRunning = if (isInteractiveTool) {
+                            val showInteractiveOutput = isInteractiveRunning ||
+                                (lastRunWasInteractive && isMatchingInteractiveSession)
+                            val isRunning = if (showInteractiveOutput) {
                                 isInteractiveRunning
                             } else {
                                 runningJob?.isActive == true
                             }
-                            val displayedOutputLines = if (isInteractiveTool) {
-                                if (interactiveState.toolId == manifest.id) interactiveState.lines else emptyList()
+                            val displayedOutputLines = if (showInteractiveOutput) {
+                                interactiveState.lines
                             } else {
                                 outputLines
                             }
-                            val canSaveLog = if (isInteractiveTool) {
+                            val canSaveLog = if (showInteractiveOutput) {
                                 InteractiveSessionUiPolicy.canSaveInteractiveLog(interactiveState, manifest.id)
                             } else {
                                 displayedOutputLines.isNotEmpty()
@@ -598,7 +682,7 @@ fun ToolDetailScreen(
                                 if (isRunning) {
                                     Button(
                                         onClick = {
-                                            if (isInteractiveTool && interactiveSessionManager != null) {
+                                            if (isInteractiveRunning && interactiveSessionManager != null) {
                                                 scope.launch {
                                                     interactiveSessionManager.terminate()
                                                 }
@@ -630,7 +714,7 @@ fun ToolDetailScreen(
                                     }
                                 }
 
-                                if (isInteractiveTool) {
+                                if (showOpenTerminalButton) {
                                     FilledTonalButton(
                                         enabled = canOpenTerminal,
                                         onClick = { onOpenInteractiveTerminal?.invoke(manifest) },
@@ -650,7 +734,7 @@ fun ToolDetailScreen(
                                         onClick = {
                                             scope.launch {
                                                 val savedFile = try {
-                                                    if (isInteractiveTool && interactiveSessionManager != null) {
+                                                    if (showInteractiveOutput && interactiveSessionManager != null) {
                                                         interactiveSessionManager.saveLog()
                                                     } else {
                                                         val snapshot = displayedOutputLines
@@ -697,15 +781,71 @@ fun ToolDetailScreen(
                         }
 
                         item(key = "output_header") {
-                            Text(
-                                text = stringResource(R.string.form_output_label),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
+                            val showInteractiveStatus = (isInteractiveRunning ||
+                                (lastRunWasInteractive && isMatchingInteractiveSession)) &&
+                                interactiveState.readiness != TerminalReadiness.NOT_APPLICABLE
+                            val statusText = if (showInteractiveStatus) {
+                                when (interactiveState.readiness) {
+                                    TerminalReadiness.CONNECTING ->
+                                        stringResource(R.string.interactive_status_connecting)
+                                    TerminalReadiness.READY -> {
+                                        if (interactiveState.isRunning) {
+                                            stringResource(R.string.interactive_status_ready)
+                                        } else if (interactiveState.exitCode != null) {
+                                            stringResource(
+                                                R.string.interactive_status_exited,
+                                                interactiveState.exitCode ?: 0,
+                                            )
+                                        } else {
+                                            stringResource(R.string.interactive_status_exited_no_code)
+                                        }
+                                    }
+                                    TerminalReadiness.ENDED -> {
+                                        if (interactiveState.exitCode != null) {
+                                            stringResource(
+                                                R.string.interactive_status_exited,
+                                                interactiveState.exitCode ?: 0,
+                                            )
+                                        } else {
+                                            stringResource(R.string.interactive_status_exited_no_code)
+                                        }
+                                    }
+                                    TerminalReadiness.NOT_APPLICABLE -> null
+                                }
+                            } else {
+                                null
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.form_output_label),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                if (statusText != null) {
+                                    val statusColor = when {
+                                        interactiveState.readiness == TerminalReadiness.READY &&
+                                            interactiveState.isRunning -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                    Text(
+                                        text = statusText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = statusColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         }
 
-                        val activeOutputLines = if (isInteractiveTool) {
-                            if (interactiveState.toolId == manifest.id) interactiveState.lines else emptyList()
+                        val activeOutputLines = if (isInteractiveRunning ||
+                            (lastRunWasInteractive && isMatchingInteractiveSession)
+                        ) {
+                            interactiveState.lines
                         } else {
                             outputLines
                         }
@@ -853,6 +993,53 @@ fun ToolDetailScreen(
 }
 
 @Composable
+private fun HybridInteractiveModeCard(
+    checked: Boolean,
+    enabled: Boolean,
+    disabledReason: String?,
+    suppressionNote: String?,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val helperText = when {
+        !enabled && !disabledReason.isNullOrBlank() -> disabledReason
+        suppressionNote != null -> suppressionNote
+        else -> stringResource(R.string.interactive_mode_switch_subtitle)
+    }
+    val helperColor = if (!enabled || suppressionNote != null) {
+        MaterialTheme.colorScheme.tertiary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        ListItem(
+            headlineContent = {
+                Text(
+                    text = stringResource(R.string.interactive_mode_switch_title),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+            },
+            supportingContent = {
+                Text(
+                    text = helperText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = helperColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            trailingContent = {
+                Switch(
+                    checked = checked,
+                    enabled = enabled,
+                    onCheckedChange = onCheckedChange,
+                )
+            },
+        )
+    }
+}
+
+@Composable
 private fun OutputTipCard(tip: OutputTip) {
     val containerColor = when (tip.level) {
         OutputTipLevel.HIGHLIGHT -> MaterialTheme.colorScheme.primaryContainer
@@ -933,7 +1120,22 @@ private fun ResourcePackDetailScreen(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text(text = manifest.name) },
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = manifest.name,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (InteractiveSessionUiPolicy.shouldShowInteractiveBadge(manifest)) {
+                            InteractiveBadge()
+                        }
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(

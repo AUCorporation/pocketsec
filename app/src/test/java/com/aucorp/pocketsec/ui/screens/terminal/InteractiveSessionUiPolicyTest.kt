@@ -11,8 +11,11 @@ import com.aucorp.pocketsec.core.execution.ProcessInvocation
 import com.aucorp.pocketsec.core.execution.PtyProcessBridge
 import com.aucorp.pocketsec.core.execution.PtyProcessHandle
 import com.aucorp.pocketsec.core.execution.RingBufferLogStore
+import com.aucorp.pocketsec.core.execution.TerminalReadiness
 import com.aucorp.pocketsec.data.AssetReader
 import com.aucorp.pocketsec.data.CatalogRepository
+import com.aucorp.pocketsec.domain.InteractiveExecutionPolicy
+import com.aucorp.pocketsec.domain.SafeCommandBuilder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -51,6 +54,161 @@ class InteractiveSessionUiPolicyTest {
                 InteractiveSessionUiPolicy.shouldLaunchInteractiveSession(manifest),
             )
         }
+    }
+
+    @Test
+    fun interactiveBadgeShownStrictlyForInteractiveCapableTools() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val manifests = repository.loadAllManifests()
+
+        val badgedIds = manifests
+            .filter { InteractiveSessionUiPolicy.shouldShowInteractiveBadge(it) }
+            .map { it.id }
+            .toSet()
+        assertEquals(setOf("ssh", "netcat", "radare2"), badgedIds)
+
+        assertFalse(InteractiveSessionUiPolicy.shouldShowInteractiveBadge(repository.loadManifest("nmap")))
+        assertFalse(
+            InteractiveSessionUiPolicy.shouldShowInteractiveBadge(
+                repository.loadManifest("ctf-mini-wordlists")
+            )
+        )
+    }
+
+    @Test
+    fun openTerminalGateAllowsOnlyMatchingRunningReadySessions() {
+        val notApplicable = InteractiveSessionUiState(
+            toolId = "ssh",
+            isRunning = false,
+            readiness = TerminalReadiness.NOT_APPLICABLE,
+        )
+        val connecting = InteractiveSessionUiState(
+            toolId = "ssh",
+            isRunning = true,
+            readiness = TerminalReadiness.CONNECTING,
+        )
+        val ready = InteractiveSessionUiState(
+            toolId = "ssh",
+            isRunning = true,
+            readiness = TerminalReadiness.READY,
+        )
+        val readyButStopped = InteractiveSessionUiState(
+            toolId = "ssh",
+            isRunning = false,
+            readiness = TerminalReadiness.READY,
+            exitCode = 0,
+        )
+        val endedWithError = InteractiveSessionUiState(
+            toolId = "ssh",
+            isRunning = false,
+            readiness = TerminalReadiness.ENDED,
+            exitCode = 255,
+            errorMessage = "Connection refused",
+        )
+
+        assertFalse(InteractiveSessionUiPolicy.canOpenInteractiveTerminal(notApplicable, "ssh"))
+        assertFalse(InteractiveSessionUiPolicy.canOpenInteractiveTerminal(connecting, "ssh"))
+        assertTrue(InteractiveSessionUiPolicy.canOpenInteractiveTerminal(ready, "ssh"))
+        assertFalse(InteractiveSessionUiPolicy.canOpenInteractiveTerminal(ready, "netcat"))
+        assertFalse(InteractiveSessionUiPolicy.canOpenInteractiveTerminal(readyButStopped, "ssh"))
+        assertFalse(InteractiveSessionUiPolicy.canOpenInteractiveTerminal(endedWithError, "ssh"))
+
+        // Visibility: hidden for standard mode with no session, shown when interactive toggle on or ended session exists.
+        assertFalse(InteractiveSessionUiPolicy.shouldShowOpenTerminalButton(false, notApplicable, "nmap"))
+        assertTrue(InteractiveSessionUiPolicy.shouldShowOpenTerminalButton(true, notApplicable, "netcat"))
+        assertTrue(InteractiveSessionUiPolicy.shouldShowOpenTerminalButton(false, endedWithError, "ssh"))
+    }
+
+    @Test
+    fun statusLabelMappingCoversConnectingReadyAndExitedStates() {
+        assertEquals(
+            null,
+            InteractiveSessionUiPolicy.formatStatusLabel(
+                InteractiveSessionUiState(readiness = TerminalReadiness.NOT_APPLICABLE)
+            ),
+        )
+        assertEquals(
+            "Connecting…",
+            InteractiveSessionUiPolicy.formatStatusLabel(
+                InteractiveSessionUiState(isRunning = true, readiness = TerminalReadiness.CONNECTING)
+            ),
+        )
+        assertEquals(
+            "Terminal ready",
+            InteractiveSessionUiPolicy.formatStatusLabel(
+                InteractiveSessionUiState(isRunning = true, readiness = TerminalReadiness.READY)
+            ),
+        )
+        assertEquals(
+            "Exited (139)",
+            InteractiveSessionUiPolicy.formatStatusLabel(
+                InteractiveSessionUiState(isRunning = false, readiness = TerminalReadiness.ENDED, exitCode = 139)
+            ),
+        )
+        assertEquals(
+            "Exited",
+            InteractiveSessionUiPolicy.formatStatusLabel(
+                InteractiveSessionUiState(isRunning = false, readiness = TerminalReadiness.ENDED, exitCode = null)
+            ),
+        )
+    }
+
+    @Test
+    fun hybridLaunchPolicyHandlesNetcatZeroIoAndRadare2QuietSuppression() {
+        val repository = CatalogRepository(FileAssetReader(resolveAssetsDir()))
+        val netcat = repository.loadManifest("netcat")
+        val radare2 = repository.loadManifest("radare2")
+
+        // netcat with -z enabled disables interactive mode and stays standard.
+        val ncZeroIo = InteractiveSessionUiPolicy.resolveExecutionDecision(
+            manifest = netcat,
+            formValues = mapOf("zero_io" to true, "target" to "10.10.10.10", "port" to "80"),
+            interactiveToggleEnabled = true,
+        )
+        assertFalse(ncZeroIo.canEnableInteractiveMode)
+        assertFalse(ncZeroIo.useInteractivePty)
+        assertEquals(InteractiveExecutionPolicy.NETCAT_ZERO_IO_DISABLED_REASON, ncZeroIo.disabledReason)
+
+        // netcat without -z and toggle on uses interactive PTY.
+        val ncInteractive = InteractiveSessionUiPolicy.resolveExecutionDecision(
+            manifest = netcat,
+            formValues = mapOf("zero_io" to false, "target" to "10.10.10.10", "port" to "4444"),
+            interactiveToggleEnabled = true,
+        )
+        assertTrue(ncInteractive.canEnableInteractiveMode)
+        assertTrue(ncInteractive.useInteractivePty)
+
+        // radare2 toggle off keeps -q and stays standard.
+        val r2Standard = InteractiveSessionUiPolicy.resolveExecutionDecision(
+            manifest = radare2,
+            formValues = mapOf("file_path" to "/work/sample", "quiet" to true),
+            interactiveToggleEnabled = false,
+        )
+        assertFalse(r2Standard.useInteractivePty)
+        assertTrue(r2Standard.suppressedParameterIds.isEmpty())
+        val r2StandardArgv = SafeCommandBuilder.buildForInteractiveMode(
+            manifest = radare2,
+            values = mapOf("file_path" to "/work/sample", "quiet" to true),
+            executionMode = ExecutionMode.PROOT,
+            interactiveToggleEnabled = false,
+        )
+        assertTrue("-q" in r2StandardArgv)
+
+        // radare2 toggle on suppresses -q and uses interactive PTY.
+        val r2Interactive = InteractiveSessionUiPolicy.resolveExecutionDecision(
+            manifest = radare2,
+            formValues = mapOf("file_path" to "/work/sample", "quiet" to true),
+            interactiveToggleEnabled = true,
+        )
+        assertTrue(r2Interactive.useInteractivePty)
+        assertTrue("quiet" in r2Interactive.suppressedParameterIds)
+        val r2InteractiveArgv = SafeCommandBuilder.buildForInteractiveMode(
+            manifest = radare2,
+            values = mapOf("file_path" to "/work/sample", "quiet" to true),
+            executionMode = ExecutionMode.PROOT,
+            interactiveToggleEnabled = true,
+        )
+        assertFalse("-q" in r2InteractiveArgv)
     }
 
     @Test
@@ -245,7 +403,7 @@ class InteractiveSessionUiPolicyTest {
     }
 
     @Test
-    fun crashExitWithZeroStdoutKeepsDiagnosticLineSaveAndOpenTerminalEnabled(): Unit = runBlocking {
+    fun crashExitWithZeroStdoutKeepsDiagnosticLineSaveEnabledAndDisablesOpenTerminal(): Unit = runBlocking {
         val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val tempDir = Files.createTempDirectory("pocketsec-ui-crash-pty-test").toFile()
         val fakeHandle = ImmediateExitFakePtyHandle(exitCode = 139)
@@ -301,7 +459,7 @@ class InteractiveSessionUiPolicyTest {
 
             assertTrue(exitedState.lines.any { it.text.contains("[PocketSec]") })
             assertTrue(InteractiveSessionUiPolicy.canSaveInteractiveLog(exitedState, "ssh"))
-            assertTrue(InteractiveSessionUiPolicy.canOpenInteractiveTerminal(exitedState, "ssh"))
+            assertFalse(InteractiveSessionUiPolicy.canOpenInteractiveTerminal(exitedState, "ssh"))
         } finally {
             managerScope.cancel()
             tempDir.deleteRecursively()

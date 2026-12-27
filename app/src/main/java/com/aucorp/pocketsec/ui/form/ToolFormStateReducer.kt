@@ -58,6 +58,7 @@ data class ToolFormState(
     val lowPortRootWarnings: Set<String> = emptySet(),
     val missingRequiredParameters: Set<String> = emptySet(),
     val missingRequiredUnlessLabels: Map<String, String> = emptyMap(),
+    val suppressedParameterIds: Set<String> = emptySet(),
 )
 
 /**
@@ -134,6 +135,7 @@ class ToolFormStateReducer(
                 values = updated,
                 executionMode = state.executionMode,
                 isLowRamDevice = state.isLowRamDevice,
+                suppressedParameterIds = state.suppressedParameterIds,
             )
         )
     }
@@ -169,6 +171,7 @@ class ToolFormStateReducer(
                 values = updated,
                 executionMode = state.executionMode,
                 isLowRamDevice = state.isLowRamDevice,
+                suppressedParameterIds = state.suppressedParameterIds,
             )
         )
     }
@@ -202,6 +205,7 @@ class ToolFormStateReducer(
                 values = updated,
                 executionMode = state.executionMode,
                 isLowRamDevice = state.isLowRamDevice,
+                suppressedParameterIds = state.suppressedParameterIds,
             )
         )
     }
@@ -287,8 +291,25 @@ class ToolFormStateReducer(
                 values = updated,
                 executionMode = state.executionMode,
                 isLowRamDevice = state.isLowRamDevice,
+                suppressedParameterIds = state.suppressedParameterIds,
             ),
             effects = effects,
+        )
+    }
+
+    fun onSuppressedParametersChanged(
+        state: ToolFormState,
+        suppressedParameterIds: Set<String>,
+    ): ReductionResult {
+        if (suppressedParameterIds == state.suppressedParameterIds) return ReductionResult(state)
+        return ReductionResult(
+            state = recomputeState(
+                manifest = state.manifest,
+                values = state.values,
+                executionMode = state.executionMode,
+                isLowRamDevice = state.isLowRamDevice,
+                suppressedParameterIds = suppressedParameterIds,
+            )
         )
     }
 
@@ -317,6 +338,7 @@ class ToolFormStateReducer(
                 values = updated,
                 executionMode = newMode,
                 isLowRamDevice = state.isLowRamDevice,
+                suppressedParameterIds = state.suppressedParameterIds,
             )
         )
     }
@@ -326,9 +348,15 @@ class ToolFormStateReducer(
         values: Map<String, Any>,
         executionMode: ExecutionMode,
         isLowRamDevice: Boolean,
+        suppressedParameterIds: Set<String> = emptySet(),
     ): ToolFormState {
         val preview = try {
-            val argv = commandBuilder.build(manifest, values, executionMode)
+            val argv = commandBuilder.build(
+                manifest = manifest,
+                values = values,
+                executionMode = executionMode,
+                suppressedParameterIds = suppressedParameterIds,
+            )
             CommandPreview.Ready(
                 argv = argv,
                 displayCommand = formatDisplayCommand(argv),
@@ -415,6 +443,7 @@ class ToolFormStateReducer(
             lowPortRootWarnings = lowPortRootWarnings,
             missingRequiredParameters = missingRequiredParameters,
             missingRequiredUnlessLabels = missingRequiredUnlessLabels,
+            suppressedParameterIds = suppressedParameterIds,
         )
     }
 

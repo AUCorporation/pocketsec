@@ -11,6 +11,7 @@ data class StoreModuleItem(
     val entry: CatalogIndexEntry,
     val isInstalled: Boolean,
     val hasHighImpactFlag: Boolean = false,
+    val isInteractiveCapable: Boolean = false,
 )
 
 /**

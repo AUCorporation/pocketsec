@@ -162,6 +162,7 @@ fun DynamicManifestForm(
             Column(modifier = Modifier.fillMaxWidth()) {
                 state.manifest.parameters.forEachIndexed { index, parameter ->
                     val isLockedByRoot = parameter.requiresRoot && !rootEnabled
+                    val isSuppressed = parameter.id in state.suppressedParameterIds
                     val highImpactWarning = state.activeHighImpactWarnings[parameter.id]
                     val conflictBlockerLabel = state.disabledByConflict[parameter.id]
                     val showLowPortRootWarning = parameter.id in state.lowPortRootWarnings
@@ -175,6 +176,7 @@ fun DynamicManifestForm(
                                 value = state.values[parameter.id] as? String ?: "",
                                 rootEnabled = rootEnabled,
                                 isLockedByRoot = isLockedByRoot,
+                                isSuppressed = isSuppressed,
                                 conflictBlockerLabel = conflictBlockerLabel,
                                 showLowPortRootWarning = showLowPortRootWarning,
                                 isMissingRequired = isMissingRequired,
@@ -199,6 +201,7 @@ fun DynamicManifestForm(
                                 selected = state.values[parameter.id] as? String,
                                 rootEnabled = rootEnabled,
                                 isLockedByRoot = isLockedByRoot,
+                                isSuppressed = isSuppressed,
                                 conflictBlockerLabel = conflictBlockerLabel,
                                 warning = highImpactWarning,
                                 onSelect = { onSelectChanged(parameter.id, it) },
@@ -211,6 +214,7 @@ fun DynamicManifestForm(
                                 checked = state.values[parameter.id] as? Boolean == true,
                                 rootEnabled = rootEnabled,
                                 isLockedByRoot = isLockedByRoot,
+                                isSuppressed = isSuppressed,
                                 warning = highImpactWarning,
                                 showProotCompatDisabledNotice = parameter.id == ToolFormStateReducer.UNPRIVILEGED_MODE_PARAM_ID &&
                                     state.showProotCompatDisabledNotice,
@@ -235,6 +239,7 @@ private fun TextParameterField(
     value: String,
     rootEnabled: Boolean,
     isLockedByRoot: Boolean,
+    isSuppressed: Boolean,
     conflictBlockerLabel: String?,
     showLowPortRootWarning: Boolean,
     isMissingRequired: Boolean,
@@ -249,7 +254,7 @@ private fun TextParameterField(
     onDeleteUserWordlist: (ManagedWordlist) -> Unit,
 ) {
     val filePicker = if (parameter.type == ParameterType.TEXT) parameter.filePicker else null
-    val isDisabled = isLockedByRoot || conflictBlockerLabel != null
+    val isDisabled = isLockedByRoot || isSuppressed || conflictBlockerLabel != null
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -288,7 +293,14 @@ private fun TextParameterField(
                 color = MaterialTheme.colorScheme.error,
             )
         }
-        if (conflictBlockerLabel != null) {
+        if (isSuppressed) {
+            Text(
+                text = stringResource(R.string.interactive_mode_suppressed_param),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (conflictBlockerLabel != null && !isSuppressed) {
             Text(
                 text = stringResource(R.string.form_disabled_by_conflict, conflictBlockerLabel),
                 style = MaterialTheme.typography.bodySmall,
@@ -626,12 +638,13 @@ private fun SelectParameterField(
     selected: String?,
     rootEnabled: Boolean,
     isLockedByRoot: Boolean,
+    isSuppressed: Boolean,
     conflictBlockerLabel: String?,
     warning: HighImpactWarning?,
     onSelect: (String?) -> Unit,
     onLockedClick: () -> Unit,
 ) {
-    val isDisabled = isLockedByRoot || conflictBlockerLabel != null
+    val isDisabled = isLockedByRoot || isSuppressed || conflictBlockerLabel != null
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -666,7 +679,14 @@ private fun SelectParameterField(
                 )
             }
         }
-        if (conflictBlockerLabel != null) {
+        if (isSuppressed) {
+            Text(
+                text = stringResource(R.string.interactive_mode_suppressed_param),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (conflictBlockerLabel != null && !isSuppressed) {
             Text(
                 text = stringResource(R.string.form_disabled_by_conflict, conflictBlockerLabel),
                 style = MaterialTheme.typography.bodySmall,
@@ -685,18 +705,20 @@ private fun ToggleParameterRow(
     checked: Boolean,
     rootEnabled: Boolean,
     isLockedByRoot: Boolean,
+    isSuppressed: Boolean = false,
     warning: HighImpactWarning?,
     showProotCompatDisabledNotice: Boolean = false,
     onCheckedChange: (Boolean) -> Unit,
     onLockedClick: () -> Unit,
 ) {
+    val isDisabled = isLockedByRoot || isSuppressed
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (isLockedByRoot) Modifier.clickable(onClick = onLockedClick) else Modifier),
     ) {
         ListItem(
-            modifier = Modifier.alpha(if (isLockedByRoot) 0.6f else 1f),
+            modifier = Modifier.alpha(if (isDisabled) 0.6f else 1f),
             headlineContent = {
                 ParameterBadgeRow(parameter = parameter, rootEnabled = rootEnabled)
             },
@@ -706,11 +728,19 @@ private fun ToggleParameterRow(
             trailingContent = {
                 Switch(
                     checked = checked,
-                    enabled = !isLockedByRoot,
+                    enabled = !isDisabled,
                     onCheckedChange = onCheckedChange,
                 )
             },
         )
+        if (isSuppressed) {
+            Text(
+                text = stringResource(R.string.interactive_mode_suppressed_param),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+            )
+        }
         if (showProotCompatDisabledNotice) {
             Text(
                 text = stringResource(R.string.form_proot_compat_disabled_warning),
