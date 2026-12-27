@@ -345,7 +345,7 @@ private fun StoreModuleCard(
                 if (item.isInstalled) {
                     FilledTonalButton(
                         onClick = onOpen,
-                        enabled = !isBusy,
+                        enabled = StoreCardActionPolicy.canOpen(item.isInstalled, isBusy),
                     ) {
                         Text(
                             text = if (isResource) {
@@ -357,7 +357,7 @@ private fun StoreModuleCard(
                     }
                     OutlinedButton(
                         onClick = onUninstall,
-                        enabled = !isBusy,
+                        enabled = StoreCardActionPolicy.canUninstall(item.isInstalled, isBusy),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Delete,
@@ -370,13 +370,13 @@ private fun StoreModuleCard(
                 } else {
                     Button(
                         onClick = onInstall,
-                        enabled = !isBusy && isRootfsReady,
+                        enabled = StoreCardActionPolicy.canInstall(item.isInstalled, isBusy, isRootfsReady),
                     ) {
                         Text(text = stringResource(R.string.action_install))
                     }
                     OutlinedButton(
                         onClick = onOpen,
-                        enabled = !isBusy,
+                        enabled = StoreCardActionPolicy.canOpen(item.isInstalled, isBusy),
                     ) {
                         Text(
                             text = if (isResource) {

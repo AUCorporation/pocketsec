@@ -1,6 +1,8 @@
 package com.aucorp.pocketsec.ui.screens.detail
 
 import com.aucorp.pocketsec.core.ExecutionMode
+import com.aucorp.pocketsec.core.execution.InteractiveSessionUiState
+import com.aucorp.pocketsec.core.execution.TerminalReadiness
 import com.aucorp.pocketsec.core.explorer.PortHandoffTarget
 import com.aucorp.pocketsec.core.explorer.SqlmapColumn
 import com.aucorp.pocketsec.core.explorer.SqlmapDumpTable
@@ -266,6 +268,70 @@ class VisualExplorerUiPolicyTest {
         assertEquals(listOf(SqlmapColumn("email", "varchar(120)")), stateAfterDbB.columnsByTable[dbAKey])
         assertEquals(listOf(SqlmapColumn("api_key", "text")), stateAfterDbB.columnsByTable[dbBKey])
         assertEquals(null, stateAfterDbB.columnsByTable["users"])
+    }
+
+    @Test
+    fun notInstalledModuleDisablesRunOpenTerminalAndGuidedSteps() {
+        val readySession = InteractiveSessionUiState(
+            toolId = "ssh",
+            isRunning = true,
+            readiness = TerminalReadiness.READY,
+        )
+
+        // When not installed, all execution entry points stay strictly disabled.
+        assertFalse(
+            InteractiveSessionUiPolicy.canRunTool(
+                isInstalled = false,
+                isRunFormEnabled = true,
+                isAnyRunActive = false,
+            )
+        )
+        assertFalse(
+            InteractiveSessionUiPolicy.canOpenInteractiveTerminal(
+                state = readySession,
+                toolId = "ssh",
+                isInstalled = false,
+            )
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerGuidedStep(
+                isRunning = false,
+                step = SqlmapGuidedStep.LIST_DATABASES,
+                isInstalled = false,
+            )
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerGuidedStep(
+                isRunning = false,
+                step = SqlmapGuidedStep.DUMP_PREVIEW,
+                database = "app_db",
+                table = "users",
+                isInstalled = false,
+            )
+        )
+
+        // When installed and ready, controls enable normally.
+        assertTrue(
+            InteractiveSessionUiPolicy.canRunTool(
+                isInstalled = true,
+                isRunFormEnabled = true,
+                isAnyRunActive = false,
+            )
+        )
+        assertTrue(
+            InteractiveSessionUiPolicy.canOpenInteractiveTerminal(
+                state = readySession,
+                toolId = "ssh",
+                isInstalled = true,
+            )
+        )
+        assertTrue(
+            VisualExplorerUiPolicy.canTriggerGuidedStep(
+                isRunning = false,
+                step = SqlmapGuidedStep.LIST_DATABASES,
+                isInstalled = true,
+            )
+        )
     }
 
     private fun resolveAssetsDir(): File {

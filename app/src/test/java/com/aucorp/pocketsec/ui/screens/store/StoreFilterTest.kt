@@ -6,6 +6,7 @@ import com.aucorp.pocketsec.domain.ModuleCategory
 import com.aucorp.pocketsec.domain.model.CatalogIndexEntry
 import com.aucorp.pocketsec.domain.model.ModuleType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -191,5 +192,27 @@ class StoreFilterTest {
 
         val selectedPath = "/usr/share/wordlists/ctf-mini-wordlists/sub/extra.txt"
         assertTrue(groups[0].wordlists.any { it.containerPath == selectedPath })
+    }
+
+    @Test
+    fun storeCardActionPolicyDisablesOpenForUninstalledAndPreventsBusyDoubleTap() {
+        // Uninstalled tools & resource packs can never be opened (idle or busy).
+        assertFalse(StoreCardActionPolicy.canOpen(isInstalled = false, isBusy = false))
+        assertFalse(StoreCardActionPolicy.canOpen(isInstalled = false, isBusy = true))
+
+        // Installed modules can be opened only when not busy.
+        assertTrue(StoreCardActionPolicy.canOpen(isInstalled = true, isBusy = false))
+        assertFalse(StoreCardActionPolicy.canOpen(isInstalled = true, isBusy = true))
+
+        // Uninstall is disabled while busy or not installed.
+        assertTrue(StoreCardActionPolicy.canUninstall(isInstalled = true, isBusy = false))
+        assertFalse(StoreCardActionPolicy.canUninstall(isInstalled = true, isBusy = true))
+        assertFalse(StoreCardActionPolicy.canUninstall(isInstalled = false, isBusy = false))
+
+        // Install requires not installed, not busy, and rootfs ready.
+        assertTrue(StoreCardActionPolicy.canInstall(isInstalled = false, isBusy = false, isRootfsReady = true))
+        assertFalse(StoreCardActionPolicy.canInstall(isInstalled = false, isBusy = false, isRootfsReady = false))
+        assertFalse(StoreCardActionPolicy.canInstall(isInstalled = false, isBusy = true, isRootfsReady = true))
+        assertFalse(StoreCardActionPolicy.canInstall(isInstalled = true, isBusy = false, isRootfsReady = true))
     }
 }

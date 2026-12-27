@@ -15,6 +15,21 @@ data class StoreModuleItem(
 )
 
 /**
+ * Pure JVM-testable button enablement policy for Store module cards.
+ */
+object StoreCardActionPolicy {
+    fun canOpen(isInstalled: Boolean, isBusy: Boolean): Boolean = isInstalled && !isBusy
+
+    fun canInstall(
+        isInstalled: Boolean,
+        isBusy: Boolean,
+        isRootfsReady: Boolean,
+    ): Boolean = !isInstalled && !isBusy && isRootfsReady
+
+    fun canUninstall(isInstalled: Boolean, isBusy: Boolean): Boolean = isInstalled && !isBusy
+}
+
+/**
  * Pure JVM-testable filtering logic shared by the Store and My Tools tabs.
  */
 object StoreFilter {

@@ -157,15 +157,24 @@ object InteractiveSessionUiPolicy {
         return useInteractivePty || isMatchingInteractiveSession(state, toolId)
     }
 
+    fun canRunTool(
+        isInstalled: Boolean,
+        isRunFormEnabled: Boolean,
+        isAnyRunActive: Boolean,
+    ): Boolean {
+        return isInstalled && isRunFormEnabled && !isAnyRunActive
+    }
+
     /**
-     * Strict readiness gate: Open Terminal is enabled ONLY when this tool owns the active session
-     * and the PTY session is alive and confirmed ready for terminal input.
+     * Strict readiness gate: Open Terminal is enabled ONLY when this tool is installed, owns the
+     * active session, and the PTY session is alive and confirmed ready for terminal input.
      */
     fun canOpenInteractiveTerminal(
         state: InteractiveSessionUiState,
         toolId: String,
+        isInstalled: Boolean = true,
     ): Boolean {
-        return state.toolId == toolId && state.canOpenTerminal
+        return isInstalled && state.toolId == toolId && state.canOpenTerminal
     }
 
     /**

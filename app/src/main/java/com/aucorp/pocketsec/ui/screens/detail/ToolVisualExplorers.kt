@@ -163,8 +163,9 @@ object VisualExplorerUiPolicy {
         step: SqlmapGuidedStep,
         database: String? = null,
         table: String? = null,
+        isInstalled: Boolean = true,
     ): Boolean {
-        if (isRunning) return false
+        if (!isInstalled || isRunning) return false
         return when (step) {
             SqlmapGuidedStep.LIST_DATABASES -> true
             SqlmapGuidedStep.LIST_TABLES ->
@@ -739,6 +740,7 @@ fun SqlmapGuidedExplorerView(
     onNavigateTables: (String) -> Unit,
     onViewRawOutput: () -> Unit,
     modifier: Modifier = Modifier,
+    isInstalled: Boolean = true,
 ) {
     val selectedDb = state.selectedDatabase
     val selectedTable = state.selectedTable
@@ -815,6 +817,7 @@ fun SqlmapGuidedExplorerView(
                     enabled = VisualExplorerUiPolicy.canTriggerGuidedStep(
                         isRunning = isRunning,
                         step = SqlmapGuidedStep.LIST_DATABASES,
+                        isInstalled = isInstalled,
                     ) && hasTargetUrl,
                     onClick = { onTriggerStep(SqlmapGuidedStep.LIST_DATABASES, null, null) },
                 ) {
@@ -825,6 +828,7 @@ fun SqlmapGuidedExplorerView(
                         isRunning = isRunning,
                         step = SqlmapGuidedStep.LIST_TABLES,
                         database = db,
+                        isInstalled = isInstalled,
                     ) && hasTargetUrl
                     OutlinedCard(
                         modifier = Modifier
@@ -882,12 +886,14 @@ fun SqlmapGuidedExplorerView(
                         step = SqlmapGuidedStep.LIST_COLUMNS,
                         database = selectedDb,
                         table = table,
+                        isInstalled = isInstalled,
                     ) && hasTargetUrl
                     val canPreview = VisualExplorerUiPolicy.canTriggerGuidedStep(
                         isRunning = isRunning,
                         step = SqlmapGuidedStep.DUMP_PREVIEW,
                         database = selectedDb,
                         table = table,
+                        isInstalled = isInstalled,
                     ) && hasTargetUrl
                     OutlinedCard(
                         modifier = Modifier
@@ -959,6 +965,7 @@ fun SqlmapGuidedExplorerView(
                             step = SqlmapGuidedStep.LIST_COLUMNS,
                             database = selectedDb,
                             table = selectedTable,
+                            isInstalled = isInstalled,
                         ) && hasTargetUrl,
                         onClick = {
                             onTriggerStep(SqlmapGuidedStep.LIST_COLUMNS, selectedDb, selectedTable)
@@ -972,6 +979,7 @@ fun SqlmapGuidedExplorerView(
                             step = SqlmapGuidedStep.DUMP_PREVIEW,
                             database = selectedDb,
                             table = selectedTable,
+                            isInstalled = isInstalled,
                         ) && hasTargetUrl,
                         onClick = {
                             onTriggerStep(SqlmapGuidedStep.DUMP_PREVIEW, selectedDb, selectedTable)

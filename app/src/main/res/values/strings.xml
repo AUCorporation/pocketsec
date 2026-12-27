@@ -275,4 +275,7 @@
     <string name="explorer_sqlmap_empty_tables">No tables parsed for this database yet.</string>
     <string name="explorer_sqlmap_empty_table_detail">Tap Columns or Preview (20 rows) to inspect this table.</string>
     <string name="explorer_handoff_not_installed">%1$s is not installed. Install it from Store to use this handoff.</string>
+    <string name="module_not_installed_banner">This module is not installed. Install it from Store to run.</string>
+    <string name="resource_not_installed_banner">This resource pack is not installed. Install it from Store to browse included wordlists.</string>
+    <string name="module_go_to_store">Go to Store</string>
 </resources>

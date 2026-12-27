@@ -345,6 +345,15 @@ fun PocketSecAppRoot(container: AppContainer) {
                                 pendingHandoff = null
                             }
                         },
+                        isInstalled = detail.first.id in installedModuleIds,
+                        isModuleInstalledCheck = { id ->
+                            id in installedModuleIds && container.isModuleInstalled(id)
+                        },
+                        onGoToStore = {
+                            pendingHandoff = null
+                            openedToolId = null
+                            selectedTabName = PocketSecTab.STORE.name
+                        },
                         onPortHandoff = { target ->
                             when (val resolution = VisualExplorerUiPolicy.resolveHandoffTarget(
                                 target = target,

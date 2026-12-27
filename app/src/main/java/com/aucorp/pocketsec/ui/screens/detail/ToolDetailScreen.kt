@@ -77,10 +77,12 @@ import com.aucorp.pocketsec.core.execution.InteractiveSessionUiState
 import com.aucorp.pocketsec.core.execution.InteractiveToolSessionManager
 import com.aucorp.pocketsec.core.execution.LogArchiveFormat
 import com.aucorp.pocketsec.core.execution.LogLine
+import com.aucorp.pocketsec.core.execution.ModuleNotInstalledException
 import com.aucorp.pocketsec.core.execution.OutputArchiver
 import com.aucorp.pocketsec.core.execution.RingBufferLogStore
 import com.aucorp.pocketsec.core.execution.StreamType
 import com.aucorp.pocketsec.core.execution.TerminalReadiness
+import com.aucorp.pocketsec.core.execution.ToolExecutionGuard
 import com.aucorp.pocketsec.core.explorer.NmapScanSummary
 import com.aucorp.pocketsec.core.explorer.NmapXmlSidecar
 import com.aucorp.pocketsec.core.explorer.PortHandoffTarget
@@ -153,6 +155,9 @@ fun ToolDetailScreen(
     pendingHandoff: ToolHandoffRequest? = null,
     onHandoffConsumed: (Long) -> Unit = {},
     onPortHandoff: (PortHandoffTarget) -> Unit = {},
+    isInstalled: Boolean = true,
+    isModuleInstalledCheck: (String) -> Boolean = { isInstalled },
+    onGoToStore: () -> Unit = onBack,
 ) {
     if (manifest.moduleType == ModuleType.RESOURCE) {
         BackHandler(onBack = onBack)
@@ -162,6 +167,8 @@ fun ToolDetailScreen(
             workspaceFileRepository = workspaceFileRepository,
             snackbarHostState = snackbarHostState,
             onBack = onBack,
+            isInstalled = isInstalled,
+            onGoToStore = onGoToStore,
             modifier = modifier,
         )
         return
@@ -220,7 +227,11 @@ fun ToolDetailScreen(
             toolId = manifest.id,
         )
     val canOpenTerminal = isMatchingInteractiveSession &&
-        InteractiveSessionUiPolicy.canOpenInteractiveTerminal(interactiveState, manifest.id)
+        InteractiveSessionUiPolicy.canOpenInteractiveTerminal(
+            state = interactiveState,
+            toolId = manifest.id,
+            isInstalled = isInstalled,
+        )
     var showTerminateDialog by remember(manifest.id) { mutableStateOf(false) }
 
     // Keep live command preview and DynamicManifestForm suppressed parameters strictly in sync.
@@ -410,6 +421,16 @@ fun ToolDetailScreen(
         enableNmapSidecar: Boolean,
         onFinished: ((List<LogLine>) -> Unit)? = null,
     ) {
+        try {
+            ToolExecutionGuard.requireInstalled(manifest, isModuleInstalledCheck)
+        } catch (exception: ModuleNotInstalledException) {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    exception.message ?: context.getString(R.string.module_not_installed_banner)
+                )
+            }
+            return
+        }
         val runTargetUrl = currentTargetUrl
         val isSqlmapRun = manifest.explorerMode == ExplorerMode.GUIDED_DB
         val previousJob = runningJob
@@ -535,6 +556,16 @@ fun ToolDetailScreen(
         database: String?,
         table: String?,
     ) {
+        try {
+            ToolExecutionGuard.requireInstalled(manifest, isModuleInstalledCheck)
+        } catch (exception: ModuleNotInstalledException) {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    exception.message ?: context.getString(R.string.module_not_installed_banner)
+                )
+            }
+            return
+        }
         if (!isRootfsReady) {
             scope.launch {
                 snackbarHostState.showSnackbar(context.getString(R.string.form_runtime_required))
@@ -546,6 +577,7 @@ fun ToolDetailScreen(
                 step = step,
                 database = database,
                 table = table,
+                isInstalled = isInstalled,
             )
         ) {
             return
@@ -600,6 +632,16 @@ fun ToolDetailScreen(
     }
 
     fun startExecution() {
+        try {
+            ToolExecutionGuard.requireInstalled(manifest, isModuleInstalledCheck)
+        } catch (exception: ModuleNotInstalledException) {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    exception.message ?: context.getString(R.string.module_not_installed_banner)
+                )
+            }
+            return
+        }
         if (!isRootfsReady) {
             scope.launch {
                 snackbarHostState.showSnackbar(context.getString(R.string.form_runtime_required))
@@ -744,6 +786,15 @@ fun ToolDetailScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        if (!isInstalled) {
+                            item(key = "not_installed_banner") {
+                                ModuleNotInstalledBannerCard(
+                                    message = stringResource(R.string.module_not_installed_banner),
+                                    onGoToStore = onGoToStore,
+                                )
+                            }
+                        }
+
                         if (manifest.isHybridInteractive) {
                             item(key = "hybrid_interactive_mode") {
                                 HybridInteractiveModeCard(
@@ -907,7 +958,11 @@ fun ToolDetailScreen(
                                 } else {
                                     Button(
                                         onClick = { startExecution() },
-                                        enabled = formState.preview is CommandPreview.Ready,
+                                        enabled = InteractiveSessionUiPolicy.canRunTool(
+                                            isInstalled = isInstalled,
+                                            isRunFormEnabled = formState.preview is CommandPreview.Ready,
+                                            isAnyRunActive = isRunning,
+                                        ),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.PlayArrow,
@@ -1126,6 +1181,7 @@ fun ToolDetailScreen(
                                             state = sqlmapGuidedState,
                                             hasTargetUrl = currentTargetUrl.isNotBlank(),
                                             isRunning = runningJob?.isActive == true,
+                                            isInstalled = isInstalled,
                                             onTriggerStep = { step, db, table ->
                                                 triggerSqlmapGuidedStep(step, db, table)
                                             },
@@ -1392,6 +1448,8 @@ private fun ResourcePackDetailScreen(
     snackbarHostState: SnackbarHostState,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    isInstalled: Boolean = true,
+    onGoToStore: () -> Unit = onBack,
 ) {
     val context = LocalContext.current
     var selectedTabIndex by remember(manifest.id) { mutableIntStateOf(0) }
@@ -1470,6 +1528,15 @@ private fun ResourcePackDetailScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        if (!isInstalled) {
+                            item(key = "resource_not_installed_banner") {
+                                ModuleNotInstalledBannerCard(
+                                    message = stringResource(R.string.resource_not_installed_banner),
+                                    onGoToStore = onGoToStore,
+                                )
+                            }
+                        }
+
                         item(key = "resource_hint") {
                             OutlinedCard(modifier = Modifier.fillMaxWidth()) {
                                 Column(
@@ -1636,5 +1703,30 @@ private fun formatResourceFileSize(context: android.content.Context, bytes: Long
     } else {
         val kb = bytes / 1024.0
         String.format(Locale.US, context.getString(R.string.format_size_kb), kb)
+    }
+}
+
+@Composable
+private fun ModuleNotInstalledBannerCard(
+    message: String,
+    onGoToStore: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedCard(modifier = modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            FilledTonalButton(onClick = onGoToStore) {
+                Text(text = stringResource(R.string.module_go_to_store))
+            }
+        }
     }
 }
