@@ -571,6 +571,38 @@ object PortHandoffPlanner {
             )
         }
 
+        // 2b. MariaDB / MySQL handoff
+        if (!isUdp && (port.port == 3306 || "mysql" in serviceLower || "mariadb" in serviceLower)) {
+            addValidatedTarget(
+                targets = targets,
+                toolId = "mariadb",
+                label = "MariaDB",
+                prefillValues = mapOf(
+                    "host" to safeHost,
+                    "port" to portStr,
+                ),
+            )
+        }
+
+        // 2c. SMB / NetBIOS handoff
+        if (!isUdp && (
+                port.port in setOf(445, 139) ||
+                    "microsoft-ds" in serviceLower ||
+                    "smb" in serviceLower ||
+                    "netbios-ssn" in serviceLower
+                )
+        ) {
+            addValidatedTarget(
+                targets = targets,
+                toolId = "smbclient",
+                label = "SMB Client",
+                prefillValues = mapOf(
+                    "list_host" to safeHost,
+                    "port" to portStr,
+                ),
+            )
+        }
+
         // 3. Netcat handoff for any open TCP or UDP port
         val ncValues = linkedMapOf(
             "target" to safeHost,

@@ -231,6 +231,28 @@ class NmapXmlParserAndHandoffTest {
             udpHandoffs[0].prefillValues,
         )
 
+        // 4b. Open MySQL/MariaDB port 3306 -> mariadb, netcat, searchsploit.
+        val dbHandoffs = PortHandoffPlanner.planHandoffs(
+            ipv4Host,
+            NmapPortResult(3306, "tcp", "open", "mysql", "MariaDB", "10.11.6"),
+        )
+        assertEquals(listOf("mariadb", "netcat", "searchsploit"), dbHandoffs.map { it.toolId })
+        assertEquals(
+            mapOf("host" to "10.10.10.10", "port" to "3306"),
+            dbHandoffs[0].prefillValues,
+        )
+
+        // 4c. Open SMB port 445 (microsoft-ds) -> smbclient, netcat.
+        val smbHandoffs = PortHandoffPlanner.planHandoffs(
+            ipv4Host,
+            NmapPortResult(445, "tcp", "open", "microsoft-ds", "", ""),
+        )
+        assertEquals(listOf("smbclient", "netcat"), smbHandoffs.map { it.toolId })
+        assertEquals(
+            mapOf("list_host" to "10.10.10.10", "port" to "445"),
+            smbHandoffs[0].prefillValues,
+        )
+
         // 5. Sanitization strips metacharacters and leading '-' from SearchSploit banner query.
         val maliciousBannerHandoffs = PortHandoffPlanner.planHandoffs(
             ipv4Host,

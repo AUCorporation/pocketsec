@@ -136,19 +136,57 @@ class InteractiveToolSessionManager(
         argv: List<String>,
         displayCommand: String,
         workingDirectory: String = ExecutionConfig.DEFAULT_WORKING_DIRECTORY,
+        onSessionCleanup: (suspend () -> Unit)? = null,
     ) {
-        require(argv.isNotEmpty()) { "argv must not be empty." }
-        ToolExecutionGuard.requireInstalled(manifest, installedChecker)
+        val cleanupInvoked = AtomicBoolean(false)
+        val runCleanupOnce: suspend () -> Unit = {
+            if (onSessionCleanup != null && cleanupInvoked.compareAndSet(false, true)) {
+                runCatching { onSessionCleanup() }
+            }
+        }
+
+        try {
+            require(argv.isNotEmpty()) { "argv must not be empty." }
+            ToolExecutionGuard.requireInstalled(manifest, installedChecker)
+        } catch (t: Throwable) {
+            if (onSessionCleanup != null) {
+                if (scope.isActive) {
+                    scope.launch(NonCancellable + ioDispatcher) { runCleanupOnce() }
+                } else {
+                    kotlinx.coroutines.runBlocking(ioDispatcher) { runCleanupOnce() }
+                }
+            }
+            throw t
+        }
+
+        if (!scope.isActive) {
+            if (onSessionCleanup != null) {
+                kotlinx.coroutines.runBlocking(ioDispatcher) { runCleanupOnce() }
+            }
+            return
+        }
+
         scope.launch(ioDispatcher) {
-            preemptActiveSession()
-            sessionMutex.withLock {
-                stopLocked()
-                startLocked(
-                    manifest = manifest,
-                    argv = argv,
-                    displayCommand = displayCommand,
-                    workingDirectory = workingDirectory,
-                )
+            var handedOffToSession = false
+            try {
+                preemptActiveSession()
+                sessionMutex.withLock {
+                    stopLocked()
+                    startLocked(
+                        manifest = manifest,
+                        argv = argv,
+                        displayCommand = displayCommand,
+                        workingDirectory = workingDirectory,
+                        onSessionCleanup = runCleanupOnce,
+                    )
+                    handedOffToSession = true
+                }
+            } finally {
+                if (!handedOffToSession) {
+                    withContext(NonCancellable + ioDispatcher) {
+                        runCleanupOnce()
+                    }
+                }
             }
         }
     }
@@ -412,6 +450,7 @@ class InteractiveToolSessionManager(
         argv: List<String>,
         displayCommand: String,
         workingDirectory: String,
+        onSessionCleanup: (suspend () -> Unit)? = null,
     ) {
         logStore.clear()
         clearHistory()
@@ -597,6 +636,11 @@ class InteractiveToolSessionManager(
                 readySignal.complete(Unit)
             } finally {
                 readySignal.complete(Unit)
+                if (onSessionCleanup != null) {
+                    withContext(NonCancellable + ioDispatcher) {
+                        runCatching { onSessionCleanup() }
+                    }
+                }
             }
         }
         sessionJob = job

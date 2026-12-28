@@ -59,6 +59,33 @@ object TerminalReadinessEvaluator {
         "bad port",
         "bad configuration option",
         "cannot find file",
+        "error 1045",
+        "error 2002",
+        "error 2003",
+        "error 2005",
+        "can't connect",
+        "unknown server host",
+        "access denied",
+        "nt_status_logon_failure",
+        "nt_status_access_denied",
+        "nt_status_connection_refused",
+        "nt_status_host_unreachable",
+        "nt_status_bad_network_name",
+        "do_connect:",
+        "tree connect failed",
+    )
+
+    private val MARIADB_READY_SIGNATURES: List<String> = listOf(
+        "enter password:",
+        "welcome to the mariadb monitor",
+        "welcome to the mysql monitor",
+        "mariadb [",
+        "mysql [",
+    )
+
+    private val SMBCLIENT_READY_SIGNATURES: List<String> = listOf(
+        "password for",
+        "smb: \\",
     )
 
     private val SSH_INTERACTIVE_PROMPT_SIGNATURES: List<String> = listOf(
@@ -164,6 +191,8 @@ object TerminalReadinessEvaluator {
             "ssh" -> evaluateSshLine(current, trimmed, lower, isEchoDisabled)
             "netcat" -> evaluateNetcatLine(current, lower)
             "radare2" -> evaluateRadare2Line(current, trimmed, lower)
+            "mariadb" -> evaluateMariaDbLine(current, lower, isEchoDisabled)
+            "smbclient" -> evaluateSmbClientLine(current, lower, isEchoDisabled)
             else -> evaluateGenericLine(current, isEchoDisabled)
         }
     }
@@ -268,6 +297,28 @@ object TerminalReadinessEvaluator {
             return current.copy(readiness = TerminalReadiness.READY)
         }
         return current.copy(readiness = TerminalReadiness.READY)
+    }
+
+    private fun evaluateMariaDbLine(
+        current: ReadinessAssessment,
+        lower: String,
+        isEchoDisabled: Boolean,
+    ): ReadinessAssessment {
+        if (isEchoDisabled || MARIADB_READY_SIGNATURES.any { it in lower }) {
+            return current.copy(readiness = TerminalReadiness.READY)
+        }
+        return current
+    }
+
+    private fun evaluateSmbClientLine(
+        current: ReadinessAssessment,
+        lower: String,
+        isEchoDisabled: Boolean,
+    ): ReadinessAssessment {
+        if (isEchoDisabled || SMBCLIENT_READY_SIGNATURES.any { it in lower }) {
+            return current.copy(readiness = TerminalReadiness.READY)
+        }
+        return current
     }
 
     private fun evaluateGenericLine(

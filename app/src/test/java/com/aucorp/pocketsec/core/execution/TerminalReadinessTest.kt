@@ -329,6 +329,141 @@ class TerminalReadinessTest {
     }
 
     @Test
+    fun evaluatorMariaDbAndSmbClientPromoteOnValidPromptsAndBlockFatalErrors(): Unit {
+        // MariaDB: ready on Enter password:, ECHO-off, Welcome to the MariaDB monitor, or MariaDB [prompt].
+        for (readyLine in listOf(
+            "Enter password: ",
+            "Welcome to the MariaDB monitor.  Commands end with ; or \\g.",
+            "Welcome to the MySQL monitor.",
+            "MariaDB [(none)]> ",
+            "MySQL [app_db]> ",
+        )) {
+            assertEquals(
+                "Expected MariaDB line '$readyLine' to trigger READY",
+                TerminalReadiness.READY,
+                TerminalReadinessEvaluator.evaluateSnapshot(
+                    toolId = "mariadb",
+                    isRunning = true,
+                    isEchoDisabled = false,
+                    lines = listOf(readyLine),
+                ),
+            )
+        }
+        assertEquals(
+            TerminalReadiness.READY,
+            TerminalReadinessEvaluator.evaluateSnapshot(
+                toolId = "mariadb",
+                isRunning = true,
+                isEchoDisabled = true,
+                lines = emptyList(),
+            ),
+        )
+        for (fatalLine in listOf(
+            "ERROR 1045 (28000): Access denied for user 'root'@'10.10.10.10' (using password: YES)",
+            "ERROR 2002 (HY000): Can't connect to server on '10.10.10.10' (111)",
+            "ERROR 2003 (HY000): Can't connect to MySQL server on '10.10.10.10:3306'",
+            "ERROR 2005 (HY000): Unknown server host 'bad.lab'",
+        )) {
+            assertEquals(
+                "Expected fatal MariaDB line '$fatalLine' never to trigger READY",
+                TerminalReadiness.CONNECTING,
+                TerminalReadinessEvaluator.evaluateSnapshot(
+                    toolId = "mariadb",
+                    isRunning = true,
+                    isEchoDisabled = false,
+                    lines = listOf(fatalLine),
+                ),
+            )
+        }
+
+        // smbclient: ready on Password for, ECHO-off, or smb: \ prompt.
+        for (readyLine in listOf(
+            "Password for [WORKGROUP\\alice]:",
+            "smb: \\> ",
+            "smb: \\reports\\> ",
+        )) {
+            assertEquals(
+                "Expected smbclient line '$readyLine' to trigger READY",
+                TerminalReadiness.READY,
+                TerminalReadinessEvaluator.evaluateSnapshot(
+                    toolId = "smbclient",
+                    isRunning = true,
+                    isEchoDisabled = false,
+                    lines = listOf(readyLine),
+                ),
+            )
+        }
+        assertEquals(
+            TerminalReadiness.READY,
+            TerminalReadinessEvaluator.evaluateSnapshot(
+                toolId = "smbclient",
+                isRunning = true,
+                isEchoDisabled = true,
+                lines = emptyList(),
+            ),
+        )
+        for (fatalLine in listOf(
+            "session setup failed: NT_STATUS_LOGON_FAILURE",
+            "tree connect failed: NT_STATUS_ACCESS_DENIED",
+            "do_connect: Connection to 10.10.10.10 failed (Error NT_STATUS_CONNECTION_REFUSED)",
+            "tree connect failed: NT_STATUS_BAD_NETWORK_NAME",
+        )) {
+            assertEquals(
+                "Expected fatal smbclient line '$fatalLine' never to trigger READY",
+                TerminalReadiness.CONNECTING,
+                TerminalReadinessEvaluator.evaluateSnapshot(
+                    toolId = "smbclient",
+                    isRunning = true,
+                    isEchoDisabled = false,
+                    lines = listOf(fatalLine),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun managerInvokesOnSessionCleanupExactlyOnceOnExit(): Unit = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val rootfsDir = tempFolder.newFolder("rootfs-cleanup-hook")
+        val logsDir = tempFolder.newFolder("logs-cleanup-hook")
+        val handle = ScriptedPtyHandle(pid = 7401)
+        val cleanupCount = java.util.concurrent.atomic.AtomicInteger(0)
+
+        val manager = InteractiveToolSessionManager(
+            scope = scope,
+            backendProvider = { StubBackend() },
+            rootfsDir = rootfsDir,
+            outputArchiver = OutputArchiver(logsDir),
+            ptyBridge = StaticBridge(handle),
+            ioDispatcher = Dispatchers.IO,
+            flushIntervalMs = 15L,
+        )
+
+        try {
+            manager.start(
+                manifest = testManifest("mariadb", "MariaDB Client", "mariadb", ToolExecutionMode.HYBRID),
+                argv = listOf("mariadb", "-h", "10.10.10.10", "-u", "root"),
+                displayCommand = "mariadb -h 10.10.10.10 -u root",
+                onSessionCleanup = { cleanupCount.incrementAndGet() },
+            )
+            awaitCondition("MariaDB session did not start") { manager.state.value.isRunning }
+            handle.pushOutput("MariaDB [(none)]> ")
+            awaitCondition("MariaDB should become READY on prompt") {
+                manager.state.value.readiness == TerminalReadiness.READY
+            }
+
+            handle.complete(exitCode = 0)
+            awaitCondition("Session cleanup hook must execute on exit") {
+                !manager.state.value.isRunning && cleanupCount.get() == 1
+            }
+            assertEquals(1, cleanupCount.get())
+        } finally {
+            manager.terminate()
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun managerSshReadinessTransitionsAndBlocksFatalFailures(): Unit = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val rootfsDir = tempFolder.newFolder("rootfs-ssh-ready")

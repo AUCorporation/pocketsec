@@ -169,15 +169,26 @@ class CatalogRepositoryTest {
         )
 
         // Verify execution_mode & explorer_mode across all 22 modules:
-        // - execution_mode: ssh = INTERACTIVE; netcat & radare2 = HYBRID; all other 19 = STANDARD.
-        // - explorer_mode: searchsploit = CARDS; nmap = PORTS; sqlmap = GUIDED_DB; all other 19 = NONE.
-        val hybridIds = setOf("netcat", "radare2")
+        // - execution_mode: ssh = INTERACTIVE; netcat, radare2, mariadb & smbclient = HYBRID; all other 17 = STANDARD.
+        // - explorer_mode: searchsploit = CARDS; nmap = PORTS; sqlmap = GUIDED_DB; mariadb = DB_EXPLORER; smbclient = FILE_EXPLORER; other 17 = NONE.
+        val hybridIds = setOf("netcat", "radare2", "mariadb", "smbclient")
         val expectedExplorerModes = mapOf(
             "searchsploit" to ExplorerMode.CARDS,
             "nmap" to ExplorerMode.PORTS,
             "sqlmap" to ExplorerMode.GUIDED_DB,
+            "mariadb" to ExplorerMode.DB_EXPLORER,
+            "smbclient" to ExplorerMode.FILE_EXPLORER,
         )
-        val expectedInteractiveCapableIds = setOf("ssh", "netcat", "radare2", "searchsploit", "nmap", "sqlmap")
+        val expectedInteractiveCapableIds = setOf(
+            "ssh",
+            "netcat",
+            "radare2",
+            "searchsploit",
+            "nmap",
+            "sqlmap",
+            "mariadb",
+            "smbclient",
+        )
 
         for ((id, manifest) in loadedById) {
             val expectedExplorer = expectedExplorerModes[id] ?: ExplorerMode.NONE
@@ -209,7 +220,7 @@ class CatalogRepositoryTest {
             )
         }
         assertEquals(
-            "Expected interactive-capable catalog modules to be strictly ssh, netcat, radare2, searchsploit, nmap, and sqlmap",
+            "Expected interactive-capable catalog modules to be strictly the 8 interactive/explorer tools",
             expectedInteractiveCapableIds,
             loadedById.values.filter { it.isInteractiveCapable }.map { it.id }.toSet(),
         )
@@ -377,6 +388,9 @@ class CatalogRepositoryTest {
             "cards" to ExplorerMode.CARDS,
             "ports" to ExplorerMode.PORTS,
             "guided_db" to ExplorerMode.GUIDED_DB,
+            "db_explorer" to ExplorerMode.DB_EXPLORER,
+            "file_explorer" to ExplorerMode.FILE_EXPLORER,
+            "binary_json" to ExplorerMode.BINARY_JSON,
         )) {
             val explorerTool = repoForJson(
                 """
@@ -412,6 +426,9 @@ class CatalogRepositoryTest {
             """"explorer_mode": "cards",""",
             """"explorer_mode": "ports",""",
             """"explorer_mode": "guided_db",""",
+            """"explorer_mode": "db_explorer",""",
+            """"explorer_mode": "file_explorer",""",
+            """"explorer_mode": "binary_json",""",
         )) {
             assertThrows(
                 "Expected resource pack rejection for $invalidFields",

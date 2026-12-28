@@ -37,6 +37,15 @@ object InteractiveExecutionPolicy {
     const val RADARE2_QUIET_SUPPRESSION_NOTE: String =
         "Quiet mode (-q) is bypassed in Interactive Terminal Mode so radare2 stays open at its prompt."
 
+    const val MARIADB_QUERY_CARD_SUPPRESSION_NOTE: String =
+        "One-shot query (-e) is bypassed in Interactive Terminal Mode so MariaDB opens an interactive session."
+
+    const val MARIADB_QUERY_SUPPRESSION_NOTE: String =
+        "Disabled in Interactive Terminal Mode so MariaDB opens an interactive session"
+
+    const val SMBCLIENT_INTERACTIVE_NOTE: String =
+        "Share listing (-L) is replaced with an interactive share session (//host/share) when Interactive Terminal Mode is enabled."
+
     /**
      * Evaluates the effective PTY execution decision for [manifest] given [formValues] and the
      * user's [interactiveToggleEnabled] preference.
@@ -109,6 +118,38 @@ object InteractiveExecutionPolicy {
                         suppressedParameterIds = setOf("quiet"),
                         suppressionNote = RADARE2_QUIET_SUPPRESSION_NOTE,
                         suppressedParameterNotes = mapOf("quiet" to RADARE2_QUIET_SUPPRESSION_NOTE),
+                    )
+                } else {
+                    InteractiveModeDecision(
+                        useInteractivePty = false,
+                        canEnableInteractiveMode = true,
+                    )
+                }
+            }
+
+            "mariadb" -> {
+                if (interactiveToggleEnabled) {
+                    InteractiveModeDecision(
+                        useInteractivePty = true,
+                        canEnableInteractiveMode = true,
+                        suppressedParameterIds = setOf("query"),
+                        suppressionNote = MARIADB_QUERY_CARD_SUPPRESSION_NOTE,
+                        suppressedParameterNotes = mapOf("query" to MARIADB_QUERY_SUPPRESSION_NOTE),
+                    )
+                } else {
+                    InteractiveModeDecision(
+                        useInteractivePty = false,
+                        canEnableInteractiveMode = true,
+                    )
+                }
+            }
+
+            "smbclient" -> {
+                if (interactiveToggleEnabled) {
+                    InteractiveModeDecision(
+                        useInteractivePty = true,
+                        canEnableInteractiveMode = true,
+                        suppressionNote = SMBCLIENT_INTERACTIVE_NOTE,
                     )
                 } else {
                     InteractiveModeDecision(

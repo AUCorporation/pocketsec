@@ -314,6 +314,15 @@ enum class ExplorerMode {
 
     @SerialName("guided_db")
     GUIDED_DB,
+
+    @SerialName("db_explorer")
+    DB_EXPLORER,
+
+    @SerialName("file_explorer")
+    FILE_EXPLORER,
+
+    @SerialName("binary_json")
+    BINARY_JSON,
 }
 
 /**
