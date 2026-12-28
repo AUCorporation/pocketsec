@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Reusable `db_explorer` (`mariadb`), `file_explorer` (`smbclient`), Zero-CLI-Leak `0600` Credential Isolation & `binary_json` Schema Groundwork:**
+  - Extended `schemas/module.schema.json`, `scripts/validate_catalog.py`, and `ExplorerMode` with `"db_explorer"`, `"file_explorer"`, and `"binary_json"` (permitted strictly on `module_type == "tool"`), expanding the unified `INTERACTIVE` badge to 8 tools (`ssh`, `netcat`, `radare2`, `searchsploit`, `nmap`, `sqlmap`, `mariadb`, `smbclient`).
+  - Added tool-agnostic explorer contracts (`DbExplorerState`/`DbTablePreview` capped at `50 × 50 × 256` and `RemoteFileExplorerState`/`RemoteFileEntry` capped at `250` entries / `25 MiB` downloads) designed for reuse by future `sqlite3`, `psql`, and `sftp` modules.
+  - Added owner-only (`0600`), symlink-safe temporary credential sidecars (`MariaDbCredentialSidecar` injecting `--defaults-extra-file` at index 1 and `SmbAuthFileSidecar` via `-A`, cleaned up unconditionally in `finally` and via `InteractiveToolSessionManager.start(onSessionCleanup = ...)`), paired with non-saveable `PasswordVisualTransformation` UI fields and `[redacted credential file]` command previews so passwords never appear in CLI arguments, previews, or saved logs.
+  - Upgraded `mariadb` to `"execution_mode": "hybrid"` + `"explorer_mode": "db_explorer"` with optional one-shot `-e` (`query`, bypassed in Interactive Terminal Mode), strict backtick-quoted SQL identifier validation (`MariaDbIdentifierValidator`), `--batch` TSV escape decoding (`MariaDbBatchParser`), and read-only `SHOW DATABASES` / `SHOW TABLES` / `SHOW COLUMNS` / `SELECT ... LIMIT 50` steps.
+  - Upgraded `smbclient` to `"execution_mode": "hybrid"` + `"explorer_mode": "file_explorer"` with `-L` share / `ls` directory parsing (`IPC$`/`PRINT$`/`ADMIN$` special share badges), strict `SmbPathValidator` blocking `;`, `"`, `\`, `` ` ``, `$`, `..`, control chars, and `!` shell escapes in `-c` commands, and bounded 25 MiB SAF `CreateDocument` downloads (`Save to Device…`) without adding Android storage permissions.
+  - Added `TerminalReadiness` rules for `mariadb` (`Enter password:`, `Welcome to the MariaDB/MySQL monitor`, `MariaDB [` / `MySQL [`, fatal `ERROR 1045/2002/2003/2005`/`Access denied`) and `smbclient` (`Password for`, `smb: \`, fatal `NT_STATUS_*`/`Tree connect failed`), expanded `PortHandoffPlanner` for `3306`/`mysql`/`mariadb` → `mariadb` and `445`/`139`/`smb` → `smbclient`, added **Interactive Terminal & Visual Explorer** sections to `guides/mariadb.md` and `guides/smbclient.md`, and built reusable Material 3 `DbExplorerView` / `FileExplorerView` composables with connection-key isolation, `!isInstalled` locks, and comprehensive JUnit suites.
+
 ## [0.2.4] - 2026-12-27
 
 ### Added

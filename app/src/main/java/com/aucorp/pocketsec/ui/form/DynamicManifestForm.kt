@@ -147,6 +147,7 @@ fun DynamicManifestForm(
     onLockedRootRowClick: (String) -> Unit,
     onCopyCommand: (String) -> Unit,
     modifier: Modifier = Modifier,
+    previewOverride: CommandPreview? = null,
     suppressedParameterNotes: Map<String, String> = emptyMap(),
     managedWordlists: List<ManagedWordlist> = emptyList(),
     importingParameterId: String? = null,
@@ -162,7 +163,7 @@ fun DynamicManifestForm(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         CommandPreviewCard(
-            preview = state.preview,
+            preview = previewOverride ?: state.preview,
             onCopy = onCopyCommand,
         )
 

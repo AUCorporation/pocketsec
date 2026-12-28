@@ -278,4 +278,38 @@
     <string name="module_not_installed_banner">This module is not installed. Install it from Store to run.</string>
     <string name="resource_not_installed_banner">This resource pack is not installed. Install it from Store to browse included wordlists.</string>
     <string name="module_go_to_store">Go to Store</string>
+
+    <!-- Transient Credentials & DB/File Explorers -->
+    <string name="credential_card_title">Session Credentials (Transient)</string>
+    <string name="credential_transient_note">Kept only in memory for this screen and passed via a temporary 0600 file — never logged or saved.</string>
+    <string name="credential_password_label">Password (optional)</string>
+    <string name="credential_password_show">Show</string>
+    <string name="credential_password_hide">Hide</string>
+    <string name="credential_domain_label">Domain (optional)</string>
+    <string name="credential_smb_no_pass_note">Disabled while Anonymous / No Password (-N) is enabled.</string>
+    <string name="credential_smb_share_label">Target Share (Interactive)</string>
+    <string name="credential_smb_share_placeholder">public</string>
+    <string name="credential_smb_share_required">Enter or select a valid share name for Interactive Terminal Mode.</string>
+    <string name="explorer_db_empty_dbs">Tap List Databases to browse schemas on the target server.</string>
+    <string name="explorer_db_empty_tables">No tables returned for this database yet.</string>
+    <string name="explorer_db_empty_table_detail">Tap Columns or Preview (50 rows) to inspect this table.</string>
+    <string name="explorer_db_preview_50">Preview (50 rows)</string>
+    <string name="explorer_db_preview_title">Table Preview (max 50 rows)</string>
+    <string name="explorer_db_preview_truncated">Preview capped at 50 rows / 50 columns / 256 chars per cell.</string>
+    <string name="explorer_files_shares">Shares</string>
+    <string name="explorer_files_up">Up</string>
+    <string name="explorer_files_list_shares">List Shares</string>
+    <string name="explorer_files_special_badge">Special</string>
+    <string name="explorer_files_dir_badge">DIR</string>
+    <string name="explorer_files_file_badge">FILE</string>
+    <string name="explorer_files_empty_shares">Tap List Shares to enumerate SMB shares on the target host.</string>
+    <string name="explorer_files_empty_dir">No entries listed in this directory.</string>
+    <string name="explorer_files_truncated">Listing truncated to safe display limits.</string>
+    <string name="explorer_files_save_to_device">Save to Device…</string>
+    <string name="explorer_files_unsafe_name">Unsafe remote entry name blocked for smbclient safety.</string>
+    <string name="explorer_files_downloading">Downloading %1$s…</string>
+    <string name="explorer_files_download_saved">Saved %1$s (%2$s).</string>
+    <string name="explorer_files_download_failed">Download failed: %1$s</string>
+    <string name="explorer_files_download_too_large">Download cancelled: file exceeds 25 MiB safe limit.</string>
+    <string name="explorer_files_download_picker_unavailable">No document save picker available on this device.</string>
 </resources>

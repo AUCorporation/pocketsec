@@ -3,7 +3,9 @@ package com.aucorp.pocketsec.ui.screens.detail
 import com.aucorp.pocketsec.core.ExecutionMode
 import com.aucorp.pocketsec.core.execution.InteractiveSessionUiState
 import com.aucorp.pocketsec.core.execution.TerminalReadiness
+import com.aucorp.pocketsec.core.explorer.MariaDbExplorerStep
 import com.aucorp.pocketsec.core.explorer.PortHandoffTarget
+import com.aucorp.pocketsec.core.explorer.RemoteFileEntry
 import com.aucorp.pocketsec.core.explorer.SqlmapColumn
 import com.aucorp.pocketsec.core.explorer.SqlmapDumpTable
 import com.aucorp.pocketsec.core.explorer.SqlmapGuidedExplorerParser
@@ -26,7 +28,7 @@ class VisualExplorerUiPolicyTest {
     private val reducer = ToolFormStateReducer()
 
     @Test
-    fun interactiveBadgeMatchesExactSixCapableTools() {
+    fun interactiveBadgeMatchesExactEightCapableTools() {
         val manifests = repository.loadAllManifests()
         val badgedIds = manifests
             .filter { InteractiveSessionUiPolicy.shouldShowInteractiveBadge(it) }
@@ -34,7 +36,7 @@ class VisualExplorerUiPolicyTest {
             .toSet()
 
         assertEquals(
-            setOf("ssh", "netcat", "radare2", "searchsploit", "nmap", "sqlmap"),
+            setOf("ssh", "netcat", "radare2", "searchsploit", "nmap", "sqlmap", "mariadb", "smbclient"),
             badgedIds,
         )
         assertFalse(InteractiveSessionUiPolicy.shouldShowInteractiveBadge(repository.loadManifest("curl")))
@@ -332,6 +334,108 @@ class VisualExplorerUiPolicyTest {
                 isInstalled = true,
             )
         )
+    }
+
+    @Test
+    fun dbAndFileExplorerPoliciesEnforceInstallLockRunningLockAndSafeNames() {
+        // DB explorer step gating
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerDbExplorerStep(
+                isRunning = false,
+                step = MariaDbExplorerStep.LIST_DATABASES,
+                isInstalled = false,
+            )
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerDbExplorerStep(
+                isRunning = true,
+                step = MariaDbExplorerStep.LIST_DATABASES,
+                isInstalled = true,
+            )
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerDbExplorerStep(
+                isRunning = false,
+                step = MariaDbExplorerStep.LIST_TABLES,
+                database = "--drop",
+                isInstalled = true,
+            )
+        )
+        assertTrue(
+            VisualExplorerUiPolicy.canTriggerDbExplorerStep(
+                isRunning = false,
+                step = MariaDbExplorerStep.PREVIEW_TABLE,
+                database = "app_db",
+                table = "users",
+                isInstalled = true,
+            )
+        )
+
+        // File explorer gating rejects !isInstalled, isRunning, and unsafe RemoteFileEntry
+        val safeFile = RemoteFileEntry("notes.txt", isDirectory = false, sizeBytes = 42L, isSafeName = true)
+        val unsafeFile = RemoteFileEntry(
+            "bad;id.txt",
+            isDirectory = false,
+            sizeBytes = 12L,
+            isSafeName = false,
+            unsafeReason = "Path name contains disallowed character for smbclient.",
+        )
+        assertFalse(VisualExplorerUiPolicy.canTriggerFileExplorerAction(isRunning = false, isInstalled = false, entry = safeFile))
+        assertFalse(VisualExplorerUiPolicy.canTriggerFileExplorerAction(isRunning = true, isInstalled = true, entry = safeFile))
+        assertFalse(VisualExplorerUiPolicy.canTriggerFileExplorerAction(isRunning = false, isInstalled = true, entry = unsafeFile))
+        assertTrue(VisualExplorerUiPolicy.canTriggerFileExplorerAction(isRunning = false, isInstalled = true, entry = safeFile))
+
+        // Save Log enabled in both Explorer and Raw Output views for mariadb and smbclient
+        val mariadb = repository.loadManifest("mariadb")
+        val smbclient = repository.loadManifest("smbclient")
+        assertTrue(VisualExplorerUiPolicy.shouldShowOutputModeSelector(mariadb))
+        assertTrue(VisualExplorerUiPolicy.shouldShowOutputModeSelector(smbclient))
+        assertTrue(VisualExplorerUiPolicy.canSaveLog(OutputViewMode.EXPLORER, rawLinesCount = 5))
+        assertTrue(VisualExplorerUiPolicy.canSaveLog(OutputViewMode.RAW_OUTPUT, rawLinesCount = 5))
+    }
+
+    @Test
+    fun connectionKeysIsolateExplorerStateAndNmapHandoffsPrefillMariaDbAndSmb() {
+        val dbKey1 = VisualExplorerUiPolicy.dbConnectionKey(
+            mapOf("host" to "10.0.0.1", "port" to "3306", "user" to "root", "skip_ssl" to true)
+        )
+        val dbKey2 = VisualExplorerUiPolicy.dbConnectionKey(
+            mapOf("host" to "10.0.0.2", "port" to "3306", "user" to "root", "skip_ssl" to true)
+        )
+        assertFalse(dbKey1 == dbKey2)
+
+        val smbKey1 = VisualExplorerUiPolicy.smbConnectionKey(
+            mapOf("list_host" to "10.0.0.1", "port" to "445", "no_pass" to false, "user" to "alice"),
+            domain = "CORP",
+        )
+        val smbKey2 = VisualExplorerUiPolicy.smbConnectionKey(
+            mapOf("list_host" to "10.0.0.1", "port" to "445", "no_pass" to false, "user" to "alice"),
+            domain = "LAB",
+        )
+        assertFalse(smbKey1 == smbKey2)
+
+        // Nmap handoff resolution for mariadb (3306) and smbclient (445)
+        val mariaTarget = PortHandoffTarget("mariadb", "Open in MariaDB", mapOf("host" to "10.0.0.5", "port" to "3306"))
+        val smbTarget = PortHandoffTarget("smbclient", "List SMB Shares", mapOf("list_host" to "10.0.0.5", "port" to "445"))
+
+        val mariaOpen = VisualExplorerUiPolicy.resolveHandoffTarget(mariaTarget, setOf("mariadb"))
+        assertTrue(mariaOpen is HandoffResolution.OpenTool)
+        val smbMissing = VisualExplorerUiPolicy.resolveHandoffTarget(smbTarget, setOf("nmap"), mapOf("smbclient" to "smbclient"))
+        assertTrue(smbMissing is HandoffResolution.NotInstalled)
+
+        // applyPrefillValues populates mariadb host/port and smbclient list_host/port
+        val mariadb = repository.loadManifest("mariadb")
+        var mariaState = reducer.initialState(mariadb, ExecutionMode.PROOT, isLowRamDevice = false)
+        mariaState = reducer.applyPrefillValues(mariaState, mariaTarget.prefillValues).state
+        assertEquals("10.0.0.5", mariaState.values["host"])
+        assertEquals("3306", mariaState.values["port"])
+
+        val smbclient = repository.loadManifest("smbclient")
+        var smbState = reducer.initialState(smbclient, ExecutionMode.PROOT, isLowRamDevice = false)
+        smbState = reducer.applyPrefillValues(smbState, smbTarget.prefillValues).state
+        assertEquals("10.0.0.5", smbState.values["list_host"])
+        assertEquals("445", smbState.values["port"])
+        assertTrue(smbState.preview is CommandPreview.Ready)
     }
 
     private fun resolveAssetsDir(): File {

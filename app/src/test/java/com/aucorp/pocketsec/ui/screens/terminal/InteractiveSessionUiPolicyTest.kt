@@ -66,7 +66,7 @@ class InteractiveSessionUiPolicyTest {
             .map { it.id }
             .toSet()
         assertEquals(
-            setOf("ssh", "netcat", "radare2", "searchsploit", "nmap", "sqlmap"),
+            setOf("ssh", "netcat", "radare2", "searchsploit", "nmap", "sqlmap", "mariadb", "smbclient"),
             badgedIds,
         )
 
@@ -230,6 +230,39 @@ class InteractiveSessionUiPolicyTest {
             interactiveToggleEnabled = true,
         )
         assertFalse("-q" in r2InteractiveArgv)
+
+        // mariadb interactive mode suppresses -e (query) with both card & field notes.
+        val mariadb = repository.loadManifest("mariadb")
+        val mariaInteractive = InteractiveSessionUiPolicy.resolveExecutionDecision(
+            manifest = mariadb,
+            formValues = mapOf("host" to "10.10.10.10", "user" to "root", "query" to "SHOW DATABASES;"),
+            interactiveToggleEnabled = true,
+        )
+        assertTrue(mariaInteractive.canEnableInteractiveMode)
+        assertTrue(mariaInteractive.useInteractivePty)
+        assertEquals(setOf("query"), mariaInteractive.suppressedParameterIds)
+        assertEquals(
+            InteractiveExecutionPolicy.MARIADB_QUERY_CARD_SUPPRESSION_NOTE,
+            mariaInteractive.suppressionNote,
+        )
+        assertEquals(
+            InteractiveExecutionPolicy.MARIADB_QUERY_SUPPRESSION_NOTE,
+            mariaInteractive.suppressedParameterNotes["query"],
+        )
+
+        // smbclient interactive mode uses PTY and surfaces the share-session note.
+        val smbclient = repository.loadManifest("smbclient")
+        val smbInteractive = InteractiveSessionUiPolicy.resolveExecutionDecision(
+            manifest = smbclient,
+            formValues = mapOf("list_host" to "10.10.10.10", "no_pass" to true),
+            interactiveToggleEnabled = true,
+        )
+        assertTrue(smbInteractive.canEnableInteractiveMode)
+        assertTrue(smbInteractive.useInteractivePty)
+        assertEquals(
+            InteractiveExecutionPolicy.SMBCLIENT_INTERACTIVE_NOTE,
+            smbInteractive.suppressionNote,
+        )
     }
 
     @Test

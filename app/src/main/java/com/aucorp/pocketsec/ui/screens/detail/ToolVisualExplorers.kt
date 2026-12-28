@@ -49,13 +49,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aucorp.pocketsec.R
+import com.aucorp.pocketsec.core.explorer.MariaDbCredentialSidecar
+import com.aucorp.pocketsec.core.explorer.MariaDbExplorerStep
+import com.aucorp.pocketsec.core.explorer.MariaDbIdentifierValidator
 import com.aucorp.pocketsec.core.explorer.NmapHostResult
 import com.aucorp.pocketsec.core.explorer.NmapPortResult
 import com.aucorp.pocketsec.core.explorer.NmapScanSummary
 import com.aucorp.pocketsec.core.explorer.PortHandoffPlanner
 import com.aucorp.pocketsec.core.explorer.PortHandoffTarget
+import com.aucorp.pocketsec.core.explorer.RemoteFileEntry
 import com.aucorp.pocketsec.core.explorer.SearchSploitEntry
 import com.aucorp.pocketsec.core.explorer.SearchSploitExplorerResult
+import com.aucorp.pocketsec.core.explorer.SmbAuthFileSidecar
 import com.aucorp.pocketsec.core.explorer.SqlmapColumn
 import com.aucorp.pocketsec.core.explorer.SqlmapDumpTable
 import com.aucorp.pocketsec.core.explorer.SqlmapGuidedExplorerParser
@@ -64,6 +69,7 @@ import com.aucorp.pocketsec.core.explorer.SqlmapGuidedStep
 import com.aucorp.pocketsec.core.explorer.SqlmapGuidedValidator
 import com.aucorp.pocketsec.domain.model.ExplorerMode
 import com.aucorp.pocketsec.domain.model.ToolManifest
+import com.aucorp.pocketsec.ui.form.CommandPreview
 
 /**
  * Toggleable output rendering modes for tools declaring a structured [ExplorerMode].
@@ -176,6 +182,105 @@ object VisualExplorerUiPolicy {
                 table != null &&
                 SqlmapGuidedValidator.isValidIdentifier(database) &&
                 SqlmapGuidedValidator.isValidIdentifier(table)
+        }
+    }
+
+    fun canTriggerDbExplorerStep(
+        isRunning: Boolean,
+        step: MariaDbExplorerStep,
+        database: String? = null,
+        table: String? = null,
+        isInstalled: Boolean = true,
+    ): Boolean {
+        if (!isInstalled || isRunning) return false
+        return when (step) {
+            MariaDbExplorerStep.LIST_DATABASES -> true
+            MariaDbExplorerStep.LIST_TABLES ->
+                database != null && MariaDbIdentifierValidator.isValidIdentifier(database)
+            MariaDbExplorerStep.LIST_COLUMNS,
+            MariaDbExplorerStep.PREVIEW_TABLE,
+            -> database != null &&
+                table != null &&
+                MariaDbIdentifierValidator.isValidIdentifier(database) &&
+                MariaDbIdentifierValidator.isValidIdentifier(table)
+        }
+    }
+
+    fun canTriggerFileExplorerAction(
+        isRunning: Boolean,
+        isInstalled: Boolean = true,
+        entry: RemoteFileEntry? = null,
+    ): Boolean {
+        if (!isInstalled || isRunning) return false
+        if (entry != null && !entry.isSafeName) return false
+        return true
+    }
+
+    fun dbConnectionKey(values: Map<String, Any?>): String {
+        val host = (values["host"] as? String).orEmpty().trim()
+        val port = (values["port"] as? String).orEmpty().trim()
+        val user = (values["user"] as? String).orEmpty().trim()
+        val skipSsl = (values["skip_ssl"] as? Boolean == true).toString()
+        return "$host|$port|$user|$skipSsl"
+    }
+
+    fun smbConnectionKey(values: Map<String, Any?>, domain: String): String {
+        val host = (values["list_host"] as? String).orEmpty().trim()
+        val port = (values["port"] as? String).orEmpty().trim()
+        val noPass = (values["no_pass"] as? Boolean == true).toString()
+        val user = (values["user"] as? String).orEmpty().trim()
+        val trimmedDomain = domain.trim()
+        return "$host|$port|$noPass|$user|$trimmedDomain"
+    }
+
+    /**
+     * Produces a redacted [CommandPreview] inserting placeholder sidecar flags without exposing
+     * credentials or modifying the underlying form state.
+     */
+    fun redactCommandPreview(
+        manifest: ToolManifest,
+        basePreview: CommandPreview,
+        hasPassword: Boolean,
+        hasDomain: Boolean,
+        noPass: Boolean,
+    ): CommandPreview {
+        if (basePreview !is CommandPreview.Ready) return basePreview
+        return when (manifest.explorerMode) {
+            ExplorerMode.DB_EXPLORER -> {
+                if (!hasPassword) {
+                    basePreview
+                } else {
+                    val redactedArgv = MariaDbCredentialSidecar.formatPreviewArgv(basePreview.argv)
+                    CommandPreview.Ready(
+                        argv = redactedArgv,
+                        displayCommand = redactedArgv.joinToString(" "),
+                    )
+                }
+            }
+            ExplorerMode.FILE_EXPLORER -> {
+                if (noPass || (!hasPassword && !hasDomain)) {
+                    basePreview
+                } else {
+                    val filtered = ArrayList<String>(basePreview.argv.size + 2)
+                    var i = 0
+                    while (i < basePreview.argv.size) {
+                        val token = basePreview.argv[i]
+                        if (token == "-U" && i + 1 < basePreview.argv.size) {
+                            i += 2
+                            continue
+                        }
+                        filtered.add(token)
+                        i += 1
+                    }
+                    filtered.add("-A")
+                    filtered.add(SmbAuthFileSidecar.REDACTED_AUTH_PATH)
+                    CommandPreview.Ready(
+                        argv = filtered,
+                        displayCommand = filtered.joinToString(" "),
+                    )
+                }
+            }
+            else -> basePreview
         }
     }
 
