@@ -4,6 +4,8 @@
   "description": "SMB/CIFS client for listing and inspecting Windows or Samba network shares.",
   "category": "network",
   "binary": "smbclient",
+  "execution_mode": "hybrid",
+  "explorer_mode": "file_explorer",
   "install_source": "alpine_apk",
   "packages": [
     "samba-client"

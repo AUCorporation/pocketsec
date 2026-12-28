@@ -81,10 +81,13 @@
         "none",
         "cards",
         "ports",
-        "guided_db"
+        "guided_db",
+        "db_explorer",
+        "file_explorer",
+        "binary_json"
       ],
       "default": "none",
-      "description": "Optional structured GUI explorer mode ('none' default; 'cards', 'ports', or 'guided_db' permitted strictly on executable tools)."
+      "description": "Optional structured GUI explorer mode ('none' default; 'cards', 'ports', 'guided_db', 'db_explorer', 'file_explorer', or 'binary_json' permitted strictly on executable tools)."
     },
     "category": {
       "type": "string",

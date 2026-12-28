@@ -255,9 +255,10 @@ def main() -> int:
             )
 
         explorer_mode = data.get("explorer_mode", "none")
-        if explorer_mode not in ("none", "cards", "ports", "guided_db"):
+        if explorer_mode not in ("none", "cards", "ports", "guided_db", "db_explorer", "file_explorer", "binary_json"):
             errors.append(
-                f"{rel_manifest}: invalid explorer_mode '{explorer_mode}' (allowed: 'none', 'cards', 'ports', 'guided_db')"
+                f"{rel_manifest}: invalid explorer_mode '{explorer_mode}' "
+                "(allowed: 'none', 'cards', 'ports', 'guided_db', 'db_explorer', 'file_explorer', 'binary_json')"
             )
         elif explorer_mode != "none" and is_resource:
             errors.append(

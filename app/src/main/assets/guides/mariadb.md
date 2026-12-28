@@ -30,6 +30,23 @@ Connects using default TLS settings on port `3306` with your chosen username.
 mariadb -h 10.10.10.10 -P 3306 -u appuser
 ```
 
+## Interactive Terminal & Visual Explorer
+
+PocketSec handles credentials safely and lets you inspect MariaDB/MySQL servers in three ways:
+
+- **Ephemeral Credentials:** Passwords entered in PocketSec are written only to an owner-only (`0600`) temporary `--defaults-extra-file` under `/tmp` and deleted immediately after the command exits. Passwords are never placed in CLI arguments, command previews, or saved logs.
+- **Explorer Mode:** Browse step by step through **Databases** → **Tables** → **Columns** → read-only **`LIMIT 50` preview** cards without writing SQL manually.
+- **Raw Output:** View the full unmodified client output; **Save Log** always exports the complete raw log.
+- **Interactive Terminal Mode:** Suppresses the one-shot `-e` query option and opens a live `mariadb` PTY prompt for ad-hoc queries.
+
+### Core Interactive Session Commands
+- **`SHOW DATABASES;`:** Lists available databases on the server.
+- **`USE <db>;`:** Selects a database as the active schema.
+- **`SHOW TABLES;`:** Lists tables inside the active database.
+- **`SHOW COLUMNS FROM <table>;`:** Shows column names, types, and keys for a table.
+- **`SELECT * FROM <table> LIMIT 20;`:** Previews the first 20 rows safely.
+- **`exit` or `\q`:** Closes the interactive MariaDB session cleanly.
+
 ## Reading the Output
 - **`Access denied`:** Username or password was rejected by the database server.
 - **`Can't connect to server`:** Host is unreachable or port `3306` is closed/filtered.

@@ -4,6 +4,8 @@
   "description": "Command-line MySQL/MariaDB client for connecting to authorized database services.",
   "category": "database",
   "binary": "mariadb",
+  "execution_mode": "hybrid",
+  "explorer_mode": "db_explorer",
   "install_source": "alpine_apk",
   "packages": [
     "mariadb-client"
@@ -64,6 +66,16 @@
       "type": "toggle",
       "requires_root": false,
       "description": "Disables TLS verification for older CTF lab MariaDB/MySQL instances."
+    },
+    {
+      "id": "query",
+      "label": "One-Shot SQL Query (-e)",
+      "flag": "-e",
+      "type": "text",
+      "input_format": "generic",
+      "required": false,
+      "placeholder": "SHOW DATABASES;",
+      "description": "Optional single SQL statement to run in standard mode (bypassed when Interactive Terminal Mode is enabled)."
     }
   ],
   "presets": [

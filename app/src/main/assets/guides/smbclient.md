@@ -29,6 +29,23 @@ Tries listing shares using the `guest` username when null sessions are blocked.
 smbclient -L 10.10.10.10 -U guest -p 445
 ```
 
+## Interactive Terminal & Visual Explorer
+
+PocketSec keeps SMB credentials off the command line and offers three ways to inspect shares:
+
+- **Ephemeral Credentials:** Any username, password, or domain is written only to an owner-only (`0600`) temporary `-A` authentication file that is deleted immediately after execution. Anonymous (`-N`) null sessions do not create an auth file.
+- **Explorer Mode:** Navigate **Shares** → **`<share>`** → **`<dir>`** visually and use one-tap **Save to Device…** to perform a bounded download through Android's Storage Access Framework (SAF).
+- **Raw Output:** Inspect the full original `smbclient` output; **Save Log** always exports the complete raw log.
+- **Interactive Terminal Mode:** Opens a live `smb: \>` PTY session directly on a target share.
+
+### Core Interactive Session Commands
+- **`ls`:** Lists files and subdirectories in the current share path.
+- **`cd <dir>`:** Changes into a subdirectory (use `cd ..` to go up).
+- **`pwd`:** Prints the current remote directory path.
+- **`get <file>`:** Downloads a file to the current local working directory.
+- **`more <file>`:** Views a short text file inline without leaving the session.
+- **`exit` or `quit`:** Closes the interactive SMB session cleanly.
+
 ## Reading the Output
 - **`Disk`:** A browsable file share. Non-default shares (beyond `IPC$`/`ADMIN$`) are high-value targets.
 - **`NT_STATUS_ACCESS_DENIED`:** Anonymous or guest access was denied; valid credentials are needed.
