@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Security
+- **Build Toolchain Dependency Hardening (Dependabot Maintenance):**
+  - Upgraded Gradle Wrapper (`8.11.1` → `9.9.4` with verified official `distributionSha256Sum`), Android Gradle Plugin (`8.7.3` → `9.5.3` with built-in Kotlin and `compilerOptions` migration while preserving `useLegacyPackaging = true`, `keepDebugSymbols`, and R8 `NativePtyBridge` rules), and Kotlin (`2.0.21` → `2.4.21`) without brittle `resolutionStrategy` overrides, eliminating upstream build-time vulnerabilities across `io.netty:*`, `org.gradle:gradle-core`, `commons-io`, `protobuf-java`, `commons-compress`, `kotlin-gradle-plugin`, and older `bouncycastle` advisories.
+  - Added a CI `releaseRuntimeClasspath` isolation check verifying that build-time-only toolchain packages (`bcprov-jdk18on`, `io.netty:*`, `gradle-core`, `jose4j`, `jdom2`, `commons-io`, `protobuf-java`, `guava`) never enter the shipped Release APK runtime classpath, and synchronized Kotlin version records in `THIRD_PARTY_LICENSES.md` and `app/src/main/assets/licenses/third_party_licenses.md`.
+
 ### Added
 - **Reusable `db_explorer` (`mariadb`), `file_explorer` (`smbclient`), Zero-CLI-Leak `0600` Credential Isolation & `binary_json` Schema Groundwork:**
   - Extended `schemas/module.schema.json`, `scripts/validate_catalog.py`, and `ExplorerMode` with `"db_explorer"`, `"file_explorer"`, and `"binary_json"` (permitted strictly on `module_type == "tool"`), expanding the unified `INTERACTIVE` badge to 8 tools (`ssh`, `netcat`, `radare2`, `searchsploit`, `nmap`, `sqlmap`, `mariadb`, `smbclient`).
