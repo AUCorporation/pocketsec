@@ -87,7 +87,7 @@ The following libraries declared in `app/build.gradle.kts` and `gradle/libs.vers
 | Kotlin Standard Library | `org.jetbrains.kotlin` `2.4.21` | Apache-2.0 | https://github.com/JetBrains/kotlin |
 | Kotlinx Serialization JSON | `org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3` | Apache-2.0 | https://github.com/Kotlin/kotlinx.serialization |
 | Kotlinx Coroutines (Core & Android) | `org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0`, `kotlinx-coroutines-android:1.9.0` | Apache-2.0 | https://github.com/Kotlin/kotlinx.coroutines |
-| Apache Commons Compress | `org.apache.commons:commons-compress:1.27.1` | Apache-2.0 | https://commons.apache.org/proper/commons-compress/ |
+| Apache Commons Compress | `org.apache.commons:commons-compress:1.28.0` | Apache-2.0 | https://commons.apache.org/proper/commons-compress/ |
 
 Bundled offline Apache License 2.0 full text: `licenses/Apache-2.0.txt` (online: https://www.apache.org/licenses/LICENSE-2.0)
 

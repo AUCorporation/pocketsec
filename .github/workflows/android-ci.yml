@@ -74,7 +74,7 @@ jobs:
         run: |
           ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --console=plain > "$RUNNER_TEMP/release_runtime_classpath.txt"
           python3 - "$RUNNER_TEMP/release_runtime_classpath.txt" <<'PY'
-          import sys
+          import re, sys
           text = open(sys.argv[1], encoding="utf-8").read()
           if "releaseRuntimeClasspath - " not in text or "org.apache.commons:commons-compress:" not in text:
               print("ERROR: Unexpected or empty releaseRuntimeClasspath output from Gradle.", file=sys.stderr)
@@ -85,14 +85,33 @@ jobs:
               "org.gradle:gradle-core",
               "org.bitbucket.b_c:jose4j",
               "org.jdom:jdom2",
-              "commons-io:commons-io",
               "com.google.protobuf:protobuf-java",
               "com.google.guava:guava",
+              "org.apache.httpcomponents:httpclient",
           ]
           found = [pkg for pkg in forbidden if pkg in text]
           if found:
               print("ERROR: Build-time-only dependencies leaked into releaseRuntimeClasspath:", found, file=sys.stderr)
               sys.exit(1)
+
+          def parse_ver(v):
+              return tuple(int(p) for p in re.findall(r"\d+", v)[:3])
+
+          min_versions = {
+              "commons-io:commons-io": (2, 14, 0),
+              "org.apache.commons:commons-lang3": (3, 18, 0),
+          }
+          for coord, min_v in min_versions.items():
+              matches = re.findall(rf"{re.escape(coord)}:([0-9][^\s()]*)(?:\s+->\s+([0-9][^\s()]*))?", text)
+              if not matches:
+                  print(f"INFO: {coord} not present on releaseRuntimeClasspath.")
+                  continue
+              for declared, resolved in matches:
+                  effective = resolved or declared
+                  if parse_ver(effective) < min_v:
+                      print(f"ERROR: Vulnerable runtime version {coord}:{effective} (< {min_v})", file=sys.stderr)
+                      sys.exit(1)
+              print(f"PASS: {coord} runtime version(s) verified patched: {sorted(set(r or d for d, r in matches))}")
           print("PASS: releaseRuntimeClasspath verified non-empty and free of all 8 build-time-only dependency families.")
           PY
           ls -lh app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release-unsigned.apk
