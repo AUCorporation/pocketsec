@@ -403,12 +403,15 @@ object SmbClientParser {
             if (shares.size >= RemoteFileExplorerCaps.MAX_SHARES) break
 
             val isSpecial = name.uppercase() in SPECIAL_SHARES || !type.equals("Disk", ignoreCase = true)
+            val unsafeReason = SmbPathValidator.unsafeReasonForShare(name)
             shares.add(
                 RemoteShareEntry(
                     name = name,
                     type = type,
                     comment = comment,
                     isSpecial = isSpecial,
+                    isSafeName = unsafeReason == null,
+                    unsafeReason = unsafeReason,
                 )
             )
         }

@@ -124,7 +124,7 @@ data class SqlmapGuidedUiState(
 object VisualExplorerUiPolicy {
 
     fun defaultOutputViewMode(manifest: ToolManifest): OutputViewMode {
-        return if (manifest.explorerMode != ExplorerMode.NONE) {
+        return if (shouldShowOutputModeSelector(manifest)) {
             OutputViewMode.EXPLORER
         } else {
             OutputViewMode.RAW_OUTPUT
@@ -132,7 +132,8 @@ object VisualExplorerUiPolicy {
     }
 
     fun shouldShowOutputModeSelector(manifest: ToolManifest): Boolean {
-        return manifest.explorerMode != ExplorerMode.NONE
+        return manifest.explorerMode != ExplorerMode.NONE &&
+            manifest.explorerMode != ExplorerMode.BINARY_JSON
     }
 
     /**
@@ -243,6 +244,7 @@ object VisualExplorerUiPolicy {
         hasPassword: Boolean,
         hasDomain: Boolean,
         noPass: Boolean,
+        user: String = "",
     ): CommandPreview {
         if (basePreview !is CommandPreview.Ready) return basePreview
         return when (manifest.explorerMode) {
@@ -258,7 +260,7 @@ object VisualExplorerUiPolicy {
                 }
             }
             ExplorerMode.FILE_EXPLORER -> {
-                if (noPass || (!hasPassword && !hasDomain)) {
+                if (noPass || user.isBlank() || (!hasPassword && !hasDomain)) {
                     basePreview
                 } else {
                     val filtered = ArrayList<String>(basePreview.argv.size + 2)

@@ -62,6 +62,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -70,6 +71,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -147,6 +149,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 private const val LOG_FLUSH_INTERVAL_MS = 75L
 
@@ -457,12 +460,14 @@ fun ToolDetailScreen(
         }
     }
 
+    val smbUser = (formState.values["user"] as? String).orEmpty().trim()
     val redactedPreview = remember(
         manifest,
         formState.preview,
         credentialPassword,
         smbDomain,
         smbNoPass,
+        smbUser,
     ) {
         VisualExplorerUiPolicy.redactCommandPreview(
             manifest = manifest,
@@ -470,6 +475,7 @@ fun ToolDetailScreen(
             hasPassword = credentialPassword.isNotEmpty(),
             hasDomain = smbDomain.isNotBlank(),
             noPass = smbNoPass,
+            user = smbUser,
         )
     }
 
@@ -504,6 +510,13 @@ fun ToolDetailScreen(
             return@rememberLauncherForActivityResult
         }
 
+        if (!isRootfsReady) {
+            scope.launch {
+                snackbarHostState.showSnackbar(context.getString(R.string.store_requires_runtime_note))
+            }
+            return@rememberLauncherForActivityResult
+        }
+
         if (!entry.isSafeName) {
             scope.launch {
                 snackbarHostState.showSnackbar(
@@ -529,17 +542,17 @@ fun ToolDetailScreen(
                 lastError = null,
             )
 
-            var downloadSidecar: SmbDownloadSidecar? = null
+            val downloadSidecarRef = AtomicReference<SmbDownloadSidecar?>(null)
             var authSidecar: SmbAuthFileSidecar? = null
-            var sizeExceeded = false
+            val sizeExceeded = AtomicBoolean(false)
             var lastExitCode: Int? = null
 
             val watcherJob = launch(Dispatchers.IO) {
                 while (isActive) {
                     delay(250L)
-                    val target = downloadSidecar?.hostFile ?: continue
+                    val target = downloadSidecarRef.get()?.hostFile ?: continue
                     if (target.exists() && target.length() > RemoteFileExplorerCaps.MAX_DOWNLOAD_BYTES) {
-                        sizeExceeded = true
+                        sizeExceeded.set(true)
                         currentJob?.cancel()
                         break
                     }
@@ -547,9 +560,10 @@ fun ToolDetailScreen(
             }
 
             try {
-                downloadSidecar = withContext(Dispatchers.IO) {
+                val preparedDownload = withContext(Dispatchers.IO) {
                     SmbDownloadSidecar.prepare(rootfsDir)
                 }
+                downloadSidecarRef.set(preparedDownload)
                 if (!noPassSnapshot && user.isNotBlank() && (passwordSnapshot.isNotEmpty() || domainSnapshot.isNotBlank())) {
                     authSidecar = withContext(Dispatchers.IO) {
                         SmbAuthFileSidecar.create(
@@ -565,7 +579,7 @@ fun ToolDetailScreen(
                     share = share,
                     pathSegments = pathSegments,
                     fileName = entry.name,
-                    guestTempDestPath = downloadSidecar.guestFilePath,
+                    guestTempDestPath = preparedDownload.guestFilePath,
                     port = port,
                     noPass = noPassSnapshot,
                     user = user.ifBlank { null },
@@ -584,7 +598,10 @@ fun ToolDetailScreen(
                 watcherJob.cancel()
                 outputLines = logStore.snapshot()
 
-                if (sizeExceeded || !downloadSidecar.isWithinSizeLimit()) {
+                val withinLimit = withContext(Dispatchers.IO) {
+                    preparedDownload.isWithinSizeLimit()
+                }
+                if (sizeExceeded.get() || !withinLimit) {
                     val msg = context.getString(R.string.explorer_files_download_too_large)
                     fileExplorerState = fileExplorerState.copy(lastError = msg)
                     snackbarHostState.showSnackbar(msg)
@@ -599,7 +616,7 @@ fun ToolDetailScreen(
                     val copiedBytes = withContext(Dispatchers.IO) {
                         val out = context.contentResolver.openOutputStream(uri)
                             ?: throw IllegalStateException("Unable to open destination file.")
-                        out.use { downloadSidecar.copyBoundedToOutputStream(it) }
+                        out.use { preparedDownload.copyBoundedToOutputStream(it) }
                     }
                     val sizeText = if (copiedBytes >= 1024L * 1024L) {
                         String.format(Locale.US, context.getString(R.string.format_size_mb), copiedBytes / (1024.0 * 1024.0))
@@ -611,7 +628,7 @@ fun ToolDetailScreen(
                     )
                 }
             } catch (ce: CancellationException) {
-                if (sizeExceeded) {
+                if (sizeExceeded.get()) {
                     val msg = context.getString(R.string.explorer_files_download_too_large)
                     fileExplorerState = fileExplorerState.copy(lastError = msg)
                     scope.launch { snackbarHostState.showSnackbar(msg) }
@@ -627,7 +644,7 @@ fun ToolDetailScreen(
                 snackbarHostState.showSnackbar(msg)
             } finally {
                 watcherJob.cancel()
-                val dl = downloadSidecar
+                val dl = downloadSidecarRef.get()
                 val auth = authSidecar
                 withContext(NonCancellable + Dispatchers.IO) {
                     dl?.cleanup()
@@ -652,6 +669,11 @@ fun ToolDetailScreen(
         try {
             ToolExecutionGuard.requireInstalled(manifest, isModuleInstalledCheck)
         } catch (exception: ModuleNotInstalledException) {
+            if (onCleanupSidecar != null) {
+                scope.launch(NonCancellable + Dispatchers.IO) {
+                    onCleanupSidecar()
+                }
+            }
             scope.launch {
                 snackbarHostState.showSnackbar(
                     exception.message ?: context.getString(R.string.module_not_installed_banner)
@@ -849,8 +871,10 @@ fun ToolDetailScreen(
             lastError = null,
         )
 
-        scope.launch {
+        var prepJob: Job? = null
+        prepJob = scope.launch {
             var credSidecar: MariaDbCredentialSidecar? = null
+            var handedOff = false
             try {
                 if (passwordSnapshot.isNotEmpty()) {
                     credSidecar = withContext(Dispatchers.IO) {
@@ -868,6 +892,10 @@ fun ToolDetailScreen(
                 )
                 val sidecarToClose = credSidecar
                 credSidecar = null
+                handedOff = true
+                if (runningJob === prepJob) {
+                    runningJob = null
+                }
                 launchStandardProcess(
                     argv = cmdArgv,
                     enableNmapSidecar = false,
@@ -918,8 +946,13 @@ fun ToolDetailScreen(
                 val msg = e.message ?: e::class.java.simpleName
                 dbExplorerState = dbExplorerState.copy(activeOperation = null, lastError = msg)
                 snackbarHostState.showSnackbar(msg)
+            } finally {
+                if (!handedOff && runningJob === prepJob) {
+                    runningJob = null
+                }
             }
         }
+        runningJob = prepJob
     }
 
     fun triggerSmbBrowse(
@@ -950,6 +983,16 @@ fun ToolDetailScreen(
             return
         }
 
+        if (share != null && !SmbPathValidator.isSafeShareName(share)) {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    SmbPathValidator.unsafeReasonForShare(share)
+                        ?: context.getString(R.string.explorer_files_unsafe_name)
+                )
+            }
+            return
+        }
+
         val capturedConnectionKey = currentSmbConnectionKey
         val host = (formState.values["list_host"] as? String).orEmpty().trim()
         val port = (formState.values["port"] as? String)?.trim()?.toIntOrNull()
@@ -973,8 +1016,10 @@ fun ToolDetailScreen(
             smbShareName = share
         }
 
-        scope.launch {
+        var prepJob: Job? = null
+        prepJob = scope.launch {
             var authSidecar: SmbAuthFileSidecar? = null
+            var handedOff = false
             try {
                 if (!noPassSnapshot && user.isNotBlank() && (passwordSnapshot.isNotEmpty() || domainSnapshot.isNotBlank())) {
                     authSidecar = withContext(Dispatchers.IO) {
@@ -1007,6 +1052,10 @@ fun ToolDetailScreen(
                 }
                 val sidecarToClose = authSidecar
                 authSidecar = null
+                handedOff = true
+                if (runningJob === prepJob) {
+                    runningJob = null
+                }
                 launchStandardProcess(
                     argv = cmdArgv,
                     enableNmapSidecar = false,
@@ -1038,8 +1087,13 @@ fun ToolDetailScreen(
                 val msg = e.message ?: e::class.java.simpleName
                 fileExplorerState = fileExplorerState.copy(activeOperation = null, lastError = msg)
                 snackbarHostState.showSnackbar(msg)
+            } finally {
+                if (!handedOff && runningJob === prepJob) {
+                    runningJob = null
+                }
             }
         }
+        runningJob = prepJob
     }
 
     fun triggerSqlmapGuidedStep(
@@ -1163,8 +1217,10 @@ fun ToolDetailScreen(
 
         if (runDecision.useInteractivePty && interactiveSessionManager != null) {
             if (isDbExplorer && credentialPassword.isNotEmpty()) {
+                if (runningJob?.isActive == true) return
                 val pwSnapshot = credentialPassword
-                scope.launch {
+                var prepJob: Job? = null
+                prepJob = scope.launch {
                     var credSidecar: MariaDbCredentialSidecar? = null
                     try {
                         credSidecar = withContext(Dispatchers.IO) {
@@ -1186,6 +1242,11 @@ fun ToolDetailScreen(
                             },
                         )
                         lastRunWasInteractive = true
+                    } catch (ce: CancellationException) {
+                        credSidecar?.let { s ->
+                            withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
+                        }
+                        throw ce
                     } catch (e: Exception) {
                         credSidecar?.let { s ->
                             withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
@@ -1193,12 +1254,18 @@ fun ToolDetailScreen(
                         snackbarHostState.showSnackbar(
                             e.message ?: context.getString(R.string.module_not_installed_banner)
                         )
+                    } finally {
+                        if (runningJob === prepJob) {
+                            runningJob = null
+                        }
                     }
                 }
+                runningJob = prepJob
                 return
             }
 
             if (isFileExplorer) {
+                if (runningJob?.isActive == true) return
                 val share = smbShareName.trim()
                 if (share.isEmpty() || !SmbPathValidator.isSafeShareName(share)) {
                     scope.launch {
@@ -1214,7 +1281,8 @@ fun ToolDetailScreen(
                 val pwSnapshot = credentialPassword
                 val domainSnapshot = smbDomain.trim()
                 val noPassSnapshot = smbNoPass
-                scope.launch {
+                var prepJob: Job? = null
+                prepJob = scope.launch {
                     var authSidecar: SmbAuthFileSidecar? = null
                     try {
                         if (!noPassSnapshot && user.isNotBlank() && (pwSnapshot.isNotEmpty() || domainSnapshot.isNotBlank())) {
@@ -1251,6 +1319,11 @@ fun ToolDetailScreen(
                             },
                         )
                         lastRunWasInteractive = true
+                    } catch (ce: CancellationException) {
+                        authSidecar?.let { s ->
+                            withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
+                        }
+                        throw ce
                     } catch (e: Exception) {
                         authSidecar?.let { s ->
                             withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
@@ -1258,8 +1331,13 @@ fun ToolDetailScreen(
                         snackbarHostState.showSnackbar(
                             e.message ?: context.getString(R.string.module_not_installed_banner)
                         )
+                    } finally {
+                        if (runningJob === prepJob) {
+                            runningJob = null
+                        }
                     }
                 }
+                runningJob = prepJob
                 return
             }
 
@@ -1287,10 +1365,13 @@ fun ToolDetailScreen(
         }
 
         if (isDbExplorer && credentialPassword.isNotEmpty()) {
+            if (runningJob?.isActive == true) return
             val pwSnapshot = credentialPassword
             lastRunWasInteractive = false
-            scope.launch {
+            var prepJob: Job? = null
+            prepJob = scope.launch {
                 var credSidecar: MariaDbCredentialSidecar? = null
+                var handedOff = false
                 try {
                     credSidecar = withContext(Dispatchers.IO) {
                         MariaDbCredentialSidecar.create(rootfsDir, pwSnapshot)
@@ -1298,11 +1379,20 @@ fun ToolDetailScreen(
                     val realArgv = credSidecar.injectIntoArgv(validatedArgv)
                     val toClose = credSidecar
                     credSidecar = null
+                    handedOff = true
+                    if (runningJob === prepJob) {
+                        runningJob = null
+                    }
                     launchStandardProcess(
                         argv = realArgv,
                         enableNmapSidecar = false,
                         onCleanupSidecar = { toClose.cleanup() },
                     )
+                } catch (ce: CancellationException) {
+                    credSidecar?.let { s ->
+                        withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
+                    }
+                    throw ce
                 } catch (e: Exception) {
                     credSidecar?.let { s ->
                         withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
@@ -1310,22 +1400,32 @@ fun ToolDetailScreen(
                     snackbarHostState.showSnackbar(
                         e.message ?: context.getString(R.string.form_runtime_required)
                     )
+                } finally {
+                    if (!handedOff && runningJob === prepJob) {
+                        runningJob = null
+                    }
                 }
             }
+            runningJob = prepJob
             return
         }
 
-        if (isFileExplorer && !smbNoPass && (credentialPassword.isNotEmpty() || smbDomain.isNotBlank())) {
+        if (isFileExplorer) {
+            if (runningJob?.isActive == true) return
+            val capturedConnectionKey = currentSmbConnectionKey
             val host = (formState.values["list_host"] as? String).orEmpty().trim()
             val port = (formState.values["port"] as? String)?.trim()?.toIntOrNull()
             val user = (formState.values["user"] as? String)?.trim().orEmpty()
             val pwSnapshot = credentialPassword
             val domainSnapshot = smbDomain.trim()
+            val noPassSnapshot = smbNoPass
             lastRunWasInteractive = false
-            scope.launch {
+            var prepJob: Job? = null
+            prepJob = scope.launch {
                 var authSidecar: SmbAuthFileSidecar? = null
+                var handedOff = false
                 try {
-                    if (user.isNotBlank()) {
+                    if (!noPassSnapshot && user.isNotBlank() && (pwSnapshot.isNotEmpty() || domainSnapshot.isNotBlank())) {
                         authSidecar = withContext(Dispatchers.IO) {
                             SmbAuthFileSidecar.create(
                                 rootfsDir = rootfsDir,
@@ -1338,17 +1438,33 @@ fun ToolDetailScreen(
                     val realArgv = SmbClientActionBuilder.buildListSharesCommand(
                         host = host,
                         port = port,
-                        noPass = false,
+                        noPass = noPassSnapshot,
                         user = user.ifBlank { null },
                         authSidecar = authSidecar,
                     )
                     val toClose = authSidecar
                     authSidecar = null
+                    handedOff = true
+                    if (runningJob === prepJob) {
+                        runningJob = null
+                    }
                     launchStandardProcess(
                         argv = realArgv,
                         enableNmapSidecar = false,
                         onCleanupSidecar = toClose?.let { s -> { s.cleanup() } },
+                        isSameConnection = {
+                            VisualExplorerUiPolicy.smbConnectionKey(formState.values, smbDomain) == capturedConnectionKey
+                        },
+                        onFinished = { finalLines ->
+                            val shares = SmbClientParser.parseSharesFromLogLines(finalLines)
+                            fileExplorerState = fileExplorerState.copy(shares = shares, activeOperation = null)
+                        },
                     )
+                } catch (ce: CancellationException) {
+                    authSidecar?.let { s ->
+                        withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
+                    }
+                    throw ce
                 } catch (e: Exception) {
                     authSidecar?.let { s ->
                         withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
@@ -1356,8 +1472,13 @@ fun ToolDetailScreen(
                     snackbarHostState.showSnackbar(
                         e.message ?: context.getString(R.string.form_runtime_required)
                     )
+                } finally {
+                    if (!handedOff && runningJob === prepJob) {
+                        runningJob = null
+                    }
                 }
             }
+            runningJob = prepJob
             return
         }
 
@@ -2009,7 +2130,9 @@ fun ToolDetailScreen(
                                             onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
                                         )
                                     }
-                                    ExplorerMode.NONE -> Unit
+                                    ExplorerMode.BINARY_JSON,
+                                    ExplorerMode.NONE,
+                                    -> Unit
                                 }
                             }
                         } else if (activeOutputLines.isEmpty()) {
@@ -2593,6 +2716,10 @@ private fun SessionCredentialsCard(
                 } else {
                     PasswordVisualTransformation()
                 },
+                keyboardOptions = KeyboardOptions(
+                    autoCorrectEnabled = false,
+                    keyboardType = KeyboardType.Password,
+                ),
                 trailingIcon = {
                     TextButton(
                         enabled = !credentialsDisabled,

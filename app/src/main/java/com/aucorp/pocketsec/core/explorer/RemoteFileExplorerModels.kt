@@ -8,6 +8,8 @@ data class RemoteShareEntry(
     val type: String,
     val comment: String = "",
     val isSpecial: Boolean = false,
+    val isSafeName: Boolean = true,
+    val unsafeReason: String? = null,
 )
 
 /**

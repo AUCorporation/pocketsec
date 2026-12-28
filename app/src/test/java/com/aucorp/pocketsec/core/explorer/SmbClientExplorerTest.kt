@@ -2,6 +2,8 @@ package com.aucorp.pocketsec.core.explorer
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -36,8 +38,11 @@ class SmbClientExplorerTest {
         assertTrue(shares.first { it.name == "ADMIN$" }.isSpecial)
         assertTrue(shares.first { it.name == "IPC$" }.isSpecial)
         assertTrue(shares.first { it.name == "print$" }.isSpecial)
-        assertFalse(shares.first { it.name == "backups" }.isSpecial)
-        assertEquals("Lab Backups", shares.first { it.name == "backups" }.comment)
+        val backups = shares.first { it.name == "backups" }
+        assertFalse(backups.isSpecial)
+        assertTrue(backups.isSafeName)
+        assertNull(backups.unsafeReason)
+        assertEquals("Lab Backups", backups.comment)
         assertFalse(shares.first { it.name == "public" }.isSpecial)
 
         val lsOutput = listOf(
@@ -70,6 +75,32 @@ class SmbClientExplorerTest {
         val capped = SmbClientParser.parseDirectoryListing(manyLines)
         assertTrue(capped.truncated)
         assertEquals(RemoteFileExplorerCaps.MAX_ENTRIES, capped.entries.size)
+    }
+
+    @Test
+    fun parseSharesFlagsUnsafeShareNamesWithReason(): Unit {
+        val output = """
+            	Sharename       Type      Comment
+            	---------       ----      -------
+            	safe_share      Disk      Clean share
+            	bad;share       Disk      Command separator
+            	!evil           Disk      Shell escape
+        """.trimIndent().lines()
+
+        val shares = SmbClientParser.parseShares(output)
+        assertEquals(3, shares.size)
+
+        val safe = shares.first { it.name == "safe_share" }
+        assertTrue(safe.isSafeName)
+        assertNull(safe.unsafeReason)
+
+        val semi = shares.first { it.name == "bad;share" }
+        assertFalse(semi.isSafeName)
+        assertNotNull(semi.unsafeReason)
+
+        val bang = shares.first { it.name == "!evil" }
+        assertFalse(bang.isSafeName)
+        assertNotNull(bang.unsafeReason)
     }
 
     @Test

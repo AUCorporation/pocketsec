@@ -235,7 +235,7 @@ class InteractiveSessionUiPolicyTest {
         val mariadb = repository.loadManifest("mariadb")
         val mariaInteractive = InteractiveSessionUiPolicy.resolveExecutionDecision(
             manifest = mariadb,
-            formValues = mapOf("host" to "10.10.10.10", "user" to "root", "query" to "SHOW DATABASES;"),
+            formValues = mapOf("host" to "10.10.10.10", "user" to "root", "query" to "SHOW DATABASES"),
             interactiveToggleEnabled = true,
         )
         assertTrue(mariaInteractive.canEnableInteractiveMode)

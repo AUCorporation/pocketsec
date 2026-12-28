@@ -196,7 +196,7 @@ class MariaDbExplorerTest {
             "host" to "10.10.10.10",
             "port" to "3306",
             "user" to "root",
-            "query" to "SHOW DATABASES;",
+            "query" to "SHOW DATABASES",
         )
 
         val interactiveDecision = InteractiveExecutionPolicy.evaluate(
@@ -230,7 +230,7 @@ class MariaDbExplorerTest {
             interactiveToggleEnabled = false,
         )
         assertEquals(
-            listOf("mariadb", "-h", "10.10.10.10", "-P", "3306", "-u", "root", "-e", "SHOW DATABASES;"),
+            listOf("mariadb", "-h", "10.10.10.10", "-P", "3306", "-u", "root", "-e", "SHOW DATABASES"),
             standardArgv,
         )
     }

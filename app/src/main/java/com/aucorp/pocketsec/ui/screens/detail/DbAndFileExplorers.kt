@@ -510,7 +510,7 @@ fun FileExplorerView(
                 Text(text = stringResource(R.string.explorer_files_list_shares))
             }
             for (share in state.shares) {
-                val canOpenShare = actionsEnabled && !share.isSpecial
+                val canOpenShare = actionsEnabled && !share.isSpecial && share.isSafeName
                 OutlinedCard(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -552,6 +552,14 @@ fun FileExplorerView(
                                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                                 )
                             }
+                        }
+                        if (!share.isSafeName) {
+                            Text(
+                                text = share.unsafeReason
+                                    ?: stringResource(R.string.explorer_files_unsafe_name),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
                         }
                         if (share.comment.isNotBlank()) {
                             Text(

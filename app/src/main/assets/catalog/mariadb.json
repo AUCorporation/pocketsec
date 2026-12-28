@@ -74,7 +74,7 @@
       "type": "text",
       "input_format": "generic",
       "required": false,
-      "placeholder": "SHOW DATABASES;",
+      "placeholder": "SHOW DATABASES",
       "description": "Optional single SQL statement to run in standard mode (bypassed when Interactive Terminal Mode is enabled)."
     }
   ],
