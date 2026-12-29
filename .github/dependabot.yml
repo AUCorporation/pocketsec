@@ -1,0 +1,70 @@
+# Dependabot configuration for PocketSec (Gradle + GitHub Actions).
+# Groups routine minor/patch updates weekly with a 7-day cooldown to reduce PR
+# noise and avoid premature/broken releases while keeping major updates isolated
+# for deliberate review and letting security updates bypass cooldown.
+version: 2
+updates:
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Europe/Istanbul"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      security-patches:
+        applies-to: security-updates
+        patterns:
+          - "*"
+      androidx-and-compose:
+        applies-to: version-updates
+        patterns:
+          - "androidx.*"
+        update-types:
+          - "minor"
+          - "patch"
+      agp-and-kotlin:
+        applies-to: version-updates
+        patterns:
+          - "com.android.tools.build:*"
+          - "com.android.application*"
+          - "org.jetbrains.kotlin:*"
+          - "org.jetbrains.kotlin.*"
+        update-types:
+          - "minor"
+          - "patch"
+      utilities-and-testing:
+        applies-to: version-updates
+        patterns:
+          - "org.jetbrains.kotlinx:*"
+          - "org.apache.commons:*"
+          - "junit:*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Europe/Istanbul"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(ci)"
+    groups:
+      github-actions:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
