@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Documentation
+- Added permanent [PRIVACY.md](PRIVACY.md) documenting PocketSec's zero-telemetry commitment, single-permission (`INTERNET`) boundary, sandboxed local credential handling, and user-initiated network activity, and added **Privacy** and **Notice of AI-Assisted Development** sections to `README.md`.
+
 ### Security
 - **Build Toolchain & Runtime Dependency Hardening (Dependabot Maintenance):**
   - Upgraded Gradle Wrapper (`8.11.1` → `9.9.4` with verified official `distributionSha256Sum`), Android Gradle Plugin (`8.7.3` → `9.5.3` with built-in Kotlin and `compilerOptions` migration while preserving `useLegacyPackaging = true`, `keepDebugSymbols`, and R8 `NativePtyBridge` rules), Kotlin (`2.0.21` → `2.4.21`), and Apache Commons Compress (`1.27.1` → `1.28.0`, bringing patched runtime transitive `commons-io:2.20.0` and `commons-lang3:3.18.0`) without brittle `resolutionStrategy` overrides, reducing open build-time Dependabot alerts from 65 to 9 (eliminating all `io.netty:*`, `gradle-core`, `commons-io`, `protobuf-java`, `commons-compress`, `kotlin-gradle-plugin`, and older `bouncycastle` advisories).

@@ -101,6 +101,14 @@ PocketSec executes tool forms exclusively through `SafeCommandBuilder` argument 
 
 **Responsible Use:** PocketSec is intended solely for authorized security testing, educational labs, and Capture The Flag (CTF) competitions. Only scan or test networks, applications, and systems for which you have explicit permission.
 
+## Privacy
+PocketSec collects no personal data, analytics, usage telemetry, crash reports, or tracking identifiers, and declares strictly `android.permission.INTERNET` only (with file imports and downloads/exports handled via Android SAF, and explicitly saved logs shared only on user action via a logs-scoped `FileProvider`). See [PRIVACY.md](PRIVACY.md) for the complete privacy policy and local credential handling boundaries.
+
+## Notice of AI-Assisted Development
+- **Human Direction & Ownership:** Product concept, feature scope, system architecture, security invariants, user experience direction, real-device validation, release decisions, and legal and licensing compliance are defined and owned exclusively by the human maintainer.
+- **Scope of AI Assistance:** AI coding assistants and structured multi-agent workflows (governed by repository rules) are used as development accelerators for implementation drafting, refactoring, documentation, test authoring, and preliminary review within strict maintainer-defined boundaries.
+- **Verification & Accountability:** AI-assisted output is never merged on trust. Every change must pass deterministic automated CI verification (static analysis, schema validation, native and unit test suites, packaging and runtime dependency integrity checks), manual review, and hardware testing before release. Full engineering and security accountability rests solely with the maintainer.
+
 ## License
 PocketSec is licensed under the **MIT License**. See [LICENSE](LICENSE) for the full license text.
 
