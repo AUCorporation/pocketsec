@@ -48,7 +48,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -260,6 +259,53 @@ object TerminalAutoScrollPolicy {
         return !isPinnedToBottom && totalItemCount > 0
     }
 
+    data class AutoScrollUpdate(
+        val autoScrollEnabled: Boolean,
+        val wasUserScrolling: Boolean,
+    )
+
+    /**
+     * Resolves the next `(autoScrollEnabled, wasUserScrolling)` pair from a `LazyListState`
+     * snapshot. Updates `autoScrollEnabled` ONLY on user-driven scrolls or empty-list resets,
+     * ignoring line-burst growth when the user is not scrolling.
+     */
+    fun resolveAutoScrollOnScrollEvent(
+        isScrollInProgress: Boolean,
+        wasUserScrolling: Boolean,
+        isProgrammaticScroll: Boolean,
+        lastVisibleIndex: Int?,
+        totalItemCount: Int,
+        currentAutoScrollEnabled: Boolean,
+        threshold: Int = NEAR_BOTTOM_THRESHOLD,
+    ): AutoScrollUpdate {
+        if (totalItemCount == 0) {
+            return AutoScrollUpdate(autoScrollEnabled = true, wasUserScrolling = false)
+        }
+        val nearBottom = isNearBottom(
+            lastVisibleIndex = lastVisibleIndex,
+            totalItemCount = totalItemCount,
+            threshold = threshold,
+        )
+        return when {
+            isProgrammaticScroll -> AutoScrollUpdate(
+                autoScrollEnabled = currentAutoScrollEnabled,
+                wasUserScrolling = false,
+            )
+            isScrollInProgress -> AutoScrollUpdate(
+                autoScrollEnabled = nearBottom,
+                wasUserScrolling = true,
+            )
+            wasUserScrolling -> AutoScrollUpdate(
+                autoScrollEnabled = nearBottom,
+                wasUserScrolling = false,
+            )
+            else -> AutoScrollUpdate(
+                autoScrollEnabled = currentAutoScrollEnabled,
+                wasUserScrolling = false,
+            )
+        }
+    }
+
     fun savedLogPreviewLineKey(index: Int): String = "log_preview_line_$index"
 }
 
@@ -348,33 +394,60 @@ fun InteractiveToolSessionScreen(
 
     BackHandler(onBack = ::requestExit)
 
-    val isPinnedToBottom by remember(listState) {
-        derivedStateOf {
-            TerminalAutoScrollPolicy.isNearBottom(
-                lastVisibleIndex = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index,
-                totalItemCount = listState.layoutInfo.totalItemsCount,
+    var autoScrollEnabled by remember { mutableStateOf(true) }
+    var isProgrammaticScroll by remember { mutableStateOf(false) }
+
+    // Track user-driven scroll state only; ignore burst-growth layout updates so auto-scroll
+    // stays pinned when >= 4 lines arrive before the scroll effect runs.
+    LaunchedEffect(listState) {
+        var wasUserScrolling = false
+        snapshotFlow {
+            Triple(
+                listState.isScrollInProgress,
+                listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index,
+                listState.layoutInfo.totalItemsCount,
             )
+        }.collect { (scrolling, lastVisible, total) ->
+            val update = TerminalAutoScrollPolicy.resolveAutoScrollOnScrollEvent(
+                isScrollInProgress = scrolling,
+                wasUserScrolling = wasUserScrolling,
+                isProgrammaticScroll = isProgrammaticScroll,
+                lastVisibleIndex = lastVisible,
+                totalItemCount = total,
+                currentAutoScrollEnabled = autoScrollEnabled,
+            )
+            autoScrollEnabled = update.autoScrollEnabled
+            wasUserScrolling = update.wasUserScrolling
         }
     }
-    val latestIsPinnedToBottom by rememberUpdatedState(isPinnedToBottom)
 
-    // Auto-scroll to bottom when new lines arrive ONLY while user is pinned near the bottom.
+    // Auto-scroll to bottom when new lines arrive ONLY while auto-scroll is enabled.
     LaunchedEffect(state.lines.lastOrNull()?.sequenceId) {
-        if (state.lines.isNotEmpty() && latestIsPinnedToBottom) {
-            listState.scrollToItem(state.lines.lastIndex)
+        if (state.lines.isNotEmpty() && autoScrollEnabled) {
+            isProgrammaticScroll = true
+            try {
+                listState.scrollToItem(state.lines.lastIndex)
+            } finally {
+                isProgrammaticScroll = false
+            }
         }
     }
 
     // Keep the latest line visible right above the input bar only when the soft keyboard opens
-    // and the user is pinned near the bottom.
+    // and auto-scroll is enabled.
     val imeInsets = WindowInsets.ime
     val density = LocalDensity.current
     val currentLineCount by rememberUpdatedState(state.lines.size)
     LaunchedEffect(imeInsets, density) {
         var previousBottomPx = 0
         snapshotFlow { imeInsets.getBottom(density) }.collect { bottomPx ->
-            if (bottomPx > previousBottomPx && currentLineCount > 0 && latestIsPinnedToBottom) {
-                listState.scrollToItem(currentLineCount - 1)
+            if (bottomPx > previousBottomPx && currentLineCount > 0 && autoScrollEnabled) {
+                isProgrammaticScroll = true
+                try {
+                    listState.scrollToItem(currentLineCount - 1)
+                } finally {
+                    isProgrammaticScroll = false
+                }
             }
             previousBottomPx = bottomPx
         }
@@ -548,12 +621,18 @@ fun InteractiveToolSessionScreen(
             TerminalOutputViewport(
                 lines = state.lines,
                 listState = listState,
-                isPinnedToBottom = isPinnedToBottom,
+                isPinnedToBottom = autoScrollEnabled,
                 emptyText = stringResource(R.string.interactive_empty_output),
                 onJumpToBottom = {
+                    autoScrollEnabled = true
                     if (state.lines.isNotEmpty()) {
                         scope.launch {
-                            listState.animateScrollToItem(state.lines.lastIndex)
+                            isProgrammaticScroll = true
+                            try {
+                                listState.animateScrollToItem(state.lines.lastIndex)
+                            } finally {
+                                isProgrammaticScroll = false
+                            }
                         }
                     }
                 },

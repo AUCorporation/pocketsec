@@ -368,6 +368,94 @@ class StreamCoalescingAndIoPerformanceTest {
             }
         }
 
+    @Test
+    fun concurrentBurstFlushesClearOutputAndExitNeverDropOrResurrectLines(): Unit =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val rootfsDir = tempFolder.newFolder("rootfs-flush-race")
+            val logsDir = tempFolder.newFolder("logs-flush-race")
+            val archiver = OutputArchiver(logsDir)
+
+            val handle = BurstFakePtyHandle()
+            val bridge = BurstFakePtyBridge(handle)
+            val backend = BurstFakeBackend()
+
+            // Fast 5 ms ticker actively races with burst flushes and clearOutput().
+            val manager = InteractiveToolSessionManager(
+                scope = scope,
+                backendProvider = { backend },
+                rootfsDir = rootfsDir,
+                outputArchiver = archiver,
+                ptyBridge = bridge,
+                ioDispatcher = Dispatchers.IO,
+                flushIntervalMs = 5L,
+                maxLines = 300,
+                terminateGraceMs = 150L,
+            )
+
+            try {
+                manager.start(
+                    manifest = sshManifest(),
+                    argv = listOf("ssh", "demo@10.10.10.10"),
+                    displayCommand = "ssh demo@10.10.10.10",
+                )
+                awaitCondition("Session failed to start") { manager.state.value.isRunning }
+
+                // Emit rapid pre-clear bursts while the 5 ms flusher is running.
+                val preClearPayload = buildString {
+                    for (i in 1..400) {
+                        append("pre-clear-").append(i).append('\n')
+                    }
+                }
+                handle.pushOutput(preClearPayload)
+                awaitCondition("Expected pre-clear burst lines to flush") {
+                    manager.state.value.lines.any { it.text == "pre-clear-400" }
+                }
+
+                // Clear output once pre-clear stream is drained; flusher must NEVER resurrect cleared lines.
+                manager.clearOutput()
+                assertTrue("clearOutput must immediately empty UI lines", manager.state.value.lines.isEmpty())
+                delay(40L)
+                assertTrue(
+                    "In-flight periodic flusher must never resurrect lines cleared by clearOutput()",
+                    manager.state.value.lines.isEmpty(),
+                )
+
+                // Emit post-clear burst + final line and exit immediately while flusher is active.
+                val postClearPayload = buildString {
+                    for (i in 1..150) {
+                        append("post-clear-").append(i).append('\n')
+                    }
+                    append("final-after-clear\n")
+                }
+                handle.pushOutput(postClearPayload)
+                handle.finishWithExitCode(0)
+
+                awaitCondition("Session exit did not complete cleanly", timeoutMs = 2_000L) {
+                    !manager.state.value.isRunning &&
+                        manager.state.value.exitCode == 0 &&
+                        manager.state.value.readiness == TerminalReadiness.ENDED
+                }
+
+                val finalLines = manager.state.value.lines
+                assertFalse(
+                    "Cleared pre-clear lines must never reappear after subsequent flushes",
+                    finalLines.any { it.text.startsWith("pre-clear-") },
+                )
+                assertTrue(
+                    "Final post-clear line before exit must be preserved",
+                    finalLines.any { it.text == "final-after-clear" },
+                )
+                assertTrue(
+                    "Exit diagnostic must be preserved after flusherJob.cancelAndJoin()",
+                    finalLines.any { it.text.contains("Process exited with code 0") },
+                )
+            } finally {
+                manager.terminate()
+                scope.cancel()
+            }
+        }
+
     private suspend fun awaitCondition(
         failureMessage: String,
         timeoutMs: Long = 3_000L,

@@ -354,6 +354,82 @@ class InteractiveSessionUiPolicyTest {
     }
 
     @Test
+    fun resolveAutoScrollIgnoresBurstGrowthAndTracksUserScroll() {
+        // 64-line burst arrives while user is not scrolling: total jumps from 100 -> 164 while
+        // lastVisibleIndex is still 99. autoScrollEnabled MUST stay true.
+        val afterBurst = TerminalAutoScrollPolicy.resolveAutoScrollOnScrollEvent(
+            isScrollInProgress = false,
+            wasUserScrolling = false,
+            isProgrammaticScroll = false,
+            lastVisibleIndex = 99,
+            totalItemCount = 164,
+            currentAutoScrollEnabled = true,
+        )
+        assertTrue(afterBurst.autoScrollEnabled)
+        assertFalse(afterBurst.wasUserScrolling)
+
+        // Programmatic scroll also preserves currentAutoScrollEnabled without marking user scroll.
+        val duringProgrammatic = TerminalAutoScrollPolicy.resolveAutoScrollOnScrollEvent(
+            isScrollInProgress = true,
+            wasUserScrolling = false,
+            isProgrammaticScroll = true,
+            lastVisibleIndex = 120,
+            totalItemCount = 164,
+            currentAutoScrollEnabled = true,
+        )
+        assertTrue(duringProgrammatic.autoScrollEnabled)
+        assertFalse(duringProgrammatic.wasUserScrolling)
+
+        // User scrolls away from bottom: flips autoScrollEnabled to false and tracks user scroll.
+        val userScrollUp = TerminalAutoScrollPolicy.resolveAutoScrollOnScrollEvent(
+            isScrollInProgress = true,
+            wasUserScrolling = false,
+            isProgrammaticScroll = false,
+            lastVisibleIndex = 80,
+            totalItemCount = 164,
+            currentAutoScrollEnabled = true,
+        )
+        assertFalse(userScrollUp.autoScrollEnabled)
+        assertTrue(userScrollUp.wasUserScrolling)
+
+        // User stops scrolling while still away from bottom: stays false.
+        val userStoppedUp = TerminalAutoScrollPolicy.resolveAutoScrollOnScrollEvent(
+            isScrollInProgress = false,
+            wasUserScrolling = userScrollUp.wasUserScrolling,
+            isProgrammaticScroll = false,
+            lastVisibleIndex = 80,
+            totalItemCount = 164,
+            currentAutoScrollEnabled = userScrollUp.autoScrollEnabled,
+        )
+        assertFalse(userStoppedUp.autoScrollEnabled)
+        assertFalse(userStoppedUp.wasUserScrolling)
+
+        // User scrolls back near bottom: flips autoScrollEnabled back to true.
+        val userScrollDown = TerminalAutoScrollPolicy.resolveAutoScrollOnScrollEvent(
+            isScrollInProgress = true,
+            wasUserScrolling = false,
+            isProgrammaticScroll = false,
+            lastVisibleIndex = 162,
+            totalItemCount = 164,
+            currentAutoScrollEnabled = false,
+        )
+        assertTrue(userScrollDown.autoScrollEnabled)
+        assertTrue(userScrollDown.wasUserScrolling)
+
+        // Clearing output resets autoScrollEnabled back to true.
+        val afterClear = TerminalAutoScrollPolicy.resolveAutoScrollOnScrollEvent(
+            isScrollInProgress = false,
+            wasUserScrolling = false,
+            isProgrammaticScroll = false,
+            lastVisibleIndex = null,
+            totalItemCount = 0,
+            currentAutoScrollEnabled = false,
+        )
+        assertTrue(afterClear.autoScrollEnabled)
+        assertFalse(afterClear.wasUserScrolling)
+    }
+
+    @Test
     fun interactiveQuickCommandsEnforceSecretPromptAndAutoSendPolicies() {
         val autoCmd = InteractiveQuickCommand(label = "Functions", command = "afl", autoSend = true)
         val templateCmd = InteractiveQuickCommand(label = "Seek", command = "s ", autoSend = false)

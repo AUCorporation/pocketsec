@@ -283,7 +283,6 @@ fun LogsAndSystemScreen(
     val activePreviewLog = previewingLog
     val activePreview = previewResult
     if (activePreviewLog != null && activePreview != null) {
-        val previewHorizontalScroll = rememberScrollState()
         AlertDialog(
             onDismissRequest = {
                 previewingLog = null
@@ -320,7 +319,6 @@ fun LogsAndSystemScreen(
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .horizontalScroll(previewHorizontalScroll)
                                     .padding(10.dp),
                             )
                         } else {
@@ -339,10 +337,7 @@ fun LogsAndSystemScreen(
                                         style = MaterialTheme.typography.bodySmall.copy(
                                             fontFamily = FontFamily.Monospace,
                                         ),
-                                        softWrap = false,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(previewHorizontalScroll),
+                                        modifier = Modifier.fillMaxWidth(),
                                     )
                                 }
                             }

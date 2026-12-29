@@ -217,7 +217,7 @@ class AppContainer(appContext: Context) {
         rootfsDir = rootfsDir,
         outputArchiver = outputArchiver,
         ptyBridge = NativePtyBridge,
-        installedChecker = { installedModulesStore.isInstalled(it) },
+        installedChecker = ::isModuleInstalled,
         onArchiveSaved = { refreshLogsAndStorage() },
     )
 

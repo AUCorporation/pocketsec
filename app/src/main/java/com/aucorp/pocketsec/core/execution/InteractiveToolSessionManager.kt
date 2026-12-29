@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -101,6 +102,7 @@ class InteractiveToolSessionManager(
     private val logStore = RingBufferLogStore(maxLines = maxLines)
     private val sessionMutex = Mutex()
     private val historyLock = Any()
+    private val flushLock = Any()
     private val dirty = AtomicBoolean(false)
     private val pendingLines = AtomicInteger(0)
     private val sessionCounter = AtomicLong(0L)
@@ -294,16 +296,18 @@ class InteractiveToolSessionManager(
      * Clears the bounded output ring buffer and flushes immediately to the UI.
      */
     fun clearOutput() {
-        logStore.clear()
-        dirty.set(false)
-        pendingLines.set(0)
-        _state.update {
-            it.copy(
-                lines = emptyList(),
-                totalDroppedLines = 0L,
-                errorMessage = null,
-                readiness = if (it.isRunning) it.readiness else TerminalReadiness.NOT_APPLICABLE,
-            )
+        synchronized(flushLock) {
+            logStore.clear()
+            dirty.set(false)
+            pendingLines.set(0)
+            _state.update {
+                it.copy(
+                    lines = emptyList(),
+                    totalDroppedLines = 0L,
+                    errorMessage = null,
+                    readiness = if (it.isRunning) it.readiness else TerminalReadiness.NOT_APPLICABLE,
+                )
+            }
         }
     }
 
@@ -593,7 +597,7 @@ class InteractiveToolSessionManager(
                         cancelHandle?.dispose()
                         withContext(NonCancellable + ioDispatcher) {
                             quietReadyJob?.cancel()
-                            flusherJob.cancel()
+                            flusherJob.cancelAndJoin()
                             var finalCode: Int? = null
                             if (!session.reaped.get()) {
                                 finalCode = terminateHandleSafely(session)
@@ -1022,15 +1026,17 @@ class InteractiveToolSessionManager(
     }
 
     private fun flushSnapshot() {
-        dirty.set(false)
-        pendingLines.set(0)
-        val snapshot = logStore.snapshot()
-        val dropped = logStore.totalDropped()
-        _state.update {
-            it.copy(
-                lines = snapshot,
-                totalDroppedLines = dropped,
-            )
+        synchronized(flushLock) {
+            dirty.set(false)
+            pendingLines.set(0)
+            val snapshot = logStore.snapshot()
+            val dropped = logStore.totalDropped()
+            _state.update {
+                it.copy(
+                    lines = snapshot,
+                    totalDroppedLines = dropped,
+                )
+            }
         }
     }
 

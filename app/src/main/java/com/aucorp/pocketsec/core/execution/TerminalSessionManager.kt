@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -76,6 +77,7 @@ class TerminalSessionManager(
     private val logStore = RingBufferLogStore(maxLines = maxLines)
     private val sessionMutex = Mutex()
     private val historyLock = Any()
+    private val flushLock = Any()
     private val dirty = AtomicBoolean(false)
     private val pendingLines = AtomicInteger(0)
     private val sessionCounter = AtomicLong(0L)
@@ -209,15 +211,17 @@ class TerminalSessionManager(
      * Clears the bounded output buffer (`^L`) and flushes empty lines to the UI immediately.
      */
     fun clearOutput() {
-        logStore.clear()
-        dirty.set(false)
-        pendingLines.set(0)
-        _state.update {
-            it.copy(
-                lines = emptyList(),
-                totalDroppedLines = 0L,
-                errorMessage = null,
-            )
+        synchronized(flushLock) {
+            logStore.clear()
+            dirty.set(false)
+            pendingLines.set(0)
+            _state.update {
+                it.copy(
+                    lines = emptyList(),
+                    totalDroppedLines = 0L,
+                    errorMessage = null,
+                )
+            }
         }
     }
 
@@ -387,7 +391,7 @@ class TerminalSessionManager(
                     } finally {
                         cancelHandle?.dispose()
                         withContext(NonCancellable + ioDispatcher) {
-                            flusherJob.cancel()
+                            flusherJob.cancelAndJoin()
                             terminateProcessSafely(process)
                             stdoutJob.cancel()
                             stderrJob.cancel()
@@ -512,15 +516,17 @@ class TerminalSessionManager(
     }
 
     private fun flushSnapshot() {
-        dirty.set(false)
-        pendingLines.set(0)
-        val snapshot = logStore.snapshot()
-        val dropped = logStore.totalDropped()
-        _state.update {
-            it.copy(
-                lines = snapshot,
-                totalDroppedLines = dropped,
-            )
+        synchronized(flushLock) {
+            dirty.set(false)
+            pendingLines.set(0)
+            val snapshot = logStore.snapshot()
+            val dropped = logStore.totalDropped()
+            _state.update {
+                it.copy(
+                    lines = snapshot,
+                    totalDroppedLines = dropped,
+                )
+            }
         }
     }
 
