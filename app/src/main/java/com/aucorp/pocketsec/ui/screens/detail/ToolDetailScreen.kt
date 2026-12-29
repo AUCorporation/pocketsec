@@ -158,7 +158,8 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
-private const val LOG_FLUSH_INTERVAL_MS = 75L
+private const val LOG_FLUSH_INTERVAL_MS = 33L
+private const val BURST_FLUSH_LINE_THRESHOLD = 64
 
 /**
  * 3-tab Tool Detail screen hosting the dynamic form (`Run`), offline Markdown guide (`Quick Guide`),
@@ -751,11 +752,13 @@ fun ToolDetailScreen(
                 rootfsPath = withContext(Dispatchers.IO) { rootfsDir.canonicalPath },
             )
 
-            // Coalesce rapid stdout/stderr bursts onto a ~75 ms cadence to keep Compose responsive.
+            // Coalesce rapid stdout/stderr bursts onto a ~33 ms (~30 FPS) cadence or burst threshold.
+            val pendingLinesSinceFlush = java.util.concurrent.atomic.AtomicInteger(0)
             val tickerJob = launch {
                 while (isActive) {
                     delay(LOG_FLUSH_INTERVAL_MS)
                     if (outputDirty.compareAndSet(true, false)) {
+                        pendingLinesSinceFlush.set(0)
                         outputLines = logStore.snapshot()
                     }
                 }
@@ -767,11 +770,14 @@ fun ToolDetailScreen(
                     when (event) {
                         is ExecutionEvent.Output -> {
                             outputDirty.set(true)
+                            val burstCount = pendingLinesSinceFlush.incrementAndGet()
                             val now = SystemClock.elapsedRealtime()
-                            if (now - lastFlushMs >= LOG_FLUSH_INTERVAL_MS &&
+                            if ((now - lastFlushMs >= LOG_FLUSH_INTERVAL_MS ||
+                                    burstCount >= BURST_FLUSH_LINE_THRESHOLD) &&
                                 outputDirty.compareAndSet(true, false)
                             ) {
                                 lastFlushMs = now
+                                pendingLinesSinceFlush.set(0)
                                 outputLines = logStore.snapshot()
                             }
                         }
@@ -785,6 +791,7 @@ fun ToolDetailScreen(
                                 )
                             )
                             outputDirty.set(false)
+                            pendingLinesSinceFlush.set(0)
                             outputLines = logStore.snapshot()
                         }
                     }
@@ -815,6 +822,7 @@ fun ToolDetailScreen(
                     )
                 )
                 outputDirty.set(false)
+                pendingLinesSinceFlush.set(0)
                 outputLines = logStore.snapshot()
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
@@ -823,6 +831,7 @@ fun ToolDetailScreen(
                 }
                 tickerJob.cancel()
                 if (outputDirty.compareAndSet(true, false)) {
+                    pendingLinesSinceFlush.set(0)
                     outputLines = logStore.snapshot()
                 }
                 if (runningJob === currentJob) {

@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -17,9 +16,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -51,6 +48,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,7 +76,6 @@ import com.aucorp.pocketsec.R
 import com.aucorp.pocketsec.core.ExecutionMode
 import com.aucorp.pocketsec.core.execution.InteractiveSessionUiState
 import com.aucorp.pocketsec.core.execution.InteractiveToolSessionManager
-import com.aucorp.pocketsec.core.execution.StreamType
 import com.aucorp.pocketsec.core.execution.TerminalReadiness
 import com.aucorp.pocketsec.domain.InteractiveExecutionPolicy
 import com.aucorp.pocketsec.domain.InteractiveModeDecision
@@ -240,6 +237,33 @@ object InteractiveSessionUiPolicy {
 }
 
 /**
+ * Pure JVM-testable auto-scroll, jump-to-bottom pill, and log preview line key policy shared by
+ * [InteractiveToolSessionScreen], [TerminalScreen], and `LogsAndSystemScreen`.
+ */
+object TerminalAutoScrollPolicy {
+
+    const val NEAR_BOTTOM_THRESHOLD: Int = 3
+
+    fun isNearBottom(
+        lastVisibleIndex: Int?,
+        totalItemCount: Int,
+        threshold: Int = NEAR_BOTTOM_THRESHOLD,
+    ): Boolean {
+        if (totalItemCount == 0 || lastVisibleIndex == null) return true
+        return lastVisibleIndex >= (totalItemCount - 1 - threshold).coerceAtLeast(0)
+    }
+
+    fun shouldShowJumpToBottom(
+        isPinnedToBottom: Boolean,
+        totalItemCount: Int,
+    ): Boolean {
+        return !isPinnedToBottom && totalItemCount > 0
+    }
+
+    fun savedLogPreviewLineKey(index: Int): String = "log_preview_line_$index"
+}
+
+/**
  * Pure JVM-testable policy governing the collapsible Quick command bar inside
  * [InteractiveToolSessionScreen].
  */
@@ -324,25 +348,32 @@ fun InteractiveToolSessionScreen(
 
     BackHandler(onBack = ::requestExit)
 
-    // Auto-scroll to bottom when new lines arrive while user is near the bottom.
+    val isPinnedToBottom by remember(listState) {
+        derivedStateOf {
+            TerminalAutoScrollPolicy.isNearBottom(
+                lastVisibleIndex = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index,
+                totalItemCount = listState.layoutInfo.totalItemsCount,
+            )
+        }
+    }
+    val latestIsPinnedToBottom by rememberUpdatedState(isPinnedToBottom)
+
+    // Auto-scroll to bottom when new lines arrive ONLY while user is pinned near the bottom.
     LaunchedEffect(state.lines.lastOrNull()?.sequenceId) {
-        if (state.lines.isNotEmpty()) {
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            val nearBottom = lastVisible >= state.lines.size - 5
-            if (nearBottom) {
-                listState.scrollToItem(state.lines.lastIndex)
-            }
+        if (state.lines.isNotEmpty() && latestIsPinnedToBottom) {
+            listState.scrollToItem(state.lines.lastIndex)
         }
     }
 
-    // Keep the latest line visible right above the input bar only when the soft keyboard opens.
+    // Keep the latest line visible right above the input bar only when the soft keyboard opens
+    // and the user is pinned near the bottom.
     val imeInsets = WindowInsets.ime
     val density = LocalDensity.current
     val currentLineCount by rememberUpdatedState(state.lines.size)
     LaunchedEffect(imeInsets, density) {
         var previousBottomPx = 0
         snapshotFlow { imeInsets.getBottom(density) }.collect { bottomPx ->
-            if (bottomPx > previousBottomPx && currentLineCount > 0) {
+            if (bottomPx > previousBottomPx && currentLineCount > 0 && latestIsPinnedToBottom) {
                 listState.scrollToItem(currentLineCount - 1)
             }
             previousBottomPx = bottomPx
@@ -445,77 +476,33 @@ fun InteractiveToolSessionScreen(
             )
         },
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = stringResource(R.string.interactive_session_title, toolName),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+            InteractiveSessionTopBar(
+                toolName = toolName,
+                statusText = statusText,
+                isRunning = state.isRunning,
+                canSaveLog = InteractiveSessionUiPolicy.canSaveInteractiveLog(state),
+                onRequestExit = ::requestExit,
+                onTerminate = {
+                    scope.launch {
+                        sessionManager.terminate()
                     }
                 },
-                navigationIcon = {
-                    IconButton(onClick = ::requestExit) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = stringResource(R.string.action_back),
-                        )
-                    }
-                },
-                actions = {
-                    if (state.isRunning) {
-                        IconButton(
-                            onClick = {
-                                scope.launch {
-                                    sessionManager.terminate()
-                                }
-                            },
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_stop),
-                                contentDescription = stringResource(R.string.action_stop),
-                                tint = MaterialTheme.colorScheme.error,
+                onClearOutput = { sessionManager.clearOutput() },
+                onSaveLog = {
+                    scope.launch {
+                        try {
+                            val saved = sessionManager.saveLog()
+                            onLogSaved()
+                            snackbarHostState.showSnackbar(
+                                context.getString(R.string.form_log_saved, saved.name)
+                            )
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Exception) {
+                            snackbarHostState.showSnackbar(
+                                context.getString(R.string.form_log_save_failed)
                             )
                         }
-                    }
-                    IconButton(onClick = { sessionManager.clearOutput() }) {
-                        Icon(
-                            imageVector = Icons.Outlined.Clear,
-                            contentDescription = stringResource(R.string.action_clear),
-                        )
-                    }
-                    IconButton(
-                        enabled = InteractiveSessionUiPolicy.canSaveInteractiveLog(state),
-                        onClick = {
-                            scope.launch {
-                                try {
-                                    val saved = sessionManager.saveLog()
-                                    onLogSaved()
-                                    snackbarHostState.showSnackbar(
-                                        context.getString(R.string.form_log_saved, saved.name)
-                                    )
-                                } catch (ce: CancellationException) {
-                                    throw ce
-                                } catch (_: Exception) {
-                                    snackbarHostState.showSnackbar(
-                                        context.getString(R.string.form_log_save_failed)
-                                    )
-                                }
-                            }
-                        },
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_save),
-                            contentDescription = stringResource(R.string.action_save_log),
-                        )
                     }
                 },
             )
@@ -557,189 +544,64 @@ fun InteractiveToolSessionScreen(
                 )
             }
 
-            // Bounded output viewport
-            Surface(
+            // Bounded output viewport with smart auto-scroll & Jump-to-Bottom overlay
+            TerminalOutputViewport(
+                lines = state.lines,
+                listState = listState,
+                isPinnedToBottom = isPinnedToBottom,
+                emptyText = stringResource(R.string.interactive_empty_output),
+                onJumpToBottom = {
+                    if (state.lines.isNotEmpty()) {
+                        scope.launch {
+                            listState.animateScrollToItem(state.lines.lastIndex)
+                        }
+                    }
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                shape = MaterialTheme.shapes.small,
-                tonalElevation = 1.dp,
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            ) {
-                if (state.lines.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.interactive_empty_output),
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(12.dp),
-                    )
-                } else {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        items(
-                            items = state.lines,
-                            key = { line -> line.sequenceId },
-                        ) { line ->
-                            val color = when (line.stream) {
-                                StreamType.STDERR -> MaterialTheme.colorScheme.error
-                                StreamType.SYSTEM -> MaterialTheme.colorScheme.primary
-                                StreamType.STDOUT -> MaterialTheme.colorScheme.onSurface
-                            }
-                            Text(
-                                text = line.text,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                ),
-                                color = color,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-                }
-            }
+            )
 
             val hasQuickCommands = InteractiveQuickCommandsPolicy.shouldShowQuickToggle(quickCommands)
             if (hasQuickCommands && quickDrawerExpanded) {
-                if (effectiveMasked) {
-                    Text(
-                        text = stringResource(R.string.interactive_quick_disabled_secret),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                val chipsEnabled = InteractiveQuickCommandsPolicy.areQuickChipsEnabled(
+                InteractiveQuickCommandDrawer(
+                    quickCommands = quickCommands,
                     isRunning = state.isRunning,
-                    isEchoDisabled = effectiveMasked,
+                    effectiveMasked = effectiveMasked,
+                    onSendCommand = { cmd ->
+                        sessionManager.sendInputLine(cmd, masked = false)
+                    },
+                    onPrefill = { textFieldValue ->
+                        inputValue = textFieldValue
+                    },
                 )
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    itemsIndexed(
-                        items = quickCommands,
-                        key = { index, cmd -> "quick:$index:${cmd.label.length}:${cmd.label}:${cmd.command}" },
-                        contentType = { _, _ -> "quick_command_chip" },
-                    ) { _, cmd ->
-                        AssistChip(
-                            enabled = chipsEnabled,
-                            onClick = {
-                                when (
-                                    val action = InteractiveQuickCommandsPolicy.resolveClick(
-                                        command = cmd,
-                                        isRunning = state.isRunning,
-                                        isEchoDisabled = effectiveMasked,
-                                    )
-                                ) {
-                                    is InteractiveQuickCommandsPolicy.ClickAction.Send -> {
-                                        sessionManager.sendInputLine(action.command, masked = false)
-                                    }
-                                    is InteractiveQuickCommandsPolicy.ClickAction.Prefill -> {
-                                        inputValue = action.textFieldValue
-                                    }
-                                    InteractiveQuickCommandsPolicy.ClickAction.Ignored -> Unit
-                                }
-                            },
-                            label = {
-                                Text(
-                                    text = InteractiveQuickCommandsPolicy.formatChipLabel(cmd),
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = FontFamily.Monospace,
-                                    ),
-                                )
-                            },
-                        )
-                    }
-                }
             }
 
             // Single-row quick-key strip
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (hasQuickCommands) {
-                    FilterChip(
-                        selected = quickDrawerExpanded,
-                        onClick = { quickDrawerExpanded = !quickDrawerExpanded },
-                        label = {
-                            Text(
-                                text = stringResource(R.string.interactive_quick_toggle),
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        },
+            InteractiveControlKeyStrip(
+                hasQuickCommands = hasQuickCommands,
+                quickDrawerExpanded = quickDrawerExpanded,
+                isRunning = state.isRunning,
+                onToggleQuickDrawer = { quickDrawerExpanded = !quickDrawerExpanded },
+                onCtrlC = { sessionManager.sendControlC() },
+                onCtrlD = { sessionManager.sendControlD() },
+                onTab = { sessionManager.sendTab() },
+                onEsc = { sessionManager.sendEscape() },
+                onTildeDot = {
+                    sessionManager.sendRawBytes(
+                        byteArrayOf('\r'.code.toByte(), '~'.code.toByte(), '.'.code.toByte())
                     )
-                }
-                InteractiveQuickKeyChip(
-                    label = stringResource(R.string.terminal_key_ctrl_c),
-                    enabled = state.isRunning,
-                    onClick = { sessionManager.sendControlC() },
-                )
-                InteractiveQuickKeyChip(
-                    label = stringResource(R.string.terminal_key_ctrl_d),
-                    enabled = state.isRunning,
-                    onClick = { sessionManager.sendControlD() },
-                )
-                InteractiveQuickKeyChip(
-                    label = stringResource(R.string.terminal_key_tab),
-                    enabled = state.isRunning,
-                    onClick = { sessionManager.sendTab() },
-                )
-                InteractiveQuickKeyChip(
-                    label = stringResource(R.string.terminal_key_esc),
-                    enabled = state.isRunning,
-                    onClick = { sessionManager.sendEscape() },
-                )
-                InteractiveQuickKeyChip(
-                    label = stringResource(R.string.interactive_key_tilde_dot),
-                    enabled = state.isRunning,
-                    onClick = {
-                        sessionManager.sendRawBytes(
-                            byteArrayOf('\r'.code.toByte(), '~'.code.toByte(), '.'.code.toByte())
-                        )
-                    },
-                )
-                InteractiveQuickKeyChip(
-                    label = stringResource(R.string.terminal_key_pipe),
-                    enabled = state.isRunning,
-                    onClick = { appendToInput("|") },
-                )
-                InteractiveQuickKeyChip(
-                    label = stringResource(R.string.terminal_key_dash),
-                    enabled = state.isRunning,
-                    onClick = { appendToInput("-") },
-                )
-                InteractiveQuickKeyChip(
-                    label = stringResource(R.string.terminal_key_slash),
-                    enabled = state.isRunning,
-                    onClick = { appendToInput("/") },
-                )
-                InteractiveQuickKeyChip(
-                    label = stringResource(R.string.terminal_key_up),
-                    enabled = state.isRunning,
-                    onClick = {
-                        val prev = sessionManager.navigateHistoryUp(inputValue.text)
-                        inputValue = TextFieldValue(text = prev, selection = TextRange(prev.length))
-                    },
-                )
-                InteractiveQuickKeyChip(
-                    label = stringResource(R.string.terminal_key_down),
-                    enabled = state.isRunning,
-                    onClick = {
-                        val next = sessionManager.navigateHistoryDown()
-                        inputValue = TextFieldValue(text = next, selection = TextRange(next.length))
-                    },
-                )
-            }
+                },
+                onAppendToken = ::appendToInput,
+                onHistoryUp = {
+                    val prev = sessionManager.navigateHistoryUp(inputValue.text)
+                    inputValue = TextFieldValue(text = prev, selection = TextRange(prev.length))
+                },
+                onHistoryDown = {
+                    val next = sessionManager.navigateHistoryDown()
+                    inputValue = TextFieldValue(text = next, selection = TextRange(next.length))
+                },
+            )
 
             if (effectiveMasked) {
                 Text(
@@ -750,78 +612,311 @@ fun InteractiveToolSessionScreen(
             }
 
             // Single-line input bar with automatic termios ECHO masking + manual lock toggle
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = inputValue,
-                    onValueChange = { inputValue = it },
-                    enabled = state.isRunning,
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    visualTransformation = if (effectiveMasked) {
-                        PasswordVisualTransformation()
-                    } else {
-                        VisualTransformation.None
-                    },
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        fontFamily = FontFamily.Monospace,
-                    ),
-                    placeholder = {
-                        Text(
-                            text = if (state.isRunning) {
-                                stringResource(R.string.interactive_input_placeholder)
-                            } else {
-                                stringResource(R.string.interactive_input_ended_placeholder)
-                            },
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontFamily = FontFamily.Monospace,
-                            ),
-                        )
-                    },
-                    trailingIcon = {
-                        IconButton(
-                            enabled = state.isRunning,
-                            onClick = { manualMaskEnabled = !manualMaskEnabled },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Lock,
-                                contentDescription = stringResource(R.string.interactive_toggle_mask_cd),
-                                tint = if (effectiveMasked) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
-                    },
-                    keyboardOptions = if (effectiveMasked) {
-                        KeyboardOptions(
-                            autoCorrectEnabled = false,
-                            keyboardType = KeyboardType.Password,
-                            imeAction = ImeAction.Send,
-                        )
-                    } else {
-                        KeyboardOptions(
-                            autoCorrectEnabled = false,
-                            imeAction = ImeAction.Send,
-                        )
-                    },
-                    keyboardActions = KeyboardActions(onSend = { submitInput() }),
+            InteractiveInputBar(
+                inputValue = inputValue,
+                isRunning = state.isRunning,
+                effectiveMasked = effectiveMasked,
+                onValueChange = { inputValue = it },
+                onToggleManualMask = { manualMaskEnabled = !manualMaskEnabled },
+                onSubmit = ::submitInput,
+            )
+            Spacer(modifier = Modifier.width(0.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun InteractiveSessionTopBar(
+    toolName: String,
+    statusText: String,
+    isRunning: Boolean,
+    canSaveLog: Boolean,
+    onRequestExit: () -> Unit,
+    onTerminate: () -> Unit,
+    onClearOutput: () -> Unit,
+    onSaveLog: () -> Unit,
+) {
+    TopAppBar(
+        title = {
+            Column {
+                Text(
+                    text = stringResource(R.string.interactive_session_title, toolName),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                FilledTonalIconButton(
-                    enabled = state.isRunning,
-                    onClick = { submitInput() },
-                ) {
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        },
+        navigationIcon = {
+            IconButton(onClick = onRequestExit) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                    contentDescription = stringResource(R.string.action_back),
+                )
+            }
+        },
+        actions = {
+            if (isRunning) {
+                IconButton(onClick = onTerminate) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.Send,
-                        contentDescription = stringResource(R.string.action_send),
+                        painter = painterResource(R.drawable.ic_stop),
+                        contentDescription = stringResource(R.string.action_stop),
+                        tint = MaterialTheme.colorScheme.error,
                     )
                 }
             }
-            Spacer(modifier = Modifier.width(0.dp))
+            IconButton(onClick = onClearOutput) {
+                Icon(
+                    imageVector = Icons.Outlined.Clear,
+                    contentDescription = stringResource(R.string.action_clear),
+                )
+            }
+            IconButton(
+                enabled = canSaveLog,
+                onClick = onSaveLog,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_save),
+                    contentDescription = stringResource(R.string.action_save_log),
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun InteractiveQuickCommandDrawer(
+    quickCommands: List<InteractiveQuickCommand>,
+    isRunning: Boolean,
+    effectiveMasked: Boolean,
+    onSendCommand: (String) -> Unit,
+    onPrefill: (TextFieldValue) -> Unit,
+) {
+    if (effectiveMasked) {
+        Text(
+            text = stringResource(R.string.interactive_quick_disabled_secret),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+    val chipsEnabled = InteractiveQuickCommandsPolicy.areQuickChipsEnabled(
+        isRunning = isRunning,
+        isEchoDisabled = effectiveMasked,
+    )
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        itemsIndexed(
+            items = quickCommands,
+            key = { index, cmd -> "quick:$index:${cmd.label.length}:${cmd.label}:${cmd.command}" },
+            contentType = { _, _ -> "quick_command_chip" },
+        ) { _, cmd ->
+            AssistChip(
+                enabled = chipsEnabled,
+                onClick = {
+                    when (
+                        val action = InteractiveQuickCommandsPolicy.resolveClick(
+                            command = cmd,
+                            isRunning = isRunning,
+                            isEchoDisabled = effectiveMasked,
+                        )
+                    ) {
+                        is InteractiveQuickCommandsPolicy.ClickAction.Send -> {
+                            onSendCommand(action.command)
+                        }
+                        is InteractiveQuickCommandsPolicy.ClickAction.Prefill -> {
+                            onPrefill(action.textFieldValue)
+                        }
+                        InteractiveQuickCommandsPolicy.ClickAction.Ignored -> Unit
+                    }
+                },
+                label = {
+                    Text(
+                        text = InteractiveQuickCommandsPolicy.formatChipLabel(cmd),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                        ),
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun InteractiveControlKeyStrip(
+    hasQuickCommands: Boolean,
+    quickDrawerExpanded: Boolean,
+    isRunning: Boolean,
+    onToggleQuickDrawer: () -> Unit,
+    onCtrlC: () -> Unit,
+    onCtrlD: () -> Unit,
+    onTab: () -> Unit,
+    onEsc: () -> Unit,
+    onTildeDot: () -> Unit,
+    onAppendToken: (String) -> Unit,
+    onHistoryUp: () -> Unit,
+    onHistoryDown: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (hasQuickCommands) {
+            FilterChip(
+                selected = quickDrawerExpanded,
+                onClick = onToggleQuickDrawer,
+                label = {
+                    Text(
+                        text = stringResource(R.string.interactive_quick_toggle),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                },
+            )
+        }
+        InteractiveQuickKeyChip(
+            label = stringResource(R.string.terminal_key_ctrl_c),
+            enabled = isRunning,
+            onClick = onCtrlC,
+        )
+        InteractiveQuickKeyChip(
+            label = stringResource(R.string.terminal_key_ctrl_d),
+            enabled = isRunning,
+            onClick = onCtrlD,
+        )
+        InteractiveQuickKeyChip(
+            label = stringResource(R.string.terminal_key_tab),
+            enabled = isRunning,
+            onClick = onTab,
+        )
+        InteractiveQuickKeyChip(
+            label = stringResource(R.string.terminal_key_esc),
+            enabled = isRunning,
+            onClick = onEsc,
+        )
+        InteractiveQuickKeyChip(
+            label = stringResource(R.string.interactive_key_tilde_dot),
+            enabled = isRunning,
+            onClick = onTildeDot,
+        )
+        InteractiveQuickKeyChip(
+            label = stringResource(R.string.terminal_key_pipe),
+            enabled = isRunning,
+            onClick = { onAppendToken("|") },
+        )
+        InteractiveQuickKeyChip(
+            label = stringResource(R.string.terminal_key_dash),
+            enabled = isRunning,
+            onClick = { onAppendToken("-") },
+        )
+        InteractiveQuickKeyChip(
+            label = stringResource(R.string.terminal_key_slash),
+            enabled = isRunning,
+            onClick = { onAppendToken("/") },
+        )
+        InteractiveQuickKeyChip(
+            label = stringResource(R.string.terminal_key_up),
+            enabled = isRunning,
+            onClick = onHistoryUp,
+        )
+        InteractiveQuickKeyChip(
+            label = stringResource(R.string.terminal_key_down),
+            enabled = isRunning,
+            onClick = onHistoryDown,
+        )
+    }
+}
+
+@Composable
+private fun InteractiveInputBar(
+    inputValue: TextFieldValue,
+    isRunning: Boolean,
+    effectiveMasked: Boolean,
+    onValueChange: (TextFieldValue) -> Unit,
+    onToggleManualMask: () -> Unit,
+    onSubmit: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedTextField(
+            value = inputValue,
+            onValueChange = onValueChange,
+            enabled = isRunning,
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+            visualTransformation = if (effectiveMasked) {
+                PasswordVisualTransformation()
+            } else {
+                VisualTransformation.None
+            },
+            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                fontFamily = FontFamily.Monospace,
+            ),
+            placeholder = {
+                Text(
+                    text = if (isRunning) {
+                        stringResource(R.string.interactive_input_placeholder)
+                    } else {
+                        stringResource(R.string.interactive_input_ended_placeholder)
+                    },
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontFamily = FontFamily.Monospace,
+                    ),
+                )
+            },
+            trailingIcon = {
+                IconButton(
+                    enabled = isRunning,
+                    onClick = onToggleManualMask,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Lock,
+                        contentDescription = stringResource(R.string.interactive_toggle_mask_cd),
+                        tint = if (effectiveMasked) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            },
+            keyboardOptions = if (effectiveMasked) {
+                KeyboardOptions(
+                    autoCorrectEnabled = false,
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Send,
+                )
+            } else {
+                KeyboardOptions(
+                    autoCorrectEnabled = false,
+                    imeAction = ImeAction.Send,
+                )
+            },
+            keyboardActions = KeyboardActions(onSend = { onSubmit() }),
+        )
+        FilledTonalIconButton(
+            enabled = isRunning,
+            onClick = onSubmit,
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.Send,
+                contentDescription = stringResource(R.string.action_send),
+            )
         }
     }
 }

@@ -2,6 +2,7 @@ package com.aucorp.pocketsec.ui.screens.terminal
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -24,7 +26,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Clear
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalIconButton
@@ -40,6 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aucorp.pocketsec.R
 import com.aucorp.pocketsec.core.ExecutionMode
+import com.aucorp.pocketsec.core.execution.LogLine
 import com.aucorp.pocketsec.core.execution.StreamType
 import com.aucorp.pocketsec.core.execution.TerminalSessionManager
 import kotlinx.coroutines.CancellationException
@@ -137,25 +144,32 @@ fun TerminalScreen(
         }
     }
 
-    // Auto-scroll to bottom when new lines arrive (using last sequenceId so ring-cap stays pinned).
+    val isPinnedToBottom by remember(listState) {
+        derivedStateOf {
+            TerminalAutoScrollPolicy.isNearBottom(
+                lastVisibleIndex = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index,
+                totalItemCount = listState.layoutInfo.totalItemsCount,
+            )
+        }
+    }
+    val latestIsPinnedToBottom by rememberUpdatedState(isPinnedToBottom)
+
+    // Auto-scroll to bottom when new lines arrive ONLY while user is pinned near the bottom.
     LaunchedEffect(state.lines.lastOrNull()?.sequenceId) {
-        if (state.lines.isNotEmpty()) {
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            val nearBottom = lastVisible >= state.lines.size - 5
-            if (nearBottom) {
-                listState.scrollToItem(state.lines.lastIndex)
-            }
+        if (state.lines.isNotEmpty() && latestIsPinnedToBottom) {
+            listState.scrollToItem(state.lines.lastIndex)
         }
     }
 
-    // Keep the latest line visible right above the input bar only when the soft keyboard opens.
+    // Keep the latest line visible right above the input bar only when the soft keyboard opens
+    // and the user is pinned near the bottom.
     val imeInsets = WindowInsets.ime
     val density = LocalDensity.current
     val currentLineCount by rememberUpdatedState(state.lines.size)
     LaunchedEffect(imeInsets, density) {
         var previousBottomPx = 0
         snapshotFlow { imeInsets.getBottom(density) }.collect { bottomPx ->
-            if (bottomPx > previousBottomPx && currentLineCount > 0) {
+            if (bottomPx > previousBottomPx && currentLineCount > 0 && latestIsPinnedToBottom) {
                 listState.scrollToItem(currentLineCount - 1)
             }
             previousBottomPx = bottomPx
@@ -274,52 +288,23 @@ fun TerminalScreen(
             )
         }
 
-        // Bounded output viewport
-        Surface(
+        // Bounded output viewport with smart auto-scroll & Jump-to-Bottom overlay
+        TerminalOutputViewport(
+            lines = state.lines,
+            listState = listState,
+            isPinnedToBottom = isPinnedToBottom,
+            emptyText = stringResource(R.string.terminal_empty_output),
+            onJumpToBottom = {
+                if (state.lines.isNotEmpty()) {
+                    scope.launch {
+                        listState.animateScrollToItem(state.lines.lastIndex)
+                    }
+                }
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            shape = MaterialTheme.shapes.small,
-            tonalElevation = 1.dp,
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        ) {
-            if (state.lines.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.terminal_empty_output),
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(12.dp),
-                )
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    items(
-                        items = state.lines,
-                        key = { line -> line.sequenceId },
-                    ) { line ->
-                        val color = when (line.stream) {
-                            StreamType.STDERR -> MaterialTheme.colorScheme.error
-                            StreamType.SYSTEM -> MaterialTheme.colorScheme.primary
-                            StreamType.STDOUT -> MaterialTheme.colorScheme.onSurface
-                        }
-                        Text(
-                            text = line.text,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                            ),
-                            color = color,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
-            }
-        }
+        )
 
         // Single-row quick-key bar
         Row(
@@ -451,6 +436,101 @@ fun TerminalScreen(
         }
         Spacer(modifier = Modifier.width(0.dp))
     }
+}
+
+@Composable
+internal fun TerminalOutputViewport(
+    lines: List<LogLine>,
+    listState: LazyListState,
+    isPinnedToBottom: Boolean,
+    emptyText: String,
+    onJumpToBottom: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.small,
+        tonalElevation = 1.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (lines.isEmpty()) {
+                Text(
+                    text = emptyText,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(12.dp),
+                )
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    items(
+                        items = lines,
+                        key = { line -> line.sequenceId },
+                        contentType = { "terminal_line" },
+                    ) { line ->
+                        TerminalLineRow(line = line)
+                    }
+                }
+            }
+
+            if (TerminalAutoScrollPolicy.shouldShowJumpToBottom(
+                    isPinnedToBottom = isPinnedToBottom,
+                    totalItemCount = lines.size,
+                )
+            ) {
+                AssistChip(
+                    onClick = onJumpToBottom,
+                    label = {
+                        Text(
+                            text = stringResource(R.string.terminal_jump_to_bottom),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardArrowDown,
+                            contentDescription = stringResource(R.string.terminal_jump_to_bottom_cd),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        leadingIconContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 8.dp, bottom = 6.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TerminalLineRow(
+    line: LogLine,
+) {
+    val color = when (line.stream) {
+        StreamType.STDERR -> MaterialTheme.colorScheme.error
+        StreamType.SYSTEM -> MaterialTheme.colorScheme.primary
+        StreamType.STDOUT -> MaterialTheme.colorScheme.onSurface
+    }
+    Text(
+        text = line.text,
+        style = MaterialTheme.typography.bodySmall.copy(
+            fontFamily = FontFamily.Monospace,
+        ),
+        color = color,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @Composable

@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Share
@@ -77,6 +76,7 @@ import com.aucorp.pocketsec.ui.markdown.MarkdownBlock
 import com.aucorp.pocketsec.ui.screens.store.bootstrapDownloadProgress
 import com.aucorp.pocketsec.ui.screens.store.formatBootstrapStatus
 import com.aucorp.pocketsec.ui.screens.store.isInProgress
+import com.aucorp.pocketsec.ui.screens.terminal.TerminalAutoScrollPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -283,6 +283,7 @@ fun LogsAndSystemScreen(
     val activePreviewLog = previewingLog
     val activePreview = previewResult
     if (activePreviewLog != null && activePreview != null) {
+        val previewHorizontalScroll = rememberScrollState()
         AlertDialog(
             onDismissRequest = {
                 previewingLog = null
@@ -310,17 +311,42 @@ fun LogsAndSystemScreen(
                         shape = MaterialTheme.shapes.small,
                         color = MaterialTheme.colorScheme.surfaceVariant,
                     ) {
-                        Text(
-                            text = activePreview.content,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState())
-                                .horizontalScroll(rememberScrollState())
-                                .padding(10.dp),
-                        )
+                        val previewLines = activePreview.lines
+                        if (previewLines.isEmpty()) {
+                            Text(
+                                text = activePreview.content,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(previewHorizontalScroll)
+                                    .padding(10.dp),
+                            )
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                itemsIndexed(
+                                    items = previewLines,
+                                    key = { idx, _ -> TerminalAutoScrollPolicy.savedLogPreviewLineKey(idx) },
+                                    contentType = { _, _ -> "log_preview_line" },
+                                ) { _, line ->
+                                    Text(
+                                        text = line.ifEmpty { " " },
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                        ),
+                                        softWrap = false,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(previewHorizontalScroll),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             },
@@ -356,13 +382,17 @@ fun LogsAndSystemScreen(
     val isMaintenanceRunning = runtimeMaintenanceProgress !is RuntimeMaintenanceProgress.Idle
     val isRuntimeBusy = isBootstrapRunning || isMaintenanceRunning
 
+    val sortedModuleBytes = remember(storageBreakdown.perModuleBytes) {
+        storageBreakdown.perModuleBytes.entries.sortedByDescending { it.value }
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         // Appearance
-        item(key = "appearance") {
+        item(key = "appearance", contentType = "system_appearance") {
             SectionCard(title = stringResource(R.string.system_section_appearance)) {
                 Column(
                     modifier = Modifier
@@ -411,7 +441,7 @@ fun LogsAndSystemScreen(
         }
 
         // Execution Engine
-        item(key = "execution") {
+        item(key = "execution", contentType = "system_execution") {
             SectionCard(title = stringResource(R.string.system_section_execution)) {
                 Row(
                     modifier = Modifier
@@ -457,7 +487,7 @@ fun LogsAndSystemScreen(
         }
 
         // Device Hardware
-        item(key = "hardware") {
+        item(key = "hardware", contentType = "system_hardware") {
             SectionCard(title = stringResource(R.string.system_section_hardware)) {
                 ListItem(
                     headlineContent = {
@@ -509,7 +539,7 @@ fun LogsAndSystemScreen(
         }
 
         // Storage Breakdown
-        item(key = "storage") {
+        item(key = "storage", contentType = "system_storage") {
             SectionCard(title = stringResource(R.string.system_section_storage)) {
                 StorageRow(
                     label = stringResource(R.string.system_storage_rootfs),
@@ -530,7 +560,7 @@ fun LogsAndSystemScreen(
                     label = stringResource(R.string.system_storage_logs),
                     bytes = storageBreakdown.savedLogsBytes,
                 )
-                if (storageBreakdown.perModuleBytes.isNotEmpty()) {
+                if (sortedModuleBytes.isNotEmpty()) {
                     HorizontalDivider()
                     Column(
                         modifier = Modifier
@@ -543,7 +573,7 @@ fun LogsAndSystemScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        for ((moduleId, bytes) in storageBreakdown.perModuleBytes) {
+                        for ((moduleId, bytes) in sortedModuleBytes) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -567,7 +597,7 @@ fun LogsAndSystemScreen(
         }
 
         // Alpine Runtime
-        item(key = "alpine") {
+        item(key = "alpine", contentType = "system_alpine") {
             SectionCard(title = stringResource(R.string.alpine_card_title)) {
                 Column(
                     modifier = Modifier
@@ -672,102 +702,101 @@ fun LogsAndSystemScreen(
             }
         }
 
-        // Saved Logs Archive
-        item(key = "logs") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.system_section_logs),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                    if (savedLogs.isNotEmpty()) {
-                        TextButton(onClick = { showClearAllLogsDialog = true }) {
-                            Text(
-                                text = stringResource(R.string.system_logs_clear_all),
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
+        // Saved Logs Archive (direct LazyListScope virtualization)
+        item(key = "logs_header", contentType = "logs_header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.system_section_logs),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                if (savedLogs.isNotEmpty()) {
+                    TextButton(onClick = { showClearAllLogsDialog = true }) {
+                        Text(
+                            text = stringResource(R.string.system_logs_clear_all),
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
                 }
+            }
+        }
+        if (savedLogs.isEmpty()) {
+            item(key = "logs_empty", contentType = "logs_empty") {
                 OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                    if (savedLogs.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.system_logs_empty),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp),
-                        )
-                    } else {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            savedLogs.forEachIndexed { index, log ->
-                                val formattedDate = remember(log.lastModifiedMs) {
-                                    dateFormatter.format(Date(log.lastModifiedMs))
-                                }
-                                ListItem(
-                                    modifier = Modifier.clickable {
-                                        scope.launch {
-                                            try {
-                                                val preview = withContext(Dispatchers.IO) {
-                                                    outputArchiver.readArchivePreview(log.fileName)
-                                                }
-                                                previewingLog = log
-                                                previewResult = preview
-                                            } catch (ce: CancellationException) {
-                                                throw ce
-                                            } catch (e: Exception) {
-                                                snackbarHostState.showSnackbar(
-                                                    context.getString(
-                                                        R.string.system_log_preview_error,
-                                                        e.message ?: e::class.java.simpleName,
-                                                    )
-                                                )
-                                            }
-                                        }
-                                    },
-                                    headlineContent = {
-                                        Text(text = log.toolName)
-                                    },
-                                    supportingContent = {
-                                        Text(
-                                            text = "$formattedDate · ${formatBytesHuman(context, log.sizeBytes)} · ${log.extension.uppercase(Locale.US)}",
-                                            style = MaterialTheme.typography.bodySmall,
+                    Text(
+                        text = stringResource(R.string.system_logs_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            }
+        } else {
+            itemsIndexed(
+                items = savedLogs,
+                key = { idx, log -> "saved_log_${idx}_${log.fileName}" },
+                contentType = { _, _ -> "saved_log_row" },
+            ) { _, log ->
+                val formattedDate = remember(log.lastModifiedMs) {
+                    dateFormatter.format(Date(log.lastModifiedMs))
+                }
+                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                    ListItem(
+                        modifier = Modifier.clickable {
+                            scope.launch {
+                                try {
+                                    val preview = outputArchiver.readArchivePreviewAsync(log.fileName)
+                                    previewingLog = log
+                                    previewResult = preview
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (e: Exception) {
+                                    snackbarHostState.showSnackbar(
+                                        context.getString(
+                                            R.string.system_log_preview_error,
+                                            e.message ?: e::class.java.simpleName,
                                         )
-                                    },
-                                    trailingContent = {
-                                        Row {
-                                            IconButton(onClick = { shareLog(log) }) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Share,
-                                                    contentDescription = stringResource(R.string.action_share),
-                                                )
-                                            }
-                                            IconButton(onClick = { logToDelete = log }) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Delete,
-                                                    contentDescription = stringResource(R.string.action_delete),
-                                                )
-                                            }
-                                        }
-                                    },
-                                )
-                                if (index < savedLogs.lastIndex) {
-                                    HorizontalDivider()
+                                    )
                                 }
                             }
-                        }
-                    }
+                        },
+                        headlineContent = {
+                            Text(text = log.toolName)
+                        },
+                        supportingContent = {
+                            Text(
+                                text = "$formattedDate · ${formatBytesHuman(context, log.sizeBytes)} · ${log.extension.uppercase(Locale.US)}",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        },
+                        trailingContent = {
+                            Row {
+                                IconButton(onClick = { shareLog(log) }) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Share,
+                                        contentDescription = stringResource(R.string.action_share),
+                                    )
+                                }
+                                IconButton(onClick = { logToDelete = log }) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Delete,
+                                        contentDescription = stringResource(R.string.action_delete),
+                                    )
+                                }
+                            }
+                        },
+                    )
                 }
             }
         }
 
         // About & Open Source Licenses
-        item(key = "about_licenses") {
+        item(key = "about_licenses", contentType = "system_about_licenses") {
             SectionCard(title = stringResource(R.string.system_section_about_licenses)) {
                 Column(
                     modifier = Modifier
@@ -853,13 +882,12 @@ private fun OpenSourceLicensesDialog(
 
     LaunchedEffect(catalogRepository) {
         try {
-            val loaded = withContext(Dispatchers.IO) {
-                val rawMarkdown = catalogRepository.loadThirdPartyLicenses()
-                val blocks = LightweightMarkdownParser.parse(rawMarkdown)
-                val manifests = catalogRepository.loadAllManifests()
-                LicensesPayload(markdownBlocks = blocks, manifests = manifests)
+            val rawMarkdown = catalogRepository.loadThirdPartyLicensesAsync()
+            val blocks = withContext(Dispatchers.Default) {
+                LightweightMarkdownParser.parse(rawMarkdown)
             }
-            payload = loaded
+            val manifests = catalogRepository.loadAllManifestsAsync()
+            payload = LicensesPayload(markdownBlocks = blocks, manifests = manifests)
             loadError = null
         } catch (ce: CancellationException) {
             throw ce
@@ -907,7 +935,7 @@ private fun OpenSourceLicensesDialog(
                             .heightIn(max = 520.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        item(key = "bundled_header") {
+                        item(key = "bundled_header", contentType = "licenses_header") {
                             Text(
                                 text = stringResource(R.string.licenses_section_bundled),
                                 style = MaterialTheme.typography.titleSmall,
@@ -917,10 +945,11 @@ private fun OpenSourceLicensesDialog(
                         itemsIndexed(
                             items = currentPayload.markdownBlocks,
                             key = { index, _ -> "md_$index" },
+                            contentType = { _, _ -> "licenses_markdown" },
                         ) { _, block ->
                             LightweightMarkdownView(blocks = listOf(block))
                         }
-                        item(key = "full_license_texts") {
+                        item(key = "full_license_texts", contentType = "licenses_full_texts") {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -946,10 +975,10 @@ private fun OpenSourceLicensesDialog(
                                 }
                             }
                         }
-                        item(key = "runtime_divider") {
+                        item(key = "runtime_divider", contentType = "licenses_divider") {
                             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                         }
-                        item(key = "runtime_header") {
+                        item(key = "runtime_header", contentType = "licenses_header") {
                             Text(
                                 text = stringResource(R.string.licenses_section_runtime),
                                 style = MaterialTheme.typography.titleSmall,
@@ -957,7 +986,7 @@ private fun OpenSourceLicensesDialog(
                             )
                         }
                         if (currentPayload.manifests.isEmpty()) {
-                            item(key = "runtime_empty") {
+                            item(key = "runtime_empty", contentType = "licenses_empty") {
                                 Text(
                                     text = stringResource(R.string.licenses_runtime_empty),
                                     style = MaterialTheme.typography.bodySmall,
@@ -968,6 +997,7 @@ private fun OpenSourceLicensesDialog(
                             items(
                                 items = currentPayload.manifests,
                                 key = { it.id },
+                                contentType = { "licenses_manifest_card" },
                             ) { manifest ->
                                 OutlinedCard(modifier = Modifier.fillMaxWidth()) {
                                     Column(
@@ -1048,8 +1078,9 @@ private fun FullLicenseTextDialog(
 
     LaunchedEffect(catalogRepository, fileName) {
         try {
-            val loadedLines = withContext(Dispatchers.IO) {
-                catalogRepository.loadBundledLicenseText(fileName)
+            val rawText = catalogRepository.loadBundledLicenseTextAsync(fileName)
+            val loadedLines = withContext(Dispatchers.Default) {
+                rawText
                     .replace("\r\n", "\n")
                     .replace("\r", "\n")
                     .split('\n')
@@ -1104,6 +1135,7 @@ private fun FullLicenseTextDialog(
                         itemsIndexed(
                             items = currentLines,
                             key = { index, _ -> index },
+                            contentType = { _, _ -> "license_text_line" },
                         ) { _, line ->
                             Text(
                                 text = line.ifEmpty { " " },

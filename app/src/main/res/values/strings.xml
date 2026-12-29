@@ -333,4 +333,6 @@
     <string name="explorer_r2_op_disasm">Disassembling %1$s…</string>
     <string name="interactive_quick_toggle">Quick</string>
     <string name="interactive_quick_disabled_secret">Quick commands disabled during hidden password prompt</string>
+    <string name="terminal_jump_to_bottom">Bottom</string>
+    <string name="terminal_jump_to_bottom_cd">Jump to latest output</string>
 </resources>

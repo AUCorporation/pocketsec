@@ -328,6 +328,32 @@ class InteractiveSessionUiPolicyTest {
     }
 
     @Test
+    fun terminalAutoScrollPolicyHandlesBottomThresholdScrolledUpEmptyAndPreviewKeys() {
+        // Empty output stays pinned and hides the Jump-to-Bottom pill.
+        assertTrue(TerminalAutoScrollPolicy.isNearBottom(lastVisibleIndex = null, totalItemCount = 0))
+        assertTrue(TerminalAutoScrollPolicy.isNearBottom(lastVisibleIndex = 0, totalItemCount = 0))
+        assertFalse(TerminalAutoScrollPolicy.shouldShowJumpToBottom(isPinnedToBottom = true, totalItemCount = 0))
+        assertFalse(TerminalAutoScrollPolicy.shouldShowJumpToBottom(isPinnedToBottom = false, totalItemCount = 0))
+
+        // At bottom and within threshold (3) stay pinned and hide pill.
+        assertTrue(TerminalAutoScrollPolicy.isNearBottom(lastVisibleIndex = 99, totalItemCount = 100))
+        assertTrue(TerminalAutoScrollPolicy.isNearBottom(lastVisibleIndex = 96, totalItemCount = 100))
+        assertFalse(TerminalAutoScrollPolicy.shouldShowJumpToBottom(isPinnedToBottom = true, totalItemCount = 100))
+
+        // Scrolled up beyond threshold pauses auto-scroll and shows Jump-to-Bottom pill.
+        assertFalse(TerminalAutoScrollPolicy.isNearBottom(lastVisibleIndex = 95, totalItemCount = 100))
+        assertFalse(TerminalAutoScrollPolicy.isNearBottom(lastVisibleIndex = 0, totalItemCount = 100))
+        assertTrue(TerminalAutoScrollPolicy.shouldShowJumpToBottom(isPinnedToBottom = false, totalItemCount = 100))
+
+        // Small list where all items fit stays pinned.
+        assertTrue(TerminalAutoScrollPolicy.isNearBottom(lastVisibleIndex = 0, totalItemCount = 2))
+
+        // Saved log preview line keys are unique across 1,500 lines.
+        val keys = (0 until 1500).map { TerminalAutoScrollPolicy.savedLogPreviewLineKey(it) }
+        assertEquals(1500, keys.toSet().size)
+    }
+
+    @Test
     fun interactiveQuickCommandsEnforceSecretPromptAndAutoSendPolicies() {
         val autoCmd = InteractiveQuickCommand(label = "Functions", command = "afl", autoSend = true)
         val templateCmd = InteractiveQuickCommand(label = "Seek", command = "s ", autoSend = false)
