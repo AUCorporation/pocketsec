@@ -101,6 +101,11 @@ import com.aucorp.pocketsec.core.explorer.MariaDbExplorerStep
 import com.aucorp.pocketsec.core.explorer.NmapScanSummary
 import com.aucorp.pocketsec.core.explorer.NmapXmlSidecar
 import com.aucorp.pocketsec.core.explorer.PortHandoffTarget
+import com.aucorp.pocketsec.core.explorer.Radare2ExplorerCommandBuilder
+import com.aucorp.pocketsec.core.explorer.Radare2ExplorerState
+import com.aucorp.pocketsec.core.explorer.Radare2ExplorerTab
+import com.aucorp.pocketsec.core.explorer.Radare2FunctionEntry
+import com.aucorp.pocketsec.core.explorer.Radare2JsonParser
 import com.aucorp.pocketsec.core.explorer.RemoteFileEntry
 import com.aucorp.pocketsec.core.explorer.RemoteFileExplorerCaps
 import com.aucorp.pocketsec.core.explorer.RemoteFileExplorerState
@@ -421,6 +426,7 @@ fun ToolDetailScreen(
     var sqlmapGuidedState by remember(manifest.id) { mutableStateOf(SqlmapGuidedUiState()) }
     var dbExplorerState by remember(manifest.id) { mutableStateOf(DbExplorerState()) }
     var fileExplorerState by remember(manifest.id) { mutableStateOf(RemoteFileExplorerState()) }
+    var radare2ExplorerState by remember(manifest.id) { mutableStateOf(Radare2ExplorerState()) }
     var pendingDownloadEntry by remember(manifest.id) { mutableStateOf<RemoteFileEntry?>(null) }
 
     // Non-saveable transient credential inputs (never persisted to Android Bundle or logs).
@@ -431,6 +437,7 @@ fun ToolDetailScreen(
 
     val isDbExplorer = manifest.explorerMode == ExplorerMode.DB_EXPLORER
     val isFileExplorer = manifest.explorerMode == ExplorerMode.FILE_EXPLORER
+    val isBinaryJsonExplorer = manifest.explorerMode == ExplorerMode.BINARY_JSON
     val smbNoPass = formState.values["no_pass"] as? Boolean == true
 
     val currentTargetUrl = (formState.values["url"] as? String).orEmpty()
@@ -439,6 +446,21 @@ fun ToolDetailScreen(
             runningJob?.cancel()
             runningJob = null
             sqlmapGuidedState = SqlmapGuidedUiState()
+        }
+    }
+
+    val currentRadare2FilePath = (formState.values["file_path"] as? String).orEmpty()
+    LaunchedEffect(manifest.id, currentRadare2FilePath) {
+        if (isBinaryJsonExplorer) {
+            val next = Radare2ExplorerUiPolicy.resolveNextStateForTarget(
+                current = radare2ExplorerState,
+                currentTargetPath = currentRadare2FilePath,
+            )
+            if (next !== radare2ExplorerState) {
+                runningJob?.cancel()
+                runningJob = null
+                radare2ExplorerState = next
+            }
         }
     }
 
@@ -803,10 +825,178 @@ fun ToolDetailScreen(
                     if (isFileExplorer && fileExplorerState.activeOperation != null) {
                         fileExplorerState = fileExplorerState.copy(activeOperation = null)
                     }
+                    if (isBinaryJsonExplorer && radare2ExplorerState.isBusy) {
+                        radare2ExplorerState = radare2ExplorerState.copy(
+                            isBusy = false,
+                            activeOperation = null,
+                        )
+                    }
                 }
             }
         }
         runningJob = currentJob
+    }
+
+    fun triggerRadare2Inspector(tab: Radare2ExplorerTab) {
+        if (!isRootfsReady) {
+            scope.launch {
+                snackbarHostState.showSnackbar(context.getString(R.string.form_runtime_required))
+            }
+            return
+        }
+        if (!Radare2ExplorerUiPolicy.canRunInspectorAction(
+                isInstalled = isInstalled,
+                isBusy = radare2ExplorerState.isBusy,
+                isAnyRunActive = runningJob?.isActive == true,
+                isInteractiveMode = interactiveDecision.useInteractivePty,
+                hasTargetPath = currentRadare2FilePath.isNotBlank(),
+            )
+        ) {
+            return
+        }
+
+        val capturedPath = currentRadare2FilePath.trim()
+        val argv = try {
+            when (tab) {
+                Radare2ExplorerTab.SECTIONS ->
+                    Radare2ExplorerCommandBuilder.buildSectionsCommand(
+                        manifest = manifest,
+                        formValues = formState.values,
+                        isInstalled = isModuleInstalledCheck,
+                    )
+                Radare2ExplorerTab.STRINGS ->
+                    Radare2ExplorerCommandBuilder.buildStringsCommand(
+                        manifest = manifest,
+                        formValues = formState.values,
+                        isInstalled = isModuleInstalledCheck,
+                    )
+                Radare2ExplorerTab.FUNCTIONS ->
+                    Radare2ExplorerCommandBuilder.buildFunctionsCommand(
+                        manifest = manifest,
+                        formValues = formState.values,
+                        isInstalled = isModuleInstalledCheck,
+                    )
+            }
+        } catch (e: Exception) {
+            val msg = e.message ?: e::class.java.simpleName
+            radare2ExplorerState = radare2ExplorerState.copy(errorMessage = msg)
+            scope.launch { snackbarHostState.showSnackbar(msg) }
+            return
+        }
+
+        val opText = when (tab) {
+            Radare2ExplorerTab.SECTIONS -> context.getString(R.string.explorer_r2_op_sections)
+            Radare2ExplorerTab.STRINGS -> context.getString(R.string.explorer_r2_op_strings)
+            Radare2ExplorerTab.FUNCTIONS -> context.getString(R.string.explorer_r2_op_functions)
+        }
+        radare2ExplorerState = radare2ExplorerState.copy(
+            targetBinaryPath = capturedPath,
+            activeTab = tab,
+            selectedFunction = if (tab == Radare2ExplorerTab.FUNCTIONS) null else radare2ExplorerState.selectedFunction,
+            disassembly = if (tab == Radare2ExplorerTab.FUNCTIONS) null else radare2ExplorerState.disassembly,
+            isBusy = true,
+            activeOperation = opText,
+            errorMessage = null,
+        )
+
+        launchStandardProcess(
+            argv = argv,
+            enableNmapSidecar = false,
+            isSameConnection = { (formState.values["file_path"] as? String).orEmpty().trim() == capturedPath },
+            onFinished = { finalLines ->
+                radare2ExplorerState = when (tab) {
+                    Radare2ExplorerTab.SECTIONS -> radare2ExplorerState.copy(
+                        sections = Radare2JsonParser.parseSectionsFromLogLines(finalLines),
+                        isBusy = false,
+                        activeOperation = null,
+                    )
+                    Radare2ExplorerTab.STRINGS -> radare2ExplorerState.copy(
+                        strings = Radare2JsonParser.parseStringsFromLogLines(finalLines),
+                        isBusy = false,
+                        activeOperation = null,
+                    )
+                    Radare2ExplorerTab.FUNCTIONS -> radare2ExplorerState.copy(
+                        functions = Radare2JsonParser.parseFunctionsFromLogLines(finalLines),
+                        isBusy = false,
+                        activeOperation = null,
+                    )
+                }
+            },
+        )
+    }
+
+    fun triggerRadare2Disassembly(
+        fn: Radare2FunctionEntry,
+        linearFallback: Boolean = false,
+    ) {
+        if (!isRootfsReady) {
+            scope.launch {
+                snackbarHostState.showSnackbar(context.getString(R.string.form_runtime_required))
+            }
+            return
+        }
+        if (!linearFallback && !Radare2ExplorerUiPolicy.canRunInspectorAction(
+                isInstalled = isInstalled,
+                isBusy = radare2ExplorerState.isBusy,
+                isAnyRunActive = runningJob?.isActive == true,
+                isInteractiveMode = interactiveDecision.useInteractivePty,
+                hasTargetPath = currentRadare2FilePath.isNotBlank(),
+            )
+        ) {
+            return
+        }
+
+        val capturedPath = currentRadare2FilePath.trim()
+        val argv = try {
+            Radare2ExplorerCommandBuilder.buildDisassemblyCommand(
+                manifest = manifest,
+                formValues = formState.values,
+                offset = fn.offset,
+                isInstalled = isModuleInstalledCheck,
+                linearFallback = linearFallback,
+            )
+        } catch (e: Exception) {
+            val msg = e.message ?: e::class.java.simpleName
+            radare2ExplorerState = radare2ExplorerState.copy(
+                isBusy = false,
+                activeOperation = null,
+                errorMessage = msg,
+            )
+            scope.launch { snackbarHostState.showSnackbar(msg) }
+            return
+        }
+
+        radare2ExplorerState = radare2ExplorerState.copy(
+            targetBinaryPath = capturedPath,
+            activeTab = Radare2ExplorerTab.FUNCTIONS,
+            selectedFunction = fn,
+            disassembly = null,
+            isBusy = true,
+            activeOperation = context.getString(R.string.explorer_r2_op_disasm, fn.name),
+            errorMessage = null,
+        )
+
+        launchStandardProcess(
+            argv = argv,
+            enableNmapSidecar = false,
+            isSameConnection = { (formState.values["file_path"] as? String).orEmpty().trim() == capturedPath },
+            onFinished = { finalLines ->
+                val parsed = Radare2JsonParser.parseDisassemblyFromLogLines(
+                    lines = finalLines,
+                    functionName = fn.name,
+                    offsetHex = fn.offsetHex,
+                )
+                if (!linearFallback && Radare2ExplorerUiPolicy.shouldFallbackToLinearDisasm(parsed)) {
+                    triggerRadare2Disassembly(fn = fn, linearFallback = true)
+                } else {
+                    radare2ExplorerState = radare2ExplorerState.copy(
+                        disassembly = parsed,
+                        isBusy = false,
+                        activeOperation = null,
+                    )
+                }
+            },
+        )
     }
 
     fun triggerDbExplorerStep(
@@ -2130,9 +2320,39 @@ fun ToolDetailScreen(
                                             onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
                                         )
                                     }
-                                    ExplorerMode.BINARY_JSON,
-                                    ExplorerMode.NONE,
-                                    -> Unit
+                                    ExplorerMode.BINARY_JSON -> {
+                                        Radare2BinaryExplorerView(
+                                            state = radare2ExplorerState,
+                                            hasTargetPath = currentRadare2FilePath.isNotBlank(),
+                                            isInteractiveMode = interactiveDecision.useInteractivePty,
+                                            isAnyRunActive = runningJob?.isActive == true,
+                                            isInstalled = isInstalled,
+                                            onSelectTab = { tab ->
+                                                radare2ExplorerState = radare2ExplorerState.copy(
+                                                    activeTab = tab,
+                                                    errorMessage = null,
+                                                )
+                                            },
+                                            onLoadTab = { tab -> triggerRadare2Inspector(tab) },
+                                            onSelectFunction = { fn -> triggerRadare2Disassembly(fn) },
+                                            onCloseDisassembly = {
+                                                radare2ExplorerState = radare2ExplorerState.copy(
+                                                    selectedFunction = null,
+                                                    disassembly = null,
+                                                )
+                                            },
+                                            onCopyText = { value ->
+                                                clipboardManager.setText(AnnotatedString(value))
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar(
+                                                        context.getString(R.string.explorer_copied_snackbar, value.take(64))
+                                                    )
+                                                }
+                                            },
+                                            onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
+                                        )
+                                    }
+                                    ExplorerMode.NONE -> Unit
                                 }
                             }
                         } else if (activeOutputLines.isEmpty()) {

@@ -132,8 +132,7 @@ object VisualExplorerUiPolicy {
     }
 
     fun shouldShowOutputModeSelector(manifest: ToolManifest): Boolean {
-        return manifest.explorerMode != ExplorerMode.NONE &&
-            manifest.explorerMode != ExplorerMode.BINARY_JSON
+        return manifest.explorerMode != ExplorerMode.NONE
     }
 
     /**

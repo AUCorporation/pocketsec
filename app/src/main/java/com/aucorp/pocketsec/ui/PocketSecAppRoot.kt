@@ -46,6 +46,7 @@ import com.aucorp.pocketsec.RuntimeOperationEventType
 import com.aucorp.pocketsec.core.ExecutionMode
 import com.aucorp.pocketsec.domain.ModuleCategory
 import com.aucorp.pocketsec.domain.model.CatalogIndexEntry
+import com.aucorp.pocketsec.domain.model.InteractiveQuickCommand
 import com.aucorp.pocketsec.domain.model.ResourceImpact
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.ui.components.RootEnableConfirmDialog
@@ -92,6 +93,7 @@ fun PocketSecAppRoot(container: AppContainer) {
     }
     var openedToolId by rememberSaveable { mutableStateOf<String?>(null) }
     var activeInteractiveToolName by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeInteractiveToolId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingHandoff by remember { mutableStateOf<ToolHandoffRequest?>(null) }
     var nextHandoffToken by remember { mutableStateOf(1L) }
     var selectedCategory by remember { mutableStateOf<ModuleCategory?>(null) }
@@ -288,14 +290,38 @@ fun PocketSecAppRoot(container: AppContainer) {
         }
 
         val currentInteractiveToolName = activeInteractiveToolName
+        val currentInteractiveToolId = activeInteractiveToolId
         val currentToolId = openedToolId
         if (currentInteractiveToolName != null) {
+            var activeQuickCommands by remember(currentInteractiveToolId) {
+                mutableStateOf<List<InteractiveQuickCommand>>(emptyList())
+            }
+            LaunchedEffect(currentInteractiveToolId) {
+                activeQuickCommands = if (currentInteractiveToolId != null) {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            container.catalogRepository.loadManifest(currentInteractiveToolId)
+                                .interactiveQuickCommands
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                } else {
+                    emptyList()
+                }
+            }
             InteractiveToolSessionScreen(
                 toolName = currentInteractiveToolName,
                 sessionManager = container.interactiveToolSessionManager,
                 snackbarHostState = snackbarHostState,
                 onLogSaved = { container.refreshLogsAndStorage() },
-                onExit = { activeInteractiveToolName = null },
+                onExit = {
+                    activeInteractiveToolName = null
+                    activeInteractiveToolId = null
+                },
+                quickCommands = activeQuickCommands,
             )
         } else if (currentToolId != null) {
             var loadedDetail by remember(currentToolId) {
@@ -340,6 +366,7 @@ fun PocketSecAppRoot(container: AppContainer) {
                         },
                         interactiveSessionManager = container.interactiveToolSessionManager,
                         onOpenInteractiveTerminal = { manifest ->
+                            activeInteractiveToolId = manifest.id
                             activeInteractiveToolName = manifest.name
                         },
                         pendingHandoff = pendingHandoff,

@@ -16,6 +16,8 @@ import com.aucorp.pocketsec.data.AssetReader
 import com.aucorp.pocketsec.data.CatalogRepository
 import com.aucorp.pocketsec.domain.InteractiveExecutionPolicy
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
+import com.aucorp.pocketsec.domain.model.InteractiveQuickCommand
+import androidx.compose.ui.text.TextRange
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -323,6 +325,50 @@ class InteractiveSessionUiPolicyTest {
         assertTrue(InteractiveSessionUiPolicy.isSecretInputMasked(isEchoDisabled = true, manualMaskEnabled = false))
         assertTrue(InteractiveSessionUiPolicy.isSecretInputMasked(isEchoDisabled = false, manualMaskEnabled = true))
         assertTrue(InteractiveSessionUiPolicy.isSecretInputMasked(isEchoDisabled = true, manualMaskEnabled = true))
+    }
+
+    @Test
+    fun interactiveQuickCommandsEnforceSecretPromptAndAutoSendPolicies() {
+        val autoCmd = InteractiveQuickCommand(label = "Functions", command = "afl", autoSend = true)
+        val templateCmd = InteractiveQuickCommand(label = "Seek", command = "s ", autoSend = false)
+
+        // Toggle visibility: hidden when empty, shown when non-empty.
+        assertFalse(InteractiveQuickCommandsPolicy.shouldShowQuickToggle(emptyList()))
+        assertTrue(InteractiveQuickCommandsPolicy.shouldShowQuickToggle(listOf(autoCmd, templateCmd)))
+
+        // Chips strictly disabled when not running OR when echo is disabled (password prompt).
+        assertFalse(InteractiveQuickCommandsPolicy.areQuickChipsEnabled(isRunning = false, isEchoDisabled = false))
+        assertFalse(InteractiveQuickCommandsPolicy.areQuickChipsEnabled(isRunning = true, isEchoDisabled = true))
+        assertFalse(InteractiveQuickCommandsPolicy.areQuickChipsEnabled(isRunning = false, isEchoDisabled = true))
+        assertTrue(InteractiveQuickCommandsPolicy.areQuickChipsEnabled(isRunning = true, isEchoDisabled = false))
+
+        assertEquals(
+            InteractiveQuickCommandsPolicy.ClickAction.Ignored,
+            InteractiveQuickCommandsPolicy.resolveClick(autoCmd, isRunning = true, isEchoDisabled = true),
+        )
+        assertEquals(
+            InteractiveQuickCommandsPolicy.ClickAction.Ignored,
+            InteractiveQuickCommandsPolicy.resolveClick(templateCmd, isRunning = false, isEchoDisabled = false),
+        )
+
+        // autoSend == true dispatches Send directly.
+        assertEquals(
+            InteractiveQuickCommandsPolicy.ClickAction.Send("afl"),
+            InteractiveQuickCommandsPolicy.resolveClick(autoCmd, isRunning = true, isEchoDisabled = false),
+        )
+
+        // autoSend == false prefills TextFieldValue with cursor at exact end without sending.
+        val prefill = InteractiveQuickCommandsPolicy.resolveClick(
+            templateCmd,
+            isRunning = true,
+            isEchoDisabled = false,
+        )
+        assertTrue(prefill is InteractiveQuickCommandsPolicy.ClickAction.Prefill)
+        val tfv = (prefill as InteractiveQuickCommandsPolicy.ClickAction.Prefill).textFieldValue
+        assertEquals("s ", tfv.text)
+        assertEquals(TextRange(2), tfv.selection)
+        assertEquals("Seek …", InteractiveQuickCommandsPolicy.formatChipLabel(templateCmd))
+        assertEquals("Functions", InteractiveQuickCommandsPolicy.formatChipLabel(autoCmd))
     }
 
     @Test

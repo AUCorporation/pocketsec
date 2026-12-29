@@ -312,4 +312,25 @@
     <string name="explorer_files_download_failed">Download failed: %1$s</string>
     <string name="explorer_files_download_too_large">Download cancelled: file exceeds 25 MiB safe limit.</string>
     <string name="explorer_files_download_picker_unavailable">No document save picker available on this device.</string>
+
+    <!-- Radare2 Binary Explorer & Interactive Quick Commands -->
+    <string name="explorer_r2_tab_sections">Sections</string>
+    <string name="explorer_r2_tab_strings">Strings</string>
+    <string name="explorer_r2_tab_functions">Functions</string>
+    <string name="explorer_r2_load_refresh">Load / Refresh</string>
+    <string name="explorer_r2_filter_hint">Filter…</string>
+    <string name="explorer_r2_truncated">Output truncated to safe display limits.</string>
+    <string name="explorer_r2_no_matches">No items match this filter.</string>
+    <string name="explorer_r2_interactive_precedence">Interactive Terminal Mode is active — live PTY session takes precedence over Binary Explorer.</string>
+    <string name="explorer_r2_empty_sections">Tap Load / Refresh to inspect binary sections.</string>
+    <string name="explorer_r2_empty_strings">Tap Load / Refresh to extract printable strings.</string>
+    <string name="explorer_r2_empty_functions">Tap Load / Refresh to analyze and list functions.</string>
+    <string name="explorer_r2_loading_disasm">Loading disassembly…</string>
+    <string name="explorer_r2_empty_disasm">No disassembly output returned for this function.</string>
+    <string name="explorer_r2_op_sections">Loading sections…</string>
+    <string name="explorer_r2_op_strings">Loading strings…</string>
+    <string name="explorer_r2_op_functions">Analyzing functions…</string>
+    <string name="explorer_r2_op_disasm">Disassembling %1$s…</string>
+    <string name="interactive_quick_toggle">Quick</string>
+    <string name="interactive_quick_disabled_secret">Quick commands disabled during hidden password prompt</string>
 </resources>

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -29,10 +30,12 @@ import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,10 +63,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,6 +81,7 @@ import com.aucorp.pocketsec.core.execution.StreamType
 import com.aucorp.pocketsec.core.execution.TerminalReadiness
 import com.aucorp.pocketsec.domain.InteractiveExecutionPolicy
 import com.aucorp.pocketsec.domain.InteractiveModeDecision
+import com.aucorp.pocketsec.domain.model.InteractiveQuickCommand
 import com.aucorp.pocketsec.domain.model.ModuleType
 import com.aucorp.pocketsec.domain.model.ToolExecutionMode
 import com.aucorp.pocketsec.domain.model.ToolManifest
@@ -233,6 +239,53 @@ object InteractiveSessionUiPolicy {
 }
 
 /**
+ * Pure JVM-testable policy governing the collapsible Quick command bar inside
+ * [InteractiveToolSessionScreen].
+ */
+object InteractiveQuickCommandsPolicy {
+
+    const val HIDDEN_PROMPT_NOTE: String = "Quick commands disabled during hidden password prompt"
+
+    sealed interface ClickAction {
+        data class Send(val command: String) : ClickAction
+        data class Prefill(val textFieldValue: TextFieldValue) : ClickAction
+        data object Ignored : ClickAction
+    }
+
+    fun shouldShowQuickToggle(quickCommands: List<InteractiveQuickCommand>): Boolean {
+        return quickCommands.isNotEmpty()
+    }
+
+    fun areQuickChipsEnabled(isRunning: Boolean, isEchoDisabled: Boolean): Boolean {
+        return isRunning && !isEchoDisabled
+    }
+
+    fun formatChipLabel(command: InteractiveQuickCommand): String {
+        return if (command.autoSend) command.label else "${command.label} …"
+    }
+
+    fun resolveClick(
+        command: InteractiveQuickCommand,
+        isRunning: Boolean,
+        isEchoDisabled: Boolean,
+    ): ClickAction {
+        if (!areQuickChipsEnabled(isRunning = isRunning, isEchoDisabled = isEchoDisabled)) {
+            return ClickAction.Ignored
+        }
+        return if (command.autoSend) {
+            ClickAction.Send(command.command)
+        } else {
+            ClickAction.Prefill(
+                TextFieldValue(
+                    text = command.command,
+                    selection = TextRange(command.command.length),
+                )
+            )
+        }
+    }
+}
+
+/**
  * Dedicated full-screen Material 3 POSIX PTY session view for interactive tools (such as SSH).
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -244,15 +297,17 @@ fun InteractiveToolSessionScreen(
     onLogSaved: () -> Unit,
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
+    quickCommands: List<InteractiveQuickCommand> = emptyList(),
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by sessionManager.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
 
-    var inputText by remember { mutableStateOf("") }
+    var inputValue by remember { mutableStateOf(TextFieldValue("")) }
     var manualMaskEnabled by remember { mutableStateOf(false) }
     var showTerminateDialog by remember { mutableStateOf(false) }
+    var quickDrawerExpanded by remember { mutableStateOf(false) }
 
     val effectiveMasked = InteractiveSessionUiPolicy.isSecretInputMasked(
         isEchoDisabled = state.isEchoDisabled,
@@ -293,10 +348,15 @@ fun InteractiveToolSessionScreen(
         }
     }
 
+    fun appendToInput(token: String) {
+        val next = inputValue.text + token
+        inputValue = TextFieldValue(text = next, selection = TextRange(next.length))
+    }
+
     fun submitInput() {
         if (!state.isRunning) return
-        val text = inputText
-        inputText = ""
+        val text = inputValue.text
+        inputValue = TextFieldValue("")
         sessionManager.sendInputLine(text, masked = effectiveMasked)
         if (manualMaskEnabled) {
             manualMaskEnabled = false
@@ -543,6 +603,60 @@ fun InteractiveToolSessionScreen(
                 }
             }
 
+            val hasQuickCommands = InteractiveQuickCommandsPolicy.shouldShowQuickToggle(quickCommands)
+            if (hasQuickCommands && quickDrawerExpanded) {
+                if (state.isEchoDisabled) {
+                    Text(
+                        text = stringResource(R.string.interactive_quick_disabled_secret),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                val chipsEnabled = InteractiveQuickCommandsPolicy.areQuickChipsEnabled(
+                    isRunning = state.isRunning,
+                    isEchoDisabled = state.isEchoDisabled,
+                )
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    items(
+                        items = quickCommands,
+                        key = { "${it.label}_${it.command}" },
+                    ) { cmd ->
+                        AssistChip(
+                            enabled = chipsEnabled,
+                            onClick = {
+                                when (
+                                    val action = InteractiveQuickCommandsPolicy.resolveClick(
+                                        command = cmd,
+                                        isRunning = state.isRunning,
+                                        isEchoDisabled = state.isEchoDisabled,
+                                    )
+                                ) {
+                                    is InteractiveQuickCommandsPolicy.ClickAction.Send -> {
+                                        sessionManager.sendInputLine(action.command, masked = false)
+                                    }
+                                    is InteractiveQuickCommandsPolicy.ClickAction.Prefill -> {
+                                        inputValue = action.textFieldValue
+                                    }
+                                    InteractiveQuickCommandsPolicy.ClickAction.Ignored -> Unit
+                                }
+                            },
+                            label = {
+                                Text(
+                                    text = InteractiveQuickCommandsPolicy.formatChipLabel(cmd),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+
             // Single-row quick-key strip
             Row(
                 modifier = Modifier
@@ -551,6 +665,18 @@ fun InteractiveToolSessionScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (hasQuickCommands) {
+                    FilterChip(
+                        selected = quickDrawerExpanded,
+                        onClick = { quickDrawerExpanded = !quickDrawerExpanded },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.interactive_quick_toggle),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        },
+                    )
+                }
                 InteractiveQuickKeyChip(
                     label = stringResource(R.string.terminal_key_ctrl_c),
                     enabled = state.isRunning,
@@ -583,27 +709,33 @@ fun InteractiveToolSessionScreen(
                 InteractiveQuickKeyChip(
                     label = stringResource(R.string.terminal_key_pipe),
                     enabled = state.isRunning,
-                    onClick = { inputText += "|" },
+                    onClick = { appendToInput("|") },
                 )
                 InteractiveQuickKeyChip(
                     label = stringResource(R.string.terminal_key_dash),
                     enabled = state.isRunning,
-                    onClick = { inputText += "-" },
+                    onClick = { appendToInput("-") },
                 )
                 InteractiveQuickKeyChip(
                     label = stringResource(R.string.terminal_key_slash),
                     enabled = state.isRunning,
-                    onClick = { inputText += "/" },
+                    onClick = { appendToInput("/") },
                 )
                 InteractiveQuickKeyChip(
                     label = stringResource(R.string.terminal_key_up),
                     enabled = state.isRunning,
-                    onClick = { inputText = sessionManager.navigateHistoryUp(inputText) },
+                    onClick = {
+                        val prev = sessionManager.navigateHistoryUp(inputValue.text)
+                        inputValue = TextFieldValue(text = prev, selection = TextRange(prev.length))
+                    },
                 )
                 InteractiveQuickKeyChip(
                     label = stringResource(R.string.terminal_key_down),
                     enabled = state.isRunning,
-                    onClick = { inputText = sessionManager.navigateHistoryDown() },
+                    onClick = {
+                        val next = sessionManager.navigateHistoryDown()
+                        inputValue = TextFieldValue(text = next, selection = TextRange(next.length))
+                    },
                 )
             }
 
@@ -622,8 +754,8 @@ fun InteractiveToolSessionScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedTextField(
-                    value = inputText,
-                    onValueChange = { inputText = it },
+                    value = inputValue,
+                    onValueChange = { inputValue = it },
                     enabled = state.isRunning,
                     modifier = Modifier.weight(1f),
                     singleLine = true,
