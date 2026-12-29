@@ -47,6 +47,8 @@ PocketSec handles credentials safely and lets you inspect MariaDB/MySQL servers 
 - **`SELECT * FROM <table> LIMIT 20;`:** Previews the first 20 rows safely.
 - **`exit` or `\q`:** Closes the interactive MariaDB session cleanly.
 
+**Quick Commands:** Use the collapsible **`Quick`** button in the interactive terminal toolbar to run frequent SQL statements immediately or pre-fill templates such as `USE ` (disabled automatically during hidden password prompts).
+
 ## Reading the Output
 - **`Access denied`:** Username or password was rejected by the database server.
 - **`Can't connect to server`:** Host is unreachable or port `3306` is closed/filtered.

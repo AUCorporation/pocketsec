@@ -46,6 +46,8 @@ PocketSec keeps SMB credentials off the command line and offers three ways to in
 - **`more <file>`:** Views a short text file inline without leaving the session.
 - **`exit` or `quit`:** Closes the interactive SMB session cleanly.
 
+**Quick Commands:** Use the collapsible **`Quick`** button in the interactive terminal toolbar to run share commands immediately or pre-fill templates like `cd ` and `get ` (disabled automatically during hidden password prompts).
+
 ## Reading the Output
 - **`Disk`:** A browsable file share. Non-default shares (beyond `IPC$`/`ADMIN$`) are high-value targets.
 - **`NT_STATUS_ACCESS_DENIED`:** Anonymous or guest access was denied; valid credentials are needed.

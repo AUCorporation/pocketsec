@@ -5,6 +5,7 @@
   "category": "forensics",
   "binary": "r2",
   "execution_mode": "hybrid",
+  "explorer_mode": "binary_json",
   "install_source": "alpine_apk",
   "packages": [
     "radare2"
@@ -130,6 +131,48 @@
       "token": "entry0",
       "meaning": "Low-level program entry point before main is invoked.",
       "level": "info"
+    }
+  ],
+  "interactive_quick_commands": [
+    {
+      "label": "aaa",
+      "command": "aaa",
+      "auto_send": true
+    },
+    {
+      "label": "afl",
+      "command": "afl",
+      "auto_send": true
+    },
+    {
+      "label": "iz",
+      "command": "iz",
+      "auto_send": true
+    },
+    {
+      "label": "iS",
+      "command": "iS",
+      "auto_send": true
+    },
+    {
+      "label": "s <addr>",
+      "command": "s ",
+      "auto_send": false
+    },
+    {
+      "label": "pdf",
+      "command": "pdf",
+      "auto_send": true
+    },
+    {
+      "label": "px 64",
+      "command": "px 64",
+      "auto_send": true
+    },
+    {
+      "label": "q",
+      "command": "q",
+      "auto_send": true
     }
   ]
 }

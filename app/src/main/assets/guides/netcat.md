@@ -64,6 +64,8 @@ Enable **Listen Mode (`-l`)** and set a positional port such as `4444` (leave th
 - **`Ctrl+C` (`^C`):** Immediately closes the active connection or stops the listener.
 - **`Ctrl+D` (`^D`):** Sends EOF on standard input to close the outgoing stream cleanly.
 
+**Quick Commands:** Use the collapsible **`Quick`** button in the interactive terminal toolbar to send `HELP` immediately or pre-fill raw HTTP request templates like `GET / HTTP/1.1` and `Host: ` (disabled automatically during hidden password prompts).
+
 ## Reading the Output
 - **`succeeded!`:** The remote TCP or UDP port accepted the probe and is reachable.
 - **`Connection refused`:** The host responded, but no service is currently listening on that port.

@@ -170,7 +170,8 @@ class CatalogRepositoryTest {
 
         // Verify execution_mode & explorer_mode across all 22 modules:
         // - execution_mode: ssh = INTERACTIVE; netcat, radare2, mariadb & smbclient = HYBRID; all other 17 = STANDARD.
-        // - explorer_mode: searchsploit = CARDS; nmap = PORTS; sqlmap = GUIDED_DB; mariadb = DB_EXPLORER; smbclient = FILE_EXPLORER; other 17 = NONE.
+        // - explorer_mode: searchsploit = CARDS; nmap = PORTS; sqlmap = GUIDED_DB; mariadb = DB_EXPLORER;
+        //   smbclient = FILE_EXPLORER; radare2 = BINARY_JSON; other 16 = NONE.
         val hybridIds = setOf("netcat", "radare2", "mariadb", "smbclient")
         val expectedExplorerModes = mapOf(
             "searchsploit" to ExplorerMode.CARDS,
@@ -178,6 +179,7 @@ class CatalogRepositoryTest {
             "sqlmap" to ExplorerMode.GUIDED_DB,
             "mariadb" to ExplorerMode.DB_EXPLORER,
             "smbclient" to ExplorerMode.FILE_EXPLORER,
+            "radare2" to ExplorerMode.BINARY_JSON,
         )
         val expectedInteractiveCapableIds = setOf(
             "ssh",
@@ -455,6 +457,126 @@ class CatalogRepositoryTest {
                     }
                     """.trimIndent()
                 ).loadManifest("demo-pack")
+            }
+        }
+    }
+
+    @Test
+    fun loadManifestValidatesInteractiveQuickCommandsRules(): Unit {
+        fun repoForJson(manifestJson: String): CatalogRepository = CatalogRepository(
+            assetReader = object : AssetReader {
+                override fun readText(assetPath: String): String = manifestJson
+            },
+        )
+
+        fun buildManifestJson(
+            moduleType: String = "tool",
+            executionMode: String = "hybrid",
+            installSource: String = "alpine_apk",
+            binaryField: String = """"binary": "demo",""",
+            quickCommandsJson: String,
+        ): String = """
+            {
+              "id": "demo",
+              "name": "Demo",
+              "module_type": "$moduleType",
+              "execution_mode": "$executionMode",
+              "category": "network",
+              $binaryField
+              "install_source": "$installSource",
+              "estimated_size_mb": 1.0,
+              "guide_path": "guides/demo.md",
+              "legal": {
+                "license_spdx": "MIT",
+                "upstream_url": "https://example.org",
+                "license_url": "https://example.org/LICENSE",
+                "distribution": "runtime_download"
+              },
+              "parameters": [],
+              "interactive_quick_commands": $quickCommandsJson
+            }
+        """.trimIndent()
+
+        // Valid on hybrid and interactive tools, preserving trailing spaces on template commands.
+        val validQuickCommands = """
+            [
+              {"label": "Analyze", "command": "aaa", "auto_send": true},
+              {"label": "Seek", "command": "s ", "auto_send": false},
+              {"label": "Use DB", "command": "USE ", "auto_send": false},
+              {"label": "Change Dir", "command": "cd ", "auto_send": false}
+            ]
+        """.trimIndent()
+
+        for (mode in listOf("hybrid", "interactive")) {
+            val loaded = repoForJson(
+                buildManifestJson(executionMode = mode, quickCommandsJson = validQuickCommands),
+            ).loadManifest("demo")
+            assertEquals(4, loaded.interactiveQuickCommands.size)
+            assertEquals("Analyze", loaded.interactiveQuickCommands[0].label)
+            assertEquals("aaa", loaded.interactiveQuickCommands[0].command)
+            assertTrue(loaded.interactiveQuickCommands[0].autoSend)
+            assertEquals("s ", loaded.interactiveQuickCommands[1].command)
+            assertFalse(loaded.interactiveQuickCommands[1].autoSend)
+            assertEquals("USE ", loaded.interactiveQuickCommands[2].command)
+            assertEquals("cd ", loaded.interactiveQuickCommands[3].command)
+        }
+
+        // Rejected on standard execution_mode.
+        assertThrows(IllegalArgumentException::class.java) {
+            repoForJson(
+                buildManifestJson(executionMode = "standard", quickCommandsJson = validQuickCommands),
+            ).loadManifest("demo")
+        }
+
+        // Rejected on resource module_type.
+        assertThrows(IllegalArgumentException::class.java) {
+            repoForJson(
+                buildManifestJson(
+                    moduleType = "resource",
+                    executionMode = "standard",
+                    installSource = "wordlist_pack",
+                    binaryField = "",
+                    quickCommandsJson = validQuickCommands,
+                ),
+            ).loadManifest("demo")
+        }
+
+        // Rejected when > 10 items.
+        val elevenCommands = (1..11).joinToString(prefix = "[", postfix = "]") { idx ->
+            """{"label":"Cmd$idx","command":"cmd$idx","auto_send":true}"""
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            repoForJson(buildManifestJson(quickCommandsJson = elevenCommands)).loadManifest("demo")
+        }
+
+        // Rejected on duplicate labels, blank/oversized labels/commands, and ASCII control chars.
+        val invalidPayloads = listOf(
+            // Duplicate label
+            """[{"label":"Help","command":"help","auto_send":true},{"label":"Help","command":"?","auto_send":true}]""",
+            // Blank label
+            """[{"label":"   ","command":"ls","auto_send":true}]""",
+            // Label > 24 chars
+            """[{"label":"${"L".repeat(25)}","command":"ls","auto_send":true}]""",
+            // Blank command
+            """[{"label":"Blank","command":"   ","auto_send":false}]""",
+            // Command > 80 chars
+            """[{"label":"Long","command":"${"c".repeat(81)}","auto_send":true}]""",
+            // Control chars in command (\n, \r, \u0000, \u001b, \u007f)
+            """[{"label":"LF","command":"ls\nid","auto_send":true}]""",
+            """[{"label":"CR","command":"ls\rid","auto_send":true}]""",
+            """[{"label":"NUL","command":"ls\u0000id","auto_send":true}]""",
+            """[{"label":"ESC","command":"ls\u001b[31m","auto_send":true}]""",
+            """[{"label":"DEL","command":"ls\u007f","auto_send":true}]""",
+            // Control char in label
+            """[{"label":"Bad\nLabel","command":"ls","auto_send":true}]""",
+        )
+
+        for (badPayload in invalidPayloads) {
+            assertThrows(
+                "Expected rejection for interactive_quick_commands payload: $badPayload",
+                IllegalArgumentException::class.java,
+            ) {
+                repoForJson(buildManifestJson(quickCommandsJson = badPayload)).loadManifest("demo")
             }
         }
     }

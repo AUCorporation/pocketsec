@@ -114,5 +114,37 @@
       "meaning": "The lab server uses a self-signed certificate; try enabling Skip SSL.",
       "level": "info"
     }
+  ],
+  "interactive_quick_commands": [
+    {
+      "label": "SHOW DATABASES;",
+      "command": "SHOW DATABASES;",
+      "auto_send": true
+    },
+    {
+      "label": "SHOW TABLES;",
+      "command": "SHOW TABLES;",
+      "auto_send": true
+    },
+    {
+      "label": "USE <db>",
+      "command": "USE ",
+      "auto_send": false
+    },
+    {
+      "label": "SELECT DATABASE();",
+      "command": "SELECT DATABASE();",
+      "auto_send": true
+    },
+    {
+      "label": "STATUS;",
+      "command": "STATUS;",
+      "auto_send": true
+    },
+    {
+      "label": "EXIT;",
+      "command": "EXIT;",
+      "auto_send": true
+    }
   ]
 }

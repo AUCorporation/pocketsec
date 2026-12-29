@@ -108,5 +108,37 @@
       "meaning": "Lists auth methods accepted by the server (e.g., publickey, password).",
       "level": "info"
     }
+  ],
+  "interactive_quick_commands": [
+    {
+      "label": "id",
+      "command": "id",
+      "auto_send": true
+    },
+    {
+      "label": "uname -a",
+      "command": "uname -a",
+      "auto_send": true
+    },
+    {
+      "label": "pwd",
+      "command": "pwd",
+      "auto_send": true
+    },
+    {
+      "label": "ls -la",
+      "command": "ls -la",
+      "auto_send": true
+    },
+    {
+      "label": "ip a",
+      "command": "ip a",
+      "auto_send": true
+    },
+    {
+      "label": "ss -tulpn",
+      "command": "ss -tulpn",
+      "auto_send": true
+    }
   ]
 }

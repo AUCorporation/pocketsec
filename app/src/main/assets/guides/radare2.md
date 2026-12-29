@@ -55,6 +55,16 @@ By default, PocketSec runs `radare2` in fast batch mode using `-q -c` to print o
 - **`px 64`:** Prints a 64-byte hex and ASCII dump starting at the current address.
 - **`q`:** Quits the interactive `r2` session cleanly.
 
+**Quick Commands:** Use the collapsible **`Quick`** button in the interactive terminal toolbar to run common commands immediately or pre-fill templates such as `s ` (disabled automatically during hidden password prompts).
+
+## Visual Binary Inspector (`Explorer` ↔ `Raw Output`)
+
+Switch between **Explorer** and **Raw Output** to inspect binaries as structured cards instead of scrolling raw tables:
+
+- **`Sections` (`iSj`):** View binary sections with virtual addresses, sizes, and permissions.
+- **`Strings` (`izj`):** Browse readable data strings with their offsets and encodings.
+- **`Functions` (`aflj`):** List analyzed functions and jump straight to one-tap safe, address-based disassembly (`pdf` / `pd`).
+
 ## Reading the Output
 - **`sym.main`:** Entry function where most C/C++ program logic begins.
 - **`strcmp`:** Imported string comparison function—often near a password or flag check.

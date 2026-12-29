@@ -51,6 +51,8 @@ Once logged into the remote shell, these quick commands orient your session:
 - **`~.` escape sequence:** Press **Enter**, then type `~.` to forcefully disconnect a frozen or unresponsive SSH session.
 - **Top-left Back / Terminate button (or Stop icon):** Immediately terminates the interactive SSH session inside PocketSec and returns to the launcher.
 
+**Quick Commands:** Use the collapsible **`Quick`** button in the interactive terminal toolbar to run common post-login commands or pre-fill templates with one tap (disabled automatically during hidden password prompts).
+
 ## Reading the Output
 - **`Permission denied`:** Authentication failed; verify username, password, or offered keys with `-v`.
 - **`Connection refused`:** SSH is not listening on the selected port.

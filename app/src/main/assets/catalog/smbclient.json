@@ -100,5 +100,37 @@
       "meaning": "SMB service is not open on the selected port.",
       "level": "info"
     }
+  ],
+  "interactive_quick_commands": [
+    {
+      "label": "ls",
+      "command": "ls",
+      "auto_send": true
+    },
+    {
+      "label": "pwd",
+      "command": "pwd",
+      "auto_send": true
+    },
+    {
+      "label": "cd <dir>",
+      "command": "cd ",
+      "auto_send": false
+    },
+    {
+      "label": "get <file>",
+      "command": "get ",
+      "auto_send": false
+    },
+    {
+      "label": "help",
+      "command": "help",
+      "auto_send": true
+    },
+    {
+      "label": "exit",
+      "command": "exit",
+      "auto_send": true
+    }
   ]
 }

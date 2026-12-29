@@ -326,6 +326,21 @@ enum class ExplorerMode {
 }
 
 /**
+ * Declarative quick command chip displayed in the collapsible Quick bar of
+ * `InteractiveToolSessionScreen` for interactive and hybrid tools.
+ *
+ * When [autoSend] is `true`, tapping the chip sends [command] immediately; when `false`,
+ * [command] is populated into the input field as an editable template (preserving trailing spaces).
+ */
+@Serializable
+data class InteractiveQuickCommand(
+    val label: String,
+    val command: String,
+    @SerialName("auto_send")
+    val autoSend: Boolean,
+)
+
+/**
  * Full declarative module manifest matching `schemas/module.schema.json`.
  */
 @Serializable
@@ -359,6 +374,8 @@ data class ToolManifest(
     val presets: List<ToolPreset> = emptyList(),
     @SerialName("output_tips")
     val outputTips: List<OutputTip> = emptyList(),
+    @SerialName("interactive_quick_commands")
+    val interactiveQuickCommands: List<InteractiveQuickCommand> = emptyList(),
 ) {
     /**
      * True when the module supports interactive PTY sessions or a structured GUI explorer.
@@ -378,6 +395,9 @@ data class ToolManifest(
         }
         require(!(moduleType == ModuleType.RESOURCE && explorerMode != ExplorerMode.NONE)) {
             "Resource module '$id' must use explorer_mode 'none' (got '$explorerMode')."
+        }
+        require(!(moduleType == ModuleType.RESOURCE && interactiveQuickCommands.isNotEmpty())) {
+            "Resource module '$id' cannot declare interactive_quick_commands."
         }
     }
 }

@@ -173,5 +173,27 @@
       "meaning": "Netcat is waiting for an incoming connection on the configured port.",
       "level": "info"
     }
+  ],
+  "interactive_quick_commands": [
+    {
+      "label": "HTTP GET",
+      "command": "GET / HTTP/1.1",
+      "auto_send": false
+    },
+    {
+      "label": "Host:",
+      "command": "Host: ",
+      "auto_send": false
+    },
+    {
+      "label": "HTTP HEAD",
+      "command": "HEAD / HTTP/1.1",
+      "auto_send": false
+    },
+    {
+      "label": "HELP",
+      "command": "HELP",
+      "auto_send": true
+    }
   ]
 }
