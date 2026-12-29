@@ -50,6 +50,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -82,6 +83,7 @@ fun TerminalScreen(
     onInstallAlpine: () -> Unit,
     onOpenLogsAndSystem: () -> Unit,
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
 ) {
     if (!isRootfsReady) {
         Column(
@@ -132,10 +134,9 @@ fun TerminalScreen(
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val state by terminalSessionManager.state.collectAsStateWithLifecycle()
-    val listState = rememberLazyListState()
 
-    var inputText by remember { mutableStateOf("") }
-    var ctrlActive by remember { mutableStateOf(false) }
+    var inputText by rememberSaveable { mutableStateOf("") }
+    var ctrlActive by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(isRootfsReady) {
         if (isRootfsReady) {
@@ -143,7 +144,7 @@ fun TerminalScreen(
         }
     }
 
-    var autoScrollEnabled by remember { mutableStateOf(true) }
+    var autoScrollEnabled by rememberSaveable { mutableStateOf(true) }
     var isProgrammaticScroll by remember { mutableStateOf(false) }
 
     // Track user-driven scroll state only; ignore burst-growth layout updates so auto-scroll

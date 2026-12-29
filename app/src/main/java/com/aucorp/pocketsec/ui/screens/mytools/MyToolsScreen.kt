@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -48,9 +50,11 @@ fun MyToolsScreen(
     onOpenTool: (String) -> Unit,
     onBrowseStore: () -> Unit,
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
+    preFilteredItems: List<StoreModuleItem>? = null,
 ) {
-    val installedItems = remember(items) {
-        StoreFilter.filter(
+    val installedItems = remember(items, preFilteredItems) {
+        preFilteredItems ?: StoreFilter.filter(
             items = items,
             selectedCategory = null,
             installedOnly = true,
@@ -100,6 +104,7 @@ fun MyToolsScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),

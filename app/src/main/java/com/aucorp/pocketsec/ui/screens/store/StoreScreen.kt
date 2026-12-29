@@ -1,5 +1,6 @@
 package com.aucorp.pocketsec.ui.screens.store
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,7 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -69,9 +72,12 @@ fun StoreScreen(
     onUninstallModule: (String) -> Unit,
     onOpenTool: (String) -> Unit,
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
+    categoryScrollState: ScrollState = rememberScrollState(),
+    preFilteredItems: List<StoreModuleItem>? = null,
 ) {
-    val filteredItems = remember(items, selectedCategory, searchQuery) {
-        StoreFilter.filter(
+    val filteredItems = remember(items, selectedCategory, searchQuery, preFilteredItems) {
+        preFilteredItems ?: StoreFilter.filter(
             items = items,
             selectedCategory = selectedCategory,
             installedOnly = false,
@@ -81,6 +87,7 @@ fun StoreScreen(
     val isBootstrapRunning = bootstrapState.isInProgress()
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -125,7 +132,7 @@ fun StoreScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                    .horizontalScroll(categoryScrollState),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FilterChip(

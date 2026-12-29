@@ -1,5 +1,6 @@
 package com.aucorp.pocketsec.ui.screens.store
 
+import androidx.compose.runtime.Immutable
 import com.aucorp.pocketsec.domain.ModuleCategory
 import com.aucorp.pocketsec.domain.model.CatalogIndexEntry
 import com.aucorp.pocketsec.domain.model.ModuleType
@@ -7,6 +8,7 @@ import com.aucorp.pocketsec.domain.model.ModuleType
 /**
  * UI-ready catalog entry pairing manifest index metadata with local install state.
  */
+@Immutable
 data class StoreModuleItem(
     val entry: CatalogIndexEntry,
     val isInstalled: Boolean,

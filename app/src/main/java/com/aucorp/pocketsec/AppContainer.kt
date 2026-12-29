@@ -29,6 +29,7 @@ import com.aucorp.pocketsec.data.packages.AlpineRuntimeCoordinator
 import com.aucorp.pocketsec.data.packages.InstalledModulesStore
 import com.aucorp.pocketsec.data.packages.ModulePackageManager
 import com.aucorp.pocketsec.data.packages.RuntimeMaintenanceProgress
+import com.aucorp.pocketsec.data.packages.SnapshotRefreshCoordinator
 import com.aucorp.pocketsec.data.packages.StorageBreakdown
 import com.aucorp.pocketsec.data.packages.StorageUsageCalculator
 import com.aucorp.pocketsec.data.settings.SettingsRepository
@@ -95,7 +96,9 @@ class AppContainer(appContext: Context) {
 
     private val runtimeOperationMutex = Mutex()
     private val runtimeMaintenanceActive = AtomicBoolean(false)
+    private val startupRuntimeRefreshStarted = AtomicBoolean(false)
     private val busyLock = Any()
+    private val logsAndStorageCoordinator = SnapshotRefreshCoordinator()
 
     val rootfsDir: File = File(context.filesDir, AlpineBootstrapManager.ROOTFS_DIR_NAME)
 
@@ -199,7 +202,7 @@ class AppContainer(appContext: Context) {
 
     val workspaceFileRepository: WorkspaceFileRepository = WorkspaceFileRepository(
         rootfsDir = rootfsDir,
-        onStorageChanged = { refreshLogsAndStorage() },
+        onStorageChanged = { notifyLogsAndStorageChanged() },
     )
 
     val terminalSessionManager: TerminalSessionManager = TerminalSessionManager(
@@ -207,7 +210,7 @@ class AppContainer(appContext: Context) {
         backendProvider = ::activeBackend,
         rootfsDir = rootfsDir,
         outputArchiver = outputArchiver,
-        onArchiveSaved = { refreshLogsAndStorage() },
+        onArchiveSaved = { notifyLogsAndStorageChanged() },
     )
 
     val interactiveToolSessionManager: InteractiveToolSessionManager = InteractiveToolSessionManager(
@@ -217,7 +220,7 @@ class AppContainer(appContext: Context) {
         outputArchiver = outputArchiver,
         ptyBridge = NativePtyBridge,
         installedChecker = ::isModuleInstalled,
-        onArchiveSaved = { refreshLogsAndStorage() },
+        onArchiveSaved = { notifyLogsAndStorageChanged() },
     )
 
     /**
@@ -255,6 +258,8 @@ class AppContainer(appContext: Context) {
 
     private val _storageBreakdown = MutableStateFlow(StorageBreakdown())
     val storageBreakdown: StateFlow<StorageBreakdown> = _storageBreakdown.asStateFlow()
+
+    val isRefreshingLogsAndStorage: StateFlow<Boolean> = logsAndStorageCoordinator.isRefreshing
 
     private val _operationMessages = MutableSharedFlow<RuntimeOperationEvent>(extraBufferCapacity = 8)
     val operationMessages: SharedFlow<RuntimeOperationEvent> = _operationMessages.asSharedFlow()
@@ -300,6 +305,7 @@ class AppContainer(appContext: Context) {
         ) {
             terminalSessionManager.stop()
             interactiveToolSessionManager.terminate()
+            logsAndStorageCoordinator.markDirty()
         }
         appScope.launch {
             try {
@@ -311,7 +317,17 @@ class AppContainer(appContext: Context) {
                 // Keep startup resilient if rootfs has not been bootstrapped yet.
             }
         }
-        refreshRuntimeState()
+        refreshRuntimeStateIfNeeded()
+    }
+
+    /**
+     * Launches the initial startup runtime reconcile and storage scan strictly once so repeated
+     * UI startup effects do not trigger a redundant rootfs walk.
+     */
+    fun refreshRuntimeStateIfNeeded() {
+        if (startupRuntimeRefreshStarted.compareAndSet(false, true)) {
+            refreshRuntimeState()
+        }
     }
 
     /**
@@ -319,9 +335,11 @@ class AppContainer(appContext: Context) {
      * saved logs, and manifest-aware storage breakdown on [appScope].
      */
     fun refreshRuntimeState() {
+        startupRuntimeRefreshStarted.set(true)
         appScope.launch {
             try {
                 runtimeOperationMutex.withLock {
+                    val startGen = logsAndStorageCoordinator.currentGeneration()
                     val ready = alpineBootstrapManager.isBootstrapped()
                     _isRootfsReady.value = ready
                     if (ready && _bootstrapState.value is BootstrapState.Idle) {
@@ -340,6 +358,7 @@ class AppContainer(appContext: Context) {
                         installedModules = installed.values.toList(),
                         manifestsById = manifestsById,
                     )
+                    logsAndStorageCoordinator.markFreshFromExternalLoad(startGen)
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -350,26 +369,48 @@ class AppContainer(appContext: Context) {
     }
 
     /**
-     * Refreshes saved log archive metadata and app-private storage usage on [appScope].
+     * Refreshes saved log archive metadata and app-private storage usage on [appScope] only when
+     * the cached snapshot is uninitialized/dirty or [force] is `true`.
+     *
+     * Tab switches pass `force = false` for 0 ms / zero disk I/O when nothing has changed;
+     * explicit user Refresh actions pass `force = true`.
      */
-    fun refreshLogsAndStorage() {
+    fun refreshLogsAndStorageIfNeeded(force: Boolean = false) {
         appScope.launch {
             try {
-                val installed = installedModulesStore.getAll().values.toList()
-                val manifestsById = loadManifestsById()
-                _savedLogs.value = outputArchiver.listArchivesAsync()
-                _storageBreakdown.value = StorageUsageCalculator.calculateBreakdownAsync(
-                    rootfsDir = rootfsDir,
-                    logsDir = logsDir,
-                    installedModules = installed,
-                    manifestsById = manifestsById,
-                )
+                logsAndStorageCoordinator.refreshIfNeeded(force = force) {
+                    val installed = installedModulesStore.getAll().values.toList()
+                    val manifestsById = loadManifestsById()
+                    _savedLogs.value = outputArchiver.listArchivesAsync()
+                    _storageBreakdown.value = StorageUsageCalculator.calculateBreakdownAsync(
+                        rootfsDir = rootfsDir,
+                        logsDir = logsDir,
+                        installedModules = installed,
+                        manifestsById = manifestsById,
+                    )
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Exception) {
                 // Keep last known snapshot on transient storage read error.
             }
         }
+    }
+
+    /**
+     * Marks the cached logs and storage snapshot dirty and triggers a coalesced background refresh
+     * on [appScope]. Call after saving logs, importing/deleting files, or modifying storage.
+     */
+    fun notifyLogsAndStorageChanged() {
+        logsAndStorageCoordinator.markDirty()
+        refreshLogsAndStorageIfNeeded(force = false)
+    }
+
+    /**
+     * Backward-compatible entry point that invalidates and refreshes logs and storage on [appScope].
+     */
+    fun refreshLogsAndStorage() {
+        notifyLogsAndStorageChanged()
     }
 
     /**
@@ -651,17 +692,23 @@ class AppContainer(appContext: Context) {
     }
 
     private fun refreshLogsAndStorageSnapshotLocked() {
+        val startGen = logsAndStorageCoordinator.markDirty()
         val installed = runCatching { installedModulesStore.getAll().values.toList() }.getOrDefault(emptyList())
         val manifestsById = loadManifestsById()
-        _savedLogs.value = runCatching { outputArchiver.listArchiveDetails() }.getOrDefault(emptyList())
-        _storageBreakdown.value = runCatching {
+        val logsResult = runCatching { outputArchiver.listArchiveDetails() }
+        val storageResult = runCatching {
             StorageUsageCalculator.calculateBreakdown(
                 rootfsDir = rootfsDir,
                 logsDir = logsDir,
                 installedModules = installed,
                 manifestsById = manifestsById,
             )
-        }.getOrDefault(StorageBreakdown())
+        }
+        _savedLogs.value = logsResult.getOrDefault(_savedLogs.value)
+        _storageBreakdown.value = storageResult.getOrDefault(_storageBreakdown.value)
+        if (logsResult.isSuccess && storageResult.isSuccess) {
+            logsAndStorageCoordinator.markFreshFromExternalLoad(startGen)
+        }
     }
 
     private fun markModuleBusy(moduleId: String): Boolean = synchronized(busyLock) {

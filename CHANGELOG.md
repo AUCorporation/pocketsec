@@ -6,12 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Security
+- **Compiled APK Merged-Manifest Permission Gate (`scripts/verify_apk_proot.py`):**
+  - Added pure-Python Android Binary XML (AXML) + `aapt2 dump permissions` cross-checked merged-manifest verification to `scripts/verify_apk_proot.py` for both Debug and Release APKs, enforcing `android.permission.INTERNET` as required, allowing only `androidx.core`'s signature-level package-internal `com.aucorp.pocketsec.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` (`protectionLevel = 2`) as an explicit exception, and failing CI/Release builds on any leaked Android system permission.
+
 ### Changed
 - **Code Cleanup & `compileSdk 37.2` / Compose `2026.12.00` Platform Upgrade:**
   - Removed 6 dead legacy monolithic explorer composables superseded by `LazyListScope` virtualization (~1,900+ lines removed), extracted shared Material 3 explorer UI building blocks into `ExplorerSharedComponents.kt`, and cleaned unused imports and the unused `form_wordlist_bundled_badge` string resource.
   - Migrated `app/build.gradle.kts` to `compileSdk` `37.2` (keeping `targetSdk = 35` and `minSdk = 26`), upgraded `androidx.core:core-ktx` (`1.15.0` → `1.20.0`) and `androidx.compose:compose-bom` (`2024.12.01` → `2026.12.00`, bringing Compose `1.13.1` and Material 3 `1.5.0`), migrated UI calls from deprecated `LocalClipboardManager` / `LocalContext.current.getString` / `ListItem(headlineContent = ...)` to `LocalClipboard` + `ClipEntry`, `LocalResources.current`, and trailing-`content` `ListItem`, and synchronized `THIRD_PARTY_LICENSES.md` and `app/src/main/assets/licenses/third_party_licenses.md`.
 
 ### Performance
+- **Bottom-Navigation Tab-Switch Caching & State Preservation:**
+  - Added monotonic-generation, single-flight `SnapshotRefreshCoordinator` in `AppContainer` (`refreshLogsAndStorageIfNeeded`, `notifyLogsAndStorageChanged`, `refreshRuntimeStateIfNeeded`, `isRefreshingLogsAndStorage`) to eliminate redundant startup reconciles and unconditional full rootfs filesystem walks on every `Logs & System` tab switch while preserving immediate invalidation on installs, uninstalls, log mutations, execution mode switches, and an explicit Storage Breakdown **Refresh** button.
+  - Hoisted top-level `LazyListState`s (`My Tools`, `Store`, `Terminal`, `Logs & System`), `Store` category chip scroll/filter state, pre-filtered `Store`/`My Tools` lists, and `rememberSaveableStateHolder` in `PocketSecAppRoot`, annotated `StoreModuleItem` with `@Immutable`, added `TabNavigationPolicy` (guarding redundant re-taps), and replaced per-row `SimpleDateFormat` allocation in `LogsAndSystemScreen` with a memoized `DateTimeFormatter` map.
 - **Terminal/Log Virtualization, Stream Coalescing & Main-Thread Disk I/O Isolation:**
   - Added instance-scoped read-only in-memory caching and `Dispatchers.IO` `*Async` entry points to `CatalogRepository`, zero-allocation immutable snapshot memoization (`isEmpty()`, `revision()`) to `RingBufferLogStore`, pre-split `LogPreviewResult.lines` + `Dispatchers.IO` `*Async` wrappers to `OutputArchiver`, `calculateBreakdownAsync` to `StorageUsageCalculator`, and snapshot-backed `AppContainer.isModuleInstalled()` to eliminate main-thread disk reads.
   - Tightened terminal, interactive PTY, and standard-run output coalescing from `75 ms` to `33 ms` (~30 FPS) with 64-line burst flushing while preserving instantaneous `TerminalReadinessEvaluator` / `isEchoDisabled` detection and guaranteed zero-data-loss final flushes on exit/cancellation.

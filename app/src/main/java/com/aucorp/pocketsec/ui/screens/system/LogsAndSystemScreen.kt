@@ -15,11 +15,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -82,8 +85,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
@@ -110,6 +114,9 @@ fun LogsAndSystemScreen(
     onClearAllLogs: () -> Unit,
     runtimeMaintenanceProgress: RuntimeMaintenanceProgress = RuntimeMaintenanceProgress.Idle,
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
+    isRefreshingLogsAndStorage: Boolean = false,
+    onRefreshLogsAndStorage: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -124,7 +131,13 @@ fun LogsAndSystemScreen(
     var previewingLog by remember { mutableStateOf<SavedLogInfo?>(null) }
     var previewResult by remember { mutableStateOf<LogPreviewResult?>(null) }
 
-    val dateFormatter = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US) }
+    val formattedLogDates = remember(savedLogs) {
+        val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
+        val zoneId = ZoneId.systemDefault()
+        savedLogs.associate { log ->
+            log.fileName to Instant.ofEpochMilli(log.lastModifiedMs).atZone(zoneId).format(formatter)
+        }
+    }
 
     fun shareLog(log: SavedLogInfo) {
         scope.launch {
@@ -384,6 +397,7 @@ fun LogsAndSystemScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -533,7 +547,23 @@ fun LogsAndSystemScreen(
 
         // Storage Breakdown
         item(key = "storage", contentType = "system_storage") {
-            SectionCard(title = stringResource(R.string.system_section_storage)) {
+            SectionCard(
+                title = stringResource(R.string.system_section_storage),
+                headerAction = {
+                    IconButton(
+                        enabled = !isRefreshingLogsAndStorage,
+                        onClick = onRefreshLogsAndStorage,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = stringResource(R.string.action_refresh),
+                        )
+                    }
+                },
+            ) {
+                if (isRefreshingLogsAndStorage) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
                 StorageRow(
                     label = stringResource(R.string.system_storage_rootfs),
                     bytes = storageBreakdown.alpineRootfsBytes,
@@ -734,9 +764,7 @@ fun LogsAndSystemScreen(
                 key = { idx, log -> "saved_log_${idx}_${log.fileName}" },
                 contentType = { _, _ -> "saved_log_row" },
             ) { _, log ->
-                val formattedDate = remember(log.lastModifiedMs) {
-                    dateFormatter.format(Date(log.lastModifiedMs))
-                }
+                val formattedDate = formattedLogDates[log.fileName].orEmpty()
                 OutlinedCard(modifier = Modifier.fillMaxWidth()) {
                     ListItem(
                         modifier = Modifier.clickable {
@@ -1170,15 +1198,23 @@ private fun StorageRow(
 @Composable
 private fun SectionCard(
     title: String,
+    headerAction: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            headerAction?.invoke()
+        }
         OutlinedCard(modifier = Modifier.fillMaxWidth()) {
             content()
         }

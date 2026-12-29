@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Settings
@@ -32,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,11 +54,13 @@ import com.aucorp.pocketsec.domain.model.ResourceImpact
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.ui.components.RootEnableConfirmDialog
 import com.aucorp.pocketsec.ui.navigation.PocketSecTab
+import com.aucorp.pocketsec.ui.navigation.TabNavigationPolicy
 import com.aucorp.pocketsec.ui.screens.detail.HandoffResolution
 import com.aucorp.pocketsec.ui.screens.detail.ToolDetailScreen
 import com.aucorp.pocketsec.ui.screens.detail.ToolHandoffRequest
 import com.aucorp.pocketsec.ui.screens.detail.VisualExplorerUiPolicy
 import com.aucorp.pocketsec.ui.screens.mytools.MyToolsScreen
+import com.aucorp.pocketsec.ui.screens.store.StoreFilter
 import com.aucorp.pocketsec.ui.screens.store.StoreModuleItem
 import com.aucorp.pocketsec.ui.screens.store.StoreScreen
 import com.aucorp.pocketsec.ui.screens.system.LogsAndSystemScreen
@@ -82,22 +87,33 @@ fun PocketSecAppRoot(container: AppContainer) {
     val busyModuleIds by container.busyModuleIds.collectAsStateWithLifecycle()
     val savedLogs by container.savedLogs.collectAsStateWithLifecycle()
     val storageBreakdown by container.storageBreakdown.collectAsStateWithLifecycle()
+    val isRefreshingLogsAndStorage by container.isRefreshingLogsAndStorage.collectAsStateWithLifecycle()
     val runtimeMaintenanceProgress by container.runtimeMaintenanceProgress.collectAsStateWithLifecycle()
 
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val saveableStateHolder = rememberSaveableStateHolder()
+    val myToolsListState = rememberLazyListState()
+    val storeListState = rememberLazyListState()
+    val storeCategoryScrollState = rememberScrollState()
+    val terminalListState = rememberLazyListState()
+    val logsAndSystemListState = rememberLazyListState()
+
     var selectedTabName by rememberSaveable { mutableStateOf(PocketSecTab.MY_TOOLS.name) }
     val selectedTab = remember(selectedTabName) {
-        PocketSecTab.entries.firstOrNull { it.name == selectedTabName } ?: PocketSecTab.MY_TOOLS
+        TabNavigationPolicy.resolveTab(selectedTabName)
     }
     var openedToolId by rememberSaveable { mutableStateOf<String?>(null) }
     var activeInteractiveToolName by rememberSaveable { mutableStateOf<String?>(null) }
     var activeInteractiveToolId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingHandoff by remember { mutableStateOf<ToolHandoffRequest?>(null) }
     var nextHandoffToken by remember { mutableStateOf(1L) }
-    var selectedCategory by remember { mutableStateOf<ModuleCategory?>(null) }
-    var searchQuery by remember { mutableStateOf("") }
+    var selectedCategoryName by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedCategory = remember(selectedCategoryName) {
+        selectedCategoryName?.let { name -> ModuleCategory.entries.firstOrNull { it.name == name } }
+    }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     var showRootConfirmDialog by remember { mutableStateOf(false) }
 
     var catalogEntries by remember { mutableStateOf<List<CatalogModuleMeta>>(emptyList()) }
@@ -115,10 +131,26 @@ fun PocketSecAppRoot(container: AppContainer) {
             )
         }
     }
+    val installedToolsItems = remember(catalogItems) {
+        StoreFilter.filter(
+            items = catalogItems,
+            selectedCategory = null,
+            installedOnly = true,
+            excludeResources = true,
+        )
+    }
+    val filteredStoreItems = remember(catalogItems, selectedCategory, searchQuery) {
+        StoreFilter.filter(
+            items = catalogItems,
+            selectedCategory = selectedCategory,
+            installedOnly = false,
+            query = searchQuery,
+        )
+    }
 
     // Load static catalog index on IO once at start.
     LaunchedEffect(Unit) {
-        container.refreshRuntimeState()
+        container.refreshRuntimeStateIfNeeded()
         val loaded = try {
             withContext(Dispatchers.IO) {
                 val index = container.catalogRepository.loadIndex()
@@ -159,10 +191,10 @@ fun PocketSecAppRoot(container: AppContainer) {
         catalogEntries = loaded
     }
 
-    // Refresh logs and storage breakdown whenever user navigates to Logs & System.
+    // Refresh logs and storage breakdown lazily when navigating to Logs & System.
     LaunchedEffect(selectedTab) {
-        if (selectedTab == PocketSecTab.LOGS_AND_SYSTEM) {
-            container.refreshLogsAndStorage()
+        if (TabNavigationPolicy.shouldCheckLogsAndStorageCache(selectedTab)) {
+            container.refreshLogsAndStorageIfNeeded(force = false)
         }
     }
 
@@ -316,7 +348,7 @@ fun PocketSecAppRoot(container: AppContainer) {
                 toolName = currentInteractiveToolName,
                 sessionManager = container.interactiveToolSessionManager,
                 snackbarHostState = snackbarHostState,
-                onLogSaved = { container.refreshLogsAndStorage() },
+                onLogSaved = { container.notifyLogsAndStorageChanged() },
                 onExit = {
                     activeInteractiveToolName = null
                     activeInteractiveToolId = null
@@ -359,7 +391,7 @@ fun PocketSecAppRoot(container: AppContainer) {
                         workspaceFileRepository = container.workspaceFileRepository,
                         snackbarHostState = snackbarHostState,
                         onLockedRootRowClick = { _ -> showRootRequiredSnackbar() },
-                        onLogSaved = { container.refreshLogsAndStorage() },
+                        onLogSaved = { container.notifyLogsAndStorageChanged() },
                         onBack = {
                             pendingHandoff = null
                             openedToolId = null
@@ -468,7 +500,11 @@ fun PocketSecAppRoot(container: AppContainer) {
                             val label = stringResource(tab.labelRes)
                             NavigationBarItem(
                                 selected = selectedTab == tab,
-                                onClick = { selectedTabName = tab.name },
+                                onClick = {
+                                    if (TabNavigationPolicy.shouldSwitchTab(selectedTab, tab)) {
+                                        selectedTabName = tab.name
+                                    }
+                                },
                                 icon = {
                                     when (tab) {
                                         PocketSecTab.MY_TOOLS -> Icon(
@@ -501,59 +537,70 @@ fun PocketSecAppRoot(container: AppContainer) {
                         .padding(innerPadding)
                         .consumeWindowInsets(innerPadding),
                 ) {
-                    when (selectedTab) {
-                        PocketSecTab.MY_TOOLS -> MyToolsScreen(
-                            items = catalogItems,
-                            rootModeEnabled = settings.executionMode == ExecutionMode.ROOT,
-                            onOpenTool = { openedToolId = it },
-                            onBrowseStore = { selectedTabName = PocketSecTab.STORE.name },
-                        )
-                        PocketSecTab.STORE -> StoreScreen(
-                            items = catalogItems,
-                            selectedCategory = selectedCategory,
-                            searchQuery = searchQuery,
-                            isRootfsReady = isRootfsReady,
-                            bootstrapState = bootstrapState,
-                            busyModuleIds = busyModuleIds,
-                            rootModeEnabled = settings.executionMode == ExecutionMode.ROOT,
-                            onSelectCategory = { selectedCategory = it },
-                            onSearchQueryChange = { searchQuery = it },
-                            onInstallAlpine = { container.startAlpineBootstrap(forceReinstall = false) },
-                            onInstallModule = { installModule(it) },
-                            onUninstallModule = { uninstallModule(it) },
-                            onOpenTool = { openedToolId = it },
-                        )
-                        PocketSecTab.TERMINAL -> TerminalScreen(
-                            terminalSessionManager = container.terminalSessionManager,
-                            isRootfsReady = isRootfsReady,
-                            snackbarHostState = snackbarHostState,
-                            onInstallAlpine = { container.startAlpineBootstrap(forceReinstall = false) },
-                            onOpenLogsAndSystem = { selectedTabName = PocketSecTab.LOGS_AND_SYSTEM.name },
-                        )
-                        PocketSecTab.LOGS_AND_SYSTEM -> LogsAndSystemScreen(
-                            settings = settings,
-                            deviceProfile = container.deviceProfile,
-                            isRootfsReady = isRootfsReady,
-                            bootstrapState = bootstrapState,
-                            storageBreakdown = storageBreakdown,
-                            savedLogs = savedLogs,
-                            outputArchiver = container.outputArchiver,
-                            catalogRepository = container.catalogRepository,
-                            snackbarHostState = snackbarHostState,
-                            onThemeModeChanged = { container.settingsRepository.setThemeMode(it) },
-                            onAmoledChanged = { container.settingsRepository.setAmoledPureBlack(it) },
-                            onExecutionModeChanged = { container.settingsRepository.setExecutionMode(it) },
-                            onBootstrapAlpine = { force, reinstallModules ->
-                                container.startAlpineBootstrap(
-                                    forceReinstall = force,
-                                    reinstallInstalledModules = reinstallModules,
-                                )
-                            },
-                            onResetAlpine = { container.resetAlpineEnvironment() },
-                            onDeleteLog = { fileName -> container.deleteSavedLog(fileName) },
-                            onClearAllLogs = { container.clearAllSavedLogs() },
-                            runtimeMaintenanceProgress = runtimeMaintenanceProgress,
-                        )
+                    saveableStateHolder.SaveableStateProvider(selectedTab.name) {
+                        when (selectedTab) {
+                            PocketSecTab.MY_TOOLS -> MyToolsScreen(
+                                items = catalogItems,
+                                rootModeEnabled = settings.executionMode == ExecutionMode.ROOT,
+                                onOpenTool = { openedToolId = it },
+                                onBrowseStore = { selectedTabName = PocketSecTab.STORE.name },
+                                listState = myToolsListState,
+                                preFilteredItems = installedToolsItems,
+                            )
+                            PocketSecTab.STORE -> StoreScreen(
+                                items = catalogItems,
+                                selectedCategory = selectedCategory,
+                                searchQuery = searchQuery,
+                                isRootfsReady = isRootfsReady,
+                                bootstrapState = bootstrapState,
+                                busyModuleIds = busyModuleIds,
+                                rootModeEnabled = settings.executionMode == ExecutionMode.ROOT,
+                                onSelectCategory = { selectedCategoryName = it?.name },
+                                onSearchQueryChange = { searchQuery = it },
+                                onInstallAlpine = { container.startAlpineBootstrap(forceReinstall = false) },
+                                onInstallModule = { installModule(it) },
+                                onUninstallModule = { uninstallModule(it) },
+                                onOpenTool = { openedToolId = it },
+                                listState = storeListState,
+                                categoryScrollState = storeCategoryScrollState,
+                                preFilteredItems = filteredStoreItems,
+                            )
+                            PocketSecTab.TERMINAL -> TerminalScreen(
+                                terminalSessionManager = container.terminalSessionManager,
+                                isRootfsReady = isRootfsReady,
+                                snackbarHostState = snackbarHostState,
+                                onInstallAlpine = { container.startAlpineBootstrap(forceReinstall = false) },
+                                onOpenLogsAndSystem = { selectedTabName = PocketSecTab.LOGS_AND_SYSTEM.name },
+                                listState = terminalListState,
+                            )
+                            PocketSecTab.LOGS_AND_SYSTEM -> LogsAndSystemScreen(
+                                settings = settings,
+                                deviceProfile = container.deviceProfile,
+                                isRootfsReady = isRootfsReady,
+                                bootstrapState = bootstrapState,
+                                storageBreakdown = storageBreakdown,
+                                savedLogs = savedLogs,
+                                outputArchiver = container.outputArchiver,
+                                catalogRepository = container.catalogRepository,
+                                snackbarHostState = snackbarHostState,
+                                onThemeModeChanged = { container.settingsRepository.setThemeMode(it) },
+                                onAmoledChanged = { container.settingsRepository.setAmoledPureBlack(it) },
+                                onExecutionModeChanged = { container.settingsRepository.setExecutionMode(it) },
+                                onBootstrapAlpine = { force, reinstallModules ->
+                                    container.startAlpineBootstrap(
+                                        forceReinstall = force,
+                                        reinstallInstalledModules = reinstallModules,
+                                    )
+                                },
+                                onResetAlpine = { container.resetAlpineEnvironment() },
+                                onDeleteLog = { fileName -> container.deleteSavedLog(fileName) },
+                                onClearAllLogs = { container.clearAllSavedLogs() },
+                                runtimeMaintenanceProgress = runtimeMaintenanceProgress,
+                                listState = logsAndSystemListState,
+                                isRefreshingLogsAndStorage = isRefreshingLogsAndStorage,
+                                onRefreshLogsAndStorage = { container.refreshLogsAndStorageIfNeeded(force = true) },
+                            )
+                        }
                     }
                 }
             }
