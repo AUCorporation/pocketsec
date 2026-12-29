@@ -531,7 +531,7 @@ class StreamCoalescingAndIoPerformanceTest {
 
         override fun write(buffer: ByteArray, offset: Int, length: Int): Int = length
 
-        override fun setWindowSize(rows: Int, cols: Int) = Unit
+        override fun setWindowSize(rows: Int, cols: Int): Boolean = true
 
         override fun isEchoDisabled(): Boolean = echoDisabled.get()
 
