@@ -37,6 +37,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -69,12 +70,14 @@ fun StoreScreen(
     onOpenTool: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val filteredItems = StoreFilter.filter(
-        items = items,
-        selectedCategory = selectedCategory,
-        installedOnly = false,
-        query = searchQuery,
-    )
+    val filteredItems = remember(items, selectedCategory, searchQuery) {
+        StoreFilter.filter(
+            items = items,
+            selectedCategory = selectedCategory,
+            installedOnly = false,
+            query = searchQuery,
+        )
+    }
     val isBootstrapRunning = bootstrapState.isInProgress()
 
     LazyColumn(
@@ -83,7 +86,7 @@ fun StoreScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (!isRootfsReady) {
-            item(key = "alpine_banner") {
+            item(key = "alpine_banner", contentType = "store_alpine_banner") {
                 AlpineSetupCard(
                     bootstrapState = bootstrapState,
                     isRunning = isBootstrapRunning,
@@ -92,7 +95,7 @@ fun StoreScreen(
             }
         }
 
-        item(key = "search_bar") {
+        item(key = "search_bar", contentType = "store_search_bar") {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchQueryChange,
@@ -118,7 +121,7 @@ fun StoreScreen(
             )
         }
 
-        item(key = "category_chips") {
+        item(key = "category_chips", contentType = "store_category_chips") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -141,7 +144,7 @@ fun StoreScreen(
         }
 
         if (filteredItems.isEmpty()) {
-            item(key = "empty_state") {
+            item(key = "empty_state", contentType = "store_empty_state") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -166,7 +169,11 @@ fun StoreScreen(
                 }
             }
         } else {
-            items(filteredItems, key = { it.entry.id }) { item ->
+            items(
+                items = filteredItems,
+                key = { it.entry.id },
+                contentType = { "store_module_card" },
+            ) { item ->
                 val isBusy = item.entry.id in busyModuleIds
                 StoreModuleCard(
                     item = item,

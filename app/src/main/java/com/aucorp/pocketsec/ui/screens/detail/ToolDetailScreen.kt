@@ -110,6 +110,7 @@ import com.aucorp.pocketsec.core.explorer.RemoteFileEntry
 import com.aucorp.pocketsec.core.explorer.RemoteFileExplorerCaps
 import com.aucorp.pocketsec.core.explorer.RemoteFileExplorerState
 import com.aucorp.pocketsec.core.explorer.SearchSploitExplorerParser
+import com.aucorp.pocketsec.core.explorer.SearchSploitExplorerResult
 import com.aucorp.pocketsec.core.explorer.SmbAuthFileSidecar
 import com.aucorp.pocketsec.core.explorer.SmbClientActionBuilder
 import com.aucorp.pocketsec.core.explorer.SmbClientParser
@@ -427,6 +428,13 @@ fun ToolDetailScreen(
     var dbExplorerState by remember(manifest.id) { mutableStateOf(DbExplorerState()) }
     var fileExplorerState by remember(manifest.id) { mutableStateOf(RemoteFileExplorerState()) }
     var radare2ExplorerState by remember(manifest.id) { mutableStateOf(Radare2ExplorerState()) }
+    var searchSploitResult by remember(manifest.id) {
+        mutableStateOf(SearchSploitExplorerResult(entries = emptyList(), totalReported = null, truncated = false))
+    }
+    var searchSploitFilterState by remember(manifest.id) { mutableStateOf(SearchSploitFilterState()) }
+    var r2SearchQuery by remember(manifest.id, radare2ExplorerState.activeTab, radare2ExplorerState.targetBinaryPath) {
+        mutableStateOf("")
+    }
     var pendingDownloadEntry by remember(manifest.id) { mutableStateOf<RemoteFileEntry?>(null) }
 
     // Non-saveable transient credential inputs (never persisted to Android Bundle or logs).
@@ -686,7 +694,7 @@ fun ToolDetailScreen(
         enableNmapSidecar: Boolean,
         onCleanupSidecar: (suspend () -> Unit)? = null,
         isSameConnection: (() -> Boolean)? = null,
-        onFinished: ((List<LogLine>) -> Unit)? = null,
+        onFinished: (suspend (List<LogLine>) -> Unit)? = null,
     ) {
         try {
             ToolExecutionGuard.requireInstalled(manifest, isModuleInstalledCheck)
@@ -777,9 +785,7 @@ fun ToolDetailScreen(
                     }
                 }
                 if (sidecar != null && runningJob === currentJob) {
-                    val parsed = withContext(Dispatchers.IO) {
-                        sidecar.parseAndCleanup()
-                    }
+                    val parsed = sidecar.parseAndCleanupAsync()
                     if (parsed != null && runningJob === currentJob) {
                         nmapSummary = parsed
                     }
@@ -906,17 +912,17 @@ fun ToolDetailScreen(
             onFinished = { finalLines ->
                 radare2ExplorerState = when (tab) {
                     Radare2ExplorerTab.SECTIONS -> radare2ExplorerState.copy(
-                        sections = Radare2JsonParser.parseSectionsFromLogLines(finalLines),
+                        sections = Radare2JsonParser.parseSectionsFromLogLinesAsync(finalLines),
                         isBusy = false,
                         activeOperation = null,
                     )
                     Radare2ExplorerTab.STRINGS -> radare2ExplorerState.copy(
-                        strings = Radare2JsonParser.parseStringsFromLogLines(finalLines),
+                        strings = Radare2JsonParser.parseStringsFromLogLinesAsync(finalLines),
                         isBusy = false,
                         activeOperation = null,
                     )
                     Radare2ExplorerTab.FUNCTIONS -> radare2ExplorerState.copy(
-                        functions = Radare2JsonParser.parseFunctionsFromLogLines(finalLines),
+                        functions = Radare2JsonParser.parseFunctionsFromLogLinesAsync(finalLines),
                         isBusy = false,
                         activeOperation = null,
                     )
@@ -988,7 +994,7 @@ fun ToolDetailScreen(
                 if (!isStillCurrent) {
                     return@launchStandardProcess
                 }
-                val parsed = Radare2JsonParser.parseDisassemblyFromLogLines(
+                val parsed = Radare2JsonParser.parseDisassemblyFromLogLinesAsync(
                     lines = finalLines,
                     functionName = fn.name,
                     offsetHex = fn.offsetHex,
@@ -1101,11 +1107,11 @@ fun ToolDetailScreen(
                     onFinished = { finalLines ->
                         dbExplorerState = when (step) {
                             MariaDbExplorerStep.LIST_DATABASES -> {
-                                val dbs = MariaDbBatchParser.parseDatabasesFromLogLines(finalLines)
+                                val dbs = MariaDbBatchParser.parseDatabasesFromLogLinesAsync(finalLines)
                                 dbExplorerState.copy(databases = dbs, activeOperation = null)
                             }
                             MariaDbExplorerStep.LIST_TABLES -> {
-                                val tables = MariaDbBatchParser.parseTablesFromLogLines(finalLines)
+                                val tables = MariaDbBatchParser.parseTablesFromLogLinesAsync(finalLines)
                                 val updatedTables = LinkedHashMap(dbExplorerState.tablesByDb)
                                 if (database != null) {
                                     updatedTables[database] = tables
@@ -1113,7 +1119,7 @@ fun ToolDetailScreen(
                                 dbExplorerState.copy(tablesByDb = updatedTables, activeOperation = null)
                             }
                             MariaDbExplorerStep.LIST_COLUMNS -> {
-                                val cols = MariaDbBatchParser.parseColumnsFromLogLines(finalLines)
+                                val cols = MariaDbBatchParser.parseColumnsFromLogLinesAsync(finalLines)
                                 val updatedCols = LinkedHashMap(dbExplorerState.columnsByTable)
                                 if (table != null) {
                                     updatedCols[DbExplorerCaps.tableKey(database, table)] = cols
@@ -1122,7 +1128,7 @@ fun ToolDetailScreen(
                             }
                             MariaDbExplorerStep.PREVIEW_TABLE -> {
                                 val preview = if (table != null) {
-                                    MariaDbBatchParser.parsePreviewFromLogLines(finalLines, database, table)
+                                    MariaDbBatchParser.parsePreviewFromLogLinesAsync(finalLines, database, table)
                                 } else {
                                     null
                                 }
@@ -1260,10 +1266,10 @@ fun ToolDetailScreen(
                     isSameConnection = { VisualExplorerUiPolicy.smbConnectionKey(formState.values, smbDomain) == capturedConnectionKey },
                     onFinished = { finalLines ->
                         fileExplorerState = if (share == null) {
-                            val shares = SmbClientParser.parseSharesFromLogLines(finalLines)
+                            val shares = SmbClientParser.parseSharesFromLogLinesAsync(finalLines)
                             fileExplorerState.copy(shares = shares, activeOperation = null)
                         } else {
-                            val listing = SmbClientParser.parseDirectoryListingFromLogLines(finalLines)
+                            val listing = SmbClientParser.parseDirectoryListingFromLogLinesAsync(finalLines)
                             fileExplorerState.copy(
                                 entries = listing.entries,
                                 truncated = listing.truncated,
@@ -1364,7 +1370,7 @@ fun ToolDetailScreen(
             argv = guidedArgv,
             enableNmapSidecar = false,
             onFinished = { finalLines ->
-                val parsed = SqlmapGuidedExplorerParser.parseLogLines(finalLines)
+                val parsed = SqlmapGuidedExplorerParser.parseLogLinesAsync(finalLines)
                 sqlmapGuidedState = VisualExplorerUiPolicy.mergeSqlmapResult(
                     current = sqlmapGuidedState,
                     parsed = parsed,
@@ -1653,7 +1659,7 @@ fun ToolDetailScreen(
                             VisualExplorerUiPolicy.smbConnectionKey(formState.values, smbDomain) == capturedConnectionKey
                         },
                         onFinished = { finalLines ->
-                            val shares = SmbClientParser.parseSharesFromLogLines(finalLines)
+                            val shares = SmbClientParser.parseSharesFromLogLinesAsync(finalLines)
                             fileExplorerState = fileExplorerState.copy(shares = shares, activeOperation = null)
                         },
                     )
@@ -1686,7 +1692,7 @@ fun ToolDetailScreen(
             enableNmapSidecar = manifest.explorerMode == ExplorerMode.PORTS,
             onFinished = if (isSqlmapGuided) {
                 { finalLines ->
-                    val parsed = SqlmapGuidedExplorerParser.parseLogLines(finalLines)
+                    val parsed = SqlmapGuidedExplorerParser.parseLogLinesAsync(finalLines)
                     sqlmapGuidedState = VisualExplorerUiPolicy.mergeSqlmapResult(
                         current = sqlmapGuidedState,
                         parsed = parsed,
@@ -1695,6 +1701,58 @@ fun ToolDetailScreen(
             } else {
                 null
             },
+        )
+    }
+
+    val activeOutputLines = if (isInteractiveRunning ||
+        (lastRunWasInteractive && isMatchingInteractiveSession)
+    ) {
+        interactiveState.lines
+    } else {
+        outputLines
+    }
+
+    // Parse SearchSploit output strictly off Dispatchers.Main.
+    LaunchedEffect(manifest.id, manifest.explorerMode, activeOutputLines) {
+        if (manifest.explorerMode == ExplorerMode.CARDS) {
+            searchSploitResult = if (activeOutputLines.isEmpty()) {
+                SearchSploitExplorerResult(entries = emptyList(), totalReported = null, truncated = false)
+            } else {
+                SearchSploitExplorerParser.parseLogLinesAsync(activeOutputLines)
+            }
+        }
+    }
+
+    val searchSploitAvailableTypes = remember(searchSploitResult.entries) {
+        searchSploitResult.entries
+            .map { it.type.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .sorted()
+    }
+    val filteredSearchSploitEntries = remember(searchSploitResult.entries, searchSploitFilterState) {
+        VisualExplorerUiPolicy.filterSearchSploitEntries(
+            entries = searchSploitResult.entries,
+            query = searchSploitFilterState.query,
+            selectedType = searchSploitFilterState.selectedType,
+        )
+    }
+    val filteredR2Sections = remember(radare2ExplorerState.sections, r2SearchQuery) {
+        Radare2ExplorerUiPolicy.filterSections(
+            entries = radare2ExplorerState.sections?.entries.orEmpty(),
+            query = r2SearchQuery,
+        )
+    }
+    val filteredR2Strings = remember(radare2ExplorerState.strings, r2SearchQuery) {
+        Radare2ExplorerUiPolicy.filterStrings(
+            entries = radare2ExplorerState.strings?.entries.orEmpty(),
+            query = r2SearchQuery,
+        )
+    }
+    val filteredR2Functions = remember(radare2ExplorerState.functions, r2SearchQuery) {
+        Radare2ExplorerUiPolicy.filterFunctions(
+            entries = radare2ExplorerState.functions?.entries.orEmpty(),
+            query = r2SearchQuery,
         )
     }
 
@@ -2157,219 +2215,216 @@ fun ToolDetailScreen(
                             }
                         }
 
-                        val activeOutputLines = if (isInteractiveRunning ||
-                            (lastRunWasInteractive && isMatchingInteractiveSession)
-                        ) {
-                            interactiveState.lines
-                        } else {
-                            outputLines
-                        }
                         if (showExplorerToggle && outputViewMode == OutputViewMode.EXPLORER) {
-                            item(key = "visual_explorer") {
-                                when (manifest.explorerMode) {
-                                    ExplorerMode.CARDS -> {
-                                        val searchSploitResult = remember(activeOutputLines) {
-                                            SearchSploitExplorerParser.parseLogLines(activeOutputLines)
-                                        }
-                                        SearchSploitExplorerView(
-                                            result = searchSploitResult,
-                                            onCopyPath = { path ->
-                                                clipboardManager.setText(AnnotatedString(path))
-                                                scope.launch {
-                                                    snackbarHostState.showSnackbar(
-                                                        context.getString(R.string.explorer_copied_snackbar, path)
-                                                    )
-                                                }
-                                            },
-                                            onCopyIdOrUrl = { value ->
-                                                clipboardManager.setText(AnnotatedString(value))
-                                                scope.launch {
-                                                    snackbarHostState.showSnackbar(
-                                                        context.getString(R.string.explorer_copied_snackbar, value)
-                                                    )
-                                                }
-                                            },
-                                            onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
-                                        )
-                                    }
-                                    ExplorerMode.PORTS -> {
-                                        NmapPortsExplorerView(
-                                            summary = nmapSummary,
-                                            onPortHandoff = onPortHandoff,
-                                            onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
-                                        )
-                                    }
-                                    ExplorerMode.GUIDED_DB -> {
-                                        SqlmapGuidedExplorerView(
-                                            state = sqlmapGuidedState,
-                                            hasTargetUrl = currentTargetUrl.isNotBlank(),
-                                            isRunning = runningJob?.isActive == true,
-                                            isInstalled = isInstalled,
-                                            onTriggerStep = { step, db, table ->
-                                                triggerSqlmapGuidedStep(step, db, table)
-                                            },
-                                            onNavigateDatabases = {
-                                                sqlmapGuidedState = sqlmapGuidedState.copy(
-                                                    selectedDatabase = null,
-                                                    selectedTable = null,
+                            when (manifest.explorerMode) {
+                                ExplorerMode.CARDS -> {
+                                    searchSploitExplorerItems(
+                                        result = searchSploitResult,
+                                        filteredEntries = filteredSearchSploitEntries,
+                                        availableTypes = searchSploitAvailableTypes,
+                                        filterState = searchSploitFilterState,
+                                        onFilterStateChange = { searchSploitFilterState = it },
+                                        onCopyPath = { path ->
+                                            clipboardManager.setText(AnnotatedString(path))
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    context.getString(R.string.explorer_copied_snackbar, path)
                                                 )
-                                            },
-                                            onNavigateTables = { db ->
-                                                sqlmapGuidedState = sqlmapGuidedState.copy(
-                                                    selectedDatabase = db,
-                                                    selectedTable = null,
+                                            }
+                                        },
+                                        onCopyIdOrUrl = { value ->
+                                            clipboardManager.setText(AnnotatedString(value))
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    context.getString(R.string.explorer_copied_snackbar, value)
                                                 )
-                                            },
-                                            onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
-                                        )
-                                    }
-                                    ExplorerMode.DB_EXPLORER -> {
-                                        val canConnectDb =
-                                            !(formState.values["host"] as? String).isNullOrBlank() &&
-                                                !(formState.values["user"] as? String).isNullOrBlank()
-                                        DbExplorerView(
-                                            state = dbExplorerState,
-                                            canConnect = canConnectDb,
-                                            isRunning = runningJob?.isActive == true,
-                                            isInstalled = isInstalled,
-                                            onListDatabases = {
-                                                triggerDbExplorerStep(MariaDbExplorerStep.LIST_DATABASES, null, null)
-                                            },
-                                            onSelectDatabase = { db ->
-                                                triggerDbExplorerStep(MariaDbExplorerStep.LIST_TABLES, db, null)
-                                            },
-                                            onSelectTable = { db, table ->
-                                                triggerDbExplorerStep(MariaDbExplorerStep.LIST_COLUMNS, db, table)
-                                            },
-                                            onPreviewTable = { db, table ->
-                                                triggerDbExplorerStep(MariaDbExplorerStep.PREVIEW_TABLE, db, table)
-                                            },
-                                            onNavigateDatabases = {
-                                                dbExplorerState = dbExplorerState.copy(
-                                                    selectedDatabase = null,
-                                                    selectedTable = null,
-                                                )
-                                            },
-                                            onNavigateTables = { db ->
-                                                dbExplorerState = dbExplorerState.copy(
-                                                    selectedDatabase = db,
-                                                    selectedTable = null,
-                                                )
-                                            },
-                                            onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
-                                        )
-                                    }
-                                    ExplorerMode.FILE_EXPLORER -> {
-                                        val canConnectSmb =
-                                            !(formState.values["list_host"] as? String).isNullOrBlank()
-                                        FileExplorerView(
-                                            state = fileExplorerState,
-                                            canConnect = canConnectSmb,
-                                            isRunning = runningJob?.isActive == true,
-                                            isInstalled = isInstalled,
-                                            onListShares = {
-                                                triggerSmbBrowse(share = null, pathSegments = emptyList())
-                                            },
-                                            onOpenShare = { share ->
-                                                triggerSmbBrowse(share = share, pathSegments = emptyList())
-                                            },
-                                            onOpenDirectory = { entry ->
-                                                val share = fileExplorerState.selectedShare ?: return@FileExplorerView
-                                                triggerSmbBrowse(
-                                                    share = share,
-                                                    pathSegments = fileExplorerState.currentPath + entry.name,
-                                                )
-                                            },
-                                            onDownloadFile = { entry ->
-                                                if (!isInstalled || runningJob?.isActive == true) return@FileExplorerView
-                                                if (!entry.isSafeName) {
-                                                    scope.launch {
-                                                        snackbarHostState.showSnackbar(
-                                                            entry.unsafeReason
-                                                                ?: context.getString(R.string.explorer_files_unsafe_name)
-                                                        )
-                                                    }
-                                                    return@FileExplorerView
-                                                }
-                                                pendingDownloadEntry = entry
-                                                try {
-                                                    createDocumentLauncher.launch(entry.name)
-                                                } catch (_: ActivityNotFoundException) {
-                                                    pendingDownloadEntry = null
-                                                    scope.launch {
-                                                        snackbarHostState.showSnackbar(
-                                                            context.getString(
-                                                                R.string.explorer_files_download_picker_unavailable
-                                                            )
-                                                        )
-                                                    }
-                                                }
-                                            },
-                                            onNavigateShares = {
-                                                fileExplorerState = fileExplorerState.copy(
-                                                    selectedShare = null,
-                                                    currentPath = emptyList(),
-                                                )
-                                            },
-                                            onNavigateUp = {
-                                                val share = fileExplorerState.selectedShare ?: return@FileExplorerView
-                                                val parent = fileExplorerState.currentPath.dropLast(1)
-                                                triggerSmbBrowse(share = share, pathSegments = parent)
-                                            },
-                                            onUnsafeEntryClick = { entry ->
+                                            }
+                                        },
+                                        onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
+                                    )
+                                }
+                                ExplorerMode.PORTS -> {
+                                    nmapPortsExplorerItems(
+                                        summary = nmapSummary,
+                                        onPortHandoff = onPortHandoff,
+                                        onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
+                                    )
+                                }
+                                ExplorerMode.GUIDED_DB -> {
+                                    sqlmapGuidedExplorerItems(
+                                        state = sqlmapGuidedState,
+                                        hasTargetUrl = currentTargetUrl.isNotBlank(),
+                                        isRunning = runningJob?.isActive == true,
+                                        isInstalled = isInstalled,
+                                        onTriggerStep = { step, db, table ->
+                                            triggerSqlmapGuidedStep(step, db, table)
+                                        },
+                                        onNavigateDatabases = {
+                                            sqlmapGuidedState = sqlmapGuidedState.copy(
+                                                selectedDatabase = null,
+                                                selectedTable = null,
+                                            )
+                                        },
+                                        onNavigateTables = { db ->
+                                            sqlmapGuidedState = sqlmapGuidedState.copy(
+                                                selectedDatabase = db,
+                                                selectedTable = null,
+                                            )
+                                        },
+                                        onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
+                                    )
+                                }
+                                ExplorerMode.DB_EXPLORER -> {
+                                    val canConnectDb =
+                                        !(formState.values["host"] as? String).isNullOrBlank() &&
+                                            !(formState.values["user"] as? String).isNullOrBlank()
+                                    dbExplorerItems(
+                                        state = dbExplorerState,
+                                        canConnect = canConnectDb,
+                                        isRunning = runningJob?.isActive == true,
+                                        isInstalled = isInstalled,
+                                        onListDatabases = {
+                                            triggerDbExplorerStep(MariaDbExplorerStep.LIST_DATABASES, null, null)
+                                        },
+                                        onSelectDatabase = { db ->
+                                            triggerDbExplorerStep(MariaDbExplorerStep.LIST_TABLES, db, null)
+                                        },
+                                        onSelectTable = { db, table ->
+                                            triggerDbExplorerStep(MariaDbExplorerStep.LIST_COLUMNS, db, table)
+                                        },
+                                        onPreviewTable = { db, table ->
+                                            triggerDbExplorerStep(MariaDbExplorerStep.PREVIEW_TABLE, db, table)
+                                        },
+                                        onNavigateDatabases = {
+                                            dbExplorerState = dbExplorerState.copy(
+                                                selectedDatabase = null,
+                                                selectedTable = null,
+                                            )
+                                        },
+                                        onNavigateTables = { db ->
+                                            dbExplorerState = dbExplorerState.copy(
+                                                selectedDatabase = db,
+                                                selectedTable = null,
+                                            )
+                                        },
+                                        onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
+                                    )
+                                }
+                                ExplorerMode.FILE_EXPLORER -> {
+                                    val canConnectSmb =
+                                        !(formState.values["list_host"] as? String).isNullOrBlank()
+                                    fileExplorerItems(
+                                        state = fileExplorerState,
+                                        canConnect = canConnectSmb,
+                                        isRunning = runningJob?.isActive == true,
+                                        isInstalled = isInstalled,
+                                        onListShares = {
+                                            triggerSmbBrowse(share = null, pathSegments = emptyList())
+                                        },
+                                        onOpenShare = { share ->
+                                            triggerSmbBrowse(share = share, pathSegments = emptyList())
+                                        },
+                                        onOpenDirectory = { entry ->
+                                            val share = fileExplorerState.selectedShare ?: return@fileExplorerItems
+                                            triggerSmbBrowse(
+                                                share = share,
+                                                pathSegments = fileExplorerState.currentPath + entry.name,
+                                            )
+                                        },
+                                        onDownloadFile = { entry ->
+                                            if (!isInstalled || runningJob?.isActive == true) return@fileExplorerItems
+                                            if (!entry.isSafeName) {
                                                 scope.launch {
                                                     snackbarHostState.showSnackbar(
                                                         entry.unsafeReason
                                                             ?: context.getString(R.string.explorer_files_unsafe_name)
                                                     )
                                                 }
-                                            },
-                                            onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
-                                        )
-                                    }
-                                    ExplorerMode.BINARY_JSON -> {
-                                        Radare2BinaryExplorerView(
-                                            state = radare2ExplorerState,
-                                            hasTargetPath = currentRadare2FilePath.isNotBlank(),
-                                            isInteractiveMode = interactiveDecision.useInteractivePty,
-                                            isAnyRunActive = runningJob?.isActive == true,
-                                            isInstalled = isInstalled,
-                                            onSelectTab = { tab ->
-                                                radare2ExplorerState = radare2ExplorerState.copy(
-                                                    activeTab = tab,
-                                                    errorMessage = null,
-                                                )
-                                            },
-                                            onLoadTab = { tab -> triggerRadare2Inspector(tab) },
-                                            onSelectFunction = { fn -> triggerRadare2Disassembly(fn) },
-                                            onCloseDisassembly = {
-                                                if (radare2ExplorerState.isBusy) {
-                                                    runningJob?.cancel()
-                                                    runningJob = null
-                                                }
-                                                radare2ExplorerState = radare2ExplorerState.copy(
-                                                    isBusy = false,
-                                                    activeOperation = null,
-                                                    selectedFunction = null,
-                                                    disassembly = null,
-                                                )
-                                            },
-                                            onCopyText = { value ->
-                                                clipboardManager.setText(AnnotatedString(value))
+                                                return@fileExplorerItems
+                                            }
+                                            pendingDownloadEntry = entry
+                                            try {
+                                                createDocumentLauncher.launch(entry.name)
+                                            } catch (_: ActivityNotFoundException) {
+                                                pendingDownloadEntry = null
                                                 scope.launch {
                                                     snackbarHostState.showSnackbar(
-                                                        context.getString(R.string.explorer_copied_snackbar, value.take(64))
+                                                        context.getString(
+                                                            R.string.explorer_files_download_picker_unavailable
+                                                        )
                                                     )
                                                 }
-                                            },
-                                            onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
-                                        )
-                                    }
-                                    ExplorerMode.NONE -> Unit
+                                            }
+                                        },
+                                        onNavigateShares = {
+                                            fileExplorerState = fileExplorerState.copy(
+                                                selectedShare = null,
+                                                currentPath = emptyList(),
+                                            )
+                                        },
+                                        onNavigateUp = {
+                                            val share = fileExplorerState.selectedShare ?: return@fileExplorerItems
+                                            val parent = fileExplorerState.currentPath.dropLast(1)
+                                            triggerSmbBrowse(share = share, pathSegments = parent)
+                                        },
+                                        onUnsafeEntryClick = { entry ->
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    entry.unsafeReason
+                                                        ?: context.getString(R.string.explorer_files_unsafe_name)
+                                                )
+                                            }
+                                        },
+                                        onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
+                                    )
                                 }
+                                ExplorerMode.BINARY_JSON -> {
+                                    radare2BinaryExplorerItems(
+                                        state = radare2ExplorerState,
+                                        filterQuery = r2SearchQuery,
+                                        onFilterQueryChange = { r2SearchQuery = it },
+                                        filteredSections = filteredR2Sections,
+                                        filteredStrings = filteredR2Strings,
+                                        filteredFunctions = filteredR2Functions,
+                                        hasTargetPath = currentRadare2FilePath.isNotBlank(),
+                                        isInteractiveMode = interactiveDecision.useInteractivePty,
+                                        isAnyRunActive = runningJob?.isActive == true,
+                                        isInstalled = isInstalled,
+                                        onSelectTab = { tab ->
+                                            radare2ExplorerState = radare2ExplorerState.copy(
+                                                activeTab = tab,
+                                                errorMessage = null,
+                                            )
+                                        },
+                                        onLoadTab = { tab -> triggerRadare2Inspector(tab) },
+                                        onSelectFunction = { fn -> triggerRadare2Disassembly(fn) },
+                                        onCloseDisassembly = {
+                                            if (radare2ExplorerState.isBusy) {
+                                                runningJob?.cancel()
+                                                runningJob = null
+                                            }
+                                            radare2ExplorerState = radare2ExplorerState.copy(
+                                                isBusy = false,
+                                                activeOperation = null,
+                                                selectedFunction = null,
+                                                disassembly = null,
+                                            )
+                                        },
+                                        onCopyText = { value ->
+                                            clipboardManager.setText(AnnotatedString(value))
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    context.getString(R.string.explorer_copied_snackbar, value.take(64))
+                                                )
+                                            }
+                                        },
+                                        onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
+                                    )
+                                }
+                                ExplorerMode.NONE -> Unit
                             }
                         } else if (activeOutputLines.isEmpty()) {
-                            item(key = "output_empty") {
+                            item(key = "output_empty", contentType = "output_empty") {
                                 Surface(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = MaterialTheme.shapes.small,
@@ -2387,20 +2442,9 @@ fun ToolDetailScreen(
                             items(
                                 items = activeOutputLines,
                                 key = { line -> line.sequenceId },
+                                contentType = { "raw_output_line" },
                             ) { line ->
-                                val lineColor = when (line.stream) {
-                                    StreamType.STDERR -> MaterialTheme.colorScheme.error
-                                    StreamType.SYSTEM -> MaterialTheme.colorScheme.primary
-                                    StreamType.STDOUT -> MaterialTheme.colorScheme.onSurface
-                                }
-                                Text(
-                                    text = line.text,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontFamily = FontFamily.Monospace,
-                                    ),
-                                    color = lineColor,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
+                                RawOutputLineRow(text = line.text, stream = line.stream)
                             }
                         }
                     }
@@ -2489,7 +2533,7 @@ fun ToolDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         if (manifest.outputTips.isEmpty()) {
-                            item(key = "tips_empty") {
+                            item(key = "tips_empty", contentType = "tips_empty") {
                                 Text(
                                     text = stringResource(R.string.tips_empty),
                                     style = MaterialTheme.typography.bodyMedium,
@@ -2500,6 +2544,7 @@ fun ToolDetailScreen(
                             itemsIndexed(
                                 items = manifest.outputTips,
                                 key = { index, tip -> "${tip.token}_$index" },
+                                contentType = { _, _ -> "output_tip_card" },
                             ) { _, tip ->
                                 OutputTipCard(tip = tip)
                             }
@@ -2509,6 +2554,26 @@ fun ToolDetailScreen(
             }
         }
     }
+}
+
+@Composable
+private fun RawOutputLineRow(
+    text: String,
+    stream: StreamType,
+) {
+    val lineColor = when (stream) {
+        StreamType.STDERR -> MaterialTheme.colorScheme.error
+        StreamType.SYSTEM -> MaterialTheme.colorScheme.primary
+        StreamType.STDOUT -> MaterialTheme.colorScheme.onSurface
+    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall.copy(
+            fontFamily = FontFamily.Monospace,
+        ),
+        color = lineColor,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @Composable
@@ -2740,7 +2805,7 @@ private fun ResourcePackDetailScreen(
                         }
 
                         if (packWordlists.isEmpty()) {
-                            item(key = "resource_empty") {
+                            item(key = "resource_empty", contentType = "resource_empty") {
                                 Text(
                                     text = stringResource(R.string.resource_wordlists_empty),
                                     style = MaterialTheme.typography.bodyMedium,
@@ -2752,6 +2817,7 @@ private fun ResourcePackDetailScreen(
                             items(
                                 items = packWordlists,
                                 key = { it.containerPath },
+                                contentType = { "resource_wordlist_row" },
                             ) { wordlist ->
                                 OutlinedCard(modifier = Modifier.fillMaxWidth()) {
                                     Row(

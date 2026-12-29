@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Performance
+- **Compose Scroll Virtualization, Recomposition Isolation & Off-Main-Thread Explorer Parsing:**
+  - Moved all 6 visual explorer parsers (`SearchSploit`, `Nmap` XML, `Sqlmap`, `MariaDB`, `smbclient`, `radare2`) explicitly off `Dispatchers.Main` onto `Dispatchers.Default` (`*Async` entry points, removing synchronous `SearchSploit` parsing from Compose composition), hoisted hot-path regex/port constants, and added `ExplorerVirtualizationKeys` for collision-proof index-qualified `LazyColumn` keys.
+  - Replaced the monolithic `item(key = "visual_explorer")` wrapper in `ToolDetailScreen` with direct `LazyListScope` virtualization across all 6 visual explorers (`SearchSploit`, `Nmap`, `Sqlmap`, `DbExplorer`, `FileExplorer`, `Radare2` sections/strings/functions/disassembly), added `@Immutable` UI filter/table-layout helpers (`computeTableColumnLayout`), memoized filtered lists via `remember`, and added explicit `key` + `contentType` across `ToolDetailScreen`, `ResourcePackDetailScreen`, `StoreScreen`, `MyToolsScreen`, and `InteractiveToolSessionScreen`.
+
 ## [0.2.5] - 2026-12-29
 
 ### Added

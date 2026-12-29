@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aucorp.pocketsec.R
+import com.aucorp.pocketsec.core.explorer.ExplorerVirtualizationKeys
 import com.aucorp.pocketsec.core.explorer.MariaDbCredentialSidecar
 import com.aucorp.pocketsec.core.explorer.MariaDbExplorerStep
 import com.aucorp.pocketsec.core.explorer.MariaDbIdentifierValidator
@@ -1230,5 +1234,652 @@ private fun ExplorerBadge(
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
+    }
+}
+
+/**
+ * Immutable UI-layer holder for precomputed table column widths (in dp).
+ */
+@Immutable
+data class TableColumnLayout(
+    val columnWidthsDp: List<Float> = emptyList(),
+)
+
+/**
+ * Pure JVM-testable column width computation capped cleanly for horizontal table scrolling.
+ */
+fun computeTableColumnLayout(
+    headers: List<String>,
+    rows: List<List<String>>,
+    minWidthDp: Float = 80f,
+    maxWidthDp: Float = 220f,
+    charWidthDp: Float = 7.5f,
+    paddingDp: Float = 16f,
+): TableColumnLayout {
+    if (headers.isEmpty()) return TableColumnLayout(emptyList())
+    val widths = List(headers.size) { colIdx ->
+        var maxChars = headers[colIdx].length
+        for (row in rows) {
+            val len = row.getOrNull(colIdx)?.length ?: 0
+            if (len > maxChars) maxChars = len
+        }
+        val estimated = maxChars * charWidthDp + paddingDp
+        estimated.coerceIn(minWidthDp, maxWidthDp)
+    }
+    return TableColumnLayout(columnWidthsDp = widths)
+}
+
+/**
+ * Immutable UI-layer filter state hoisted above the outer `LazyColumn` for SearchSploit.
+ */
+@Immutable
+data class SearchSploitFilterState(
+    val query: String = "",
+    val selectedType: String? = null,
+)
+
+/**
+ * Direct `LazyListScope` virtualization for SearchSploit exploit cards.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+fun LazyListScope.searchSploitExplorerItems(
+    result: SearchSploitExplorerResult,
+    filteredEntries: List<SearchSploitEntry>,
+    availableTypes: List<String>,
+    filterState: SearchSploitFilterState,
+    onFilterStateChange: (SearchSploitFilterState) -> Unit,
+    onCopyPath: (String) -> Unit,
+    onCopyIdOrUrl: (String) -> Unit,
+    onViewRawOutput: () -> Unit,
+) {
+    if (VisualExplorerUiPolicy.shouldShowExplorerEmptyState(result.entries.isNotEmpty())) {
+        item(key = "ss_empty", contentType = "searchsploit_empty") {
+            ExplorerEmptyStateCard(
+                message = stringResource(R.string.explorer_searchsploit_empty),
+                onViewRawOutput = onViewRawOutput,
+            )
+        }
+        return
+    }
+
+    item(key = "ss_header", contentType = "searchsploit_header") {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = filterState.query,
+                onValueChange = { onFilterStateChange(filterState.copy(query = it)) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text(stringResource(R.string.explorer_searchsploit_filter_hint)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = stringResource(R.string.action_search),
+                    )
+                },
+                trailingIcon = {
+                    if (filterState.query.isNotEmpty()) {
+                        IconButton(onClick = { onFilterStateChange(filterState.copy(query = "")) }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = stringResource(R.string.action_clear),
+                            )
+                        }
+                    }
+                },
+            )
+            if (availableTypes.size > 1) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    FilterChip(
+                        selected = filterState.selectedType == null,
+                        onClick = { onFilterStateChange(filterState.copy(selectedType = null)) },
+                        label = { Text(stringResource(R.string.store_category_all)) },
+                    )
+                    for (type in availableTypes) {
+                        val isSelected = filterState.selectedType.equals(type, ignoreCase = true)
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                onFilterStateChange(filterState.copy(selectedType = if (isSelected) null else type))
+                            },
+                            label = { Text(type) },
+                        )
+                    }
+                }
+            }
+            if (result.truncated) {
+                Text(
+                    text = stringResource(R.string.explorer_searchsploit_truncated, result.entries.size),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+            }
+        }
+    }
+
+    if (filteredEntries.isEmpty()) {
+        item(key = "ss_no_matches", contentType = "searchsploit_empty") {
+            ExplorerEmptyStateCard(
+                message = stringResource(R.string.explorer_searchsploit_no_matches),
+                onViewRawOutput = onViewRawOutput,
+            )
+        }
+    } else {
+        itemsIndexed(
+            items = filteredEntries,
+            key = { index, entry -> ExplorerVirtualizationKeys.searchSploitCardKey(index, entry) },
+            contentType = { _, _ -> "searchsploit_card" },
+        ) { _, entry ->
+            SearchSploitEntryCard(
+                entry = entry,
+                onCopyPath = onCopyPath,
+                onCopyIdOrUrl = onCopyIdOrUrl,
+            )
+        }
+    }
+}
+
+/**
+ * Direct `LazyListScope` virtualization for Nmap hosts and individual port rows.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+fun LazyListScope.nmapPortsExplorerItems(
+    summary: NmapScanSummary?,
+    onPortHandoff: (PortHandoffTarget) -> Unit,
+    onViewRawOutput: () -> Unit,
+) {
+    if (summary == null || summary.hosts.isEmpty()) {
+        item(key = "nmap_empty", contentType = "nmap_empty") {
+            val message = summary?.parseError?.takeIf { it.isNotBlank() }
+                ?: stringResource(R.string.explorer_nmap_empty)
+            ExplorerEmptyStateCard(
+                message = message,
+                onViewRawOutput = onViewRawOutput,
+            )
+        }
+        return
+    }
+
+    if (summary.truncated || !summary.parseError.isNullOrBlank()) {
+        item(key = "nmap_header", contentType = "nmap_header") {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (summary.truncated) {
+                    Text(
+                        text = stringResource(R.string.explorer_nmap_truncated),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+                if (!summary.parseError.isNullOrBlank()) {
+                    Text(
+                        text = summary.parseError,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        }
+    }
+
+    summary.hosts.forEachIndexed { hostIndex, host ->
+        item(
+            key = ExplorerVirtualizationKeys.nmapHostKey(hostIndex, host),
+            contentType = "nmap_host_header",
+        ) {
+            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = host.address,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                            ),
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (!host.hostname.isNullOrBlank()) {
+                            Text(
+                                text = host.hostname,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    ExplorerBadge(
+                        text = host.status.uppercase(),
+                        containerColor = if (host.status.equals("up", ignoreCase = true)) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        contentColor = if (host.status.equals("up", ignoreCase = true)) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            }
+        }
+
+        if (host.ports.isEmpty()) {
+            item(
+                key = "nmap_no_ports:$hostIndex",
+                contentType = "nmap_empty",
+            ) {
+                Text(
+                    text = stringResource(R.string.explorer_nmap_no_ports),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+        } else {
+            itemsIndexed(
+                items = host.ports,
+                key = { portIndex, port -> ExplorerVirtualizationKeys.nmapPortKey(hostIndex, portIndex, port) },
+                contentType = { _, _ -> "nmap_port_row" },
+            ) { _, port ->
+                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    ) {
+                        NmapPortRow(
+                            host = host,
+                            port = port,
+                            onPortHandoff = onPortHandoff,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Direct `LazyListScope` virtualization for the guided sqlmap database explorer.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+fun LazyListScope.sqlmapGuidedExplorerItems(
+    state: SqlmapGuidedUiState,
+    hasTargetUrl: Boolean,
+    isRunning: Boolean,
+    isInstalled: Boolean,
+    onTriggerStep: (SqlmapGuidedStep, database: String?, table: String?) -> Unit,
+    onNavigateDatabases: () -> Unit,
+    onNavigateTables: (String) -> Unit,
+    onViewRawOutput: () -> Unit,
+) {
+    val selectedDb = state.selectedDatabase
+    val selectedTable = state.selectedTable
+
+    item(key = "sqlmap_header", contentType = "sqlmap_header") {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (selectedDb != null) {
+                    TextButton(
+                        onClick = {
+                            if (selectedTable != null) {
+                                onNavigateTables(selectedDb)
+                            } else {
+                                onNavigateDatabases()
+                            }
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back),
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(text = stringResource(R.string.action_back))
+                    }
+                }
+                Text(
+                    text = buildString {
+                        append(stringResource(R.string.explorer_sqlmap_databases))
+                        if (selectedDb != null) {
+                            append(" › ")
+                            append(selectedDb)
+                        }
+                        if (selectedTable != null) {
+                            append(" › ")
+                            append(selectedTable)
+                        }
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                )
+            }
+            if (isRunning) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                if (!state.activeDisplayCommand.isNullOrBlank()) {
+                    Text(
+                        text = state.activeDisplayCommand,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+
+    when {
+        selectedDb == null -> {
+            item(key = "sqlmap_list_dbs_btn", contentType = "sqlmap_actions") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.databases.isEmpty()) {
+                        ExplorerEmptyStateCard(
+                            message = stringResource(R.string.explorer_sqlmap_empty_dbs),
+                            onViewRawOutput = onViewRawOutput,
+                        )
+                    }
+                    FilledTonalButton(
+                        enabled = VisualExplorerUiPolicy.canTriggerGuidedStep(
+                            isRunning = isRunning,
+                            step = SqlmapGuidedStep.LIST_DATABASES,
+                            isInstalled = isInstalled,
+                        ) && hasTargetUrl,
+                        onClick = { onTriggerStep(SqlmapGuidedStep.LIST_DATABASES, null, null) },
+                    ) {
+                        Text(text = stringResource(R.string.explorer_sqlmap_list_dbs))
+                    }
+                }
+            }
+            itemsIndexed(
+                items = state.databases,
+                key = { idx, db -> ExplorerVirtualizationKeys.sqlmapDatabaseKey(idx, db) },
+                contentType = { _, _ -> "sqlmap_db_item" },
+            ) { _, db ->
+                val canTap = VisualExplorerUiPolicy.canTriggerGuidedStep(
+                    isRunning = isRunning,
+                    step = SqlmapGuidedStep.LIST_TABLES,
+                    database = db,
+                    isInstalled = isInstalled,
+                ) && hasTargetUrl
+                OutlinedCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (canTap) {
+                                Modifier.clickable { onTriggerStep(SqlmapGuidedStep.LIST_TABLES, db, null) }
+                            } else {
+                                Modifier
+                            }
+                        ),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = db,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = stringResource(R.string.explorer_sqlmap_tables),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (canTap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        selectedTable == null -> {
+            val tables = state.tablesByDb[selectedDb].orEmpty()
+            if (tables.isEmpty()) {
+                item(key = "sqlmap_empty_tables", contentType = "sqlmap_empty") {
+                    ExplorerEmptyStateCard(
+                        message = stringResource(R.string.explorer_sqlmap_empty_tables),
+                        onViewRawOutput = onViewRawOutput,
+                    )
+                }
+            } else {
+                itemsIndexed(
+                    items = tables,
+                    key = { idx, table -> ExplorerVirtualizationKeys.sqlmapTableKey(idx, selectedDb, table) },
+                    contentType = { _, _ -> "sqlmap_table_item" },
+                ) { _, table ->
+                    val canColumns = VisualExplorerUiPolicy.canTriggerGuidedStep(
+                        isRunning = isRunning,
+                        step = SqlmapGuidedStep.LIST_COLUMNS,
+                        database = selectedDb,
+                        table = table,
+                        isInstalled = isInstalled,
+                    ) && hasTargetUrl
+                    val canPreview = VisualExplorerUiPolicy.canTriggerGuidedStep(
+                        isRunning = isRunning,
+                        step = SqlmapGuidedStep.DUMP_PREVIEW,
+                        database = selectedDb,
+                        table = table,
+                        isInstalled = isInstalled,
+                    ) && hasTargetUrl
+                    OutlinedCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (canColumns) {
+                                    Modifier.clickable { onTriggerStep(SqlmapGuidedStep.LIST_COLUMNS, selectedDb, table) }
+                                } else {
+                                    Modifier
+                                }
+                            ),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = table,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                fontWeight = FontWeight.Medium,
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                OutlinedButton(
+                                    enabled = canColumns,
+                                    onClick = { onTriggerStep(SqlmapGuidedStep.LIST_COLUMNS, selectedDb, table) },
+                                ) {
+                                    Text(text = stringResource(R.string.explorer_sqlmap_columns))
+                                }
+                                FilledTonalButton(
+                                    enabled = canPreview,
+                                    onClick = { onTriggerStep(SqlmapGuidedStep.DUMP_PREVIEW, selectedDb, table) },
+                                ) {
+                                    Text(text = stringResource(R.string.explorer_sqlmap_preview_rows))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        else -> {
+            val columnKey = SqlmapGuidedExplorerParser.tableKey(selectedDb, selectedTable)
+            val columns = state.columnsByTable[columnKey]
+                ?: state.columnsByTable[selectedTable].orEmpty()
+            val dump = state.dumpTable?.takeIf {
+                it.table == selectedTable && (it.database == null || it.database == selectedDb)
+            }
+
+            item(key = "sqlmap_table_actions", contentType = "sqlmap_actions") {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    OutlinedButton(
+                        enabled = VisualExplorerUiPolicy.canTriggerGuidedStep(
+                            isRunning = isRunning,
+                            step = SqlmapGuidedStep.LIST_COLUMNS,
+                            database = selectedDb,
+                            table = selectedTable,
+                            isInstalled = isInstalled,
+                        ) && hasTargetUrl,
+                        onClick = { onTriggerStep(SqlmapGuidedStep.LIST_COLUMNS, selectedDb, selectedTable) },
+                    ) {
+                        Text(text = stringResource(R.string.explorer_sqlmap_columns))
+                    }
+                    FilledTonalButton(
+                        enabled = VisualExplorerUiPolicy.canTriggerGuidedStep(
+                            isRunning = isRunning,
+                            step = SqlmapGuidedStep.DUMP_PREVIEW,
+                            database = selectedDb,
+                            table = selectedTable,
+                            isInstalled = isInstalled,
+                        ) && hasTargetUrl,
+                        onClick = { onTriggerStep(SqlmapGuidedStep.DUMP_PREVIEW, selectedDb, selectedTable) },
+                    ) {
+                        Text(text = stringResource(R.string.explorer_sqlmap_preview_rows))
+                    }
+                }
+            }
+
+            if (columns.isNotEmpty()) {
+                itemsIndexed(
+                    items = columns,
+                    key = { idx, col -> ExplorerVirtualizationKeys.sqlmapColumnKey(idx, selectedDb, selectedTable, col) },
+                    contentType = { _, _ -> "sqlmap_column_item" },
+                ) { _, column ->
+                    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = column.name,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = column.type,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (dump != null && dump.headers.isNotEmpty()) {
+                item(key = "sqlmap_dump_table", contentType = "sqlmap_dump_table") {
+                    SqlmapDumpTableCard(dump = dump)
+                }
+            }
+
+            if (columns.isEmpty() && dump == null) {
+                item(key = "sqlmap_empty_detail", contentType = "sqlmap_empty") {
+                    ExplorerEmptyStateCard(
+                        message = stringResource(R.string.explorer_sqlmap_empty_table_detail),
+                        onViewRawOutput = onViewRawOutput,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SqlmapDumpTableCard(dump: SqlmapDumpTable) {
+    val layout = remember(dump) {
+        computeTableColumnLayout(headers = dump.headers, rows = dump.rows)
+    }
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.explorer_sqlmap_preview_title),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+            ) {
+                Row(
+                    modifier = Modifier.padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    dump.headers.forEachIndexed { colIdx, header ->
+                        Text(
+                            text = header,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.width(layout.columnWidthsDp[colIdx].dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                HorizontalDivider()
+                for (row in dump.rows) {
+                    Row(
+                        modifier = Modifier.padding(vertical = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        dump.headers.indices.forEach { colIdx ->
+                            Text(
+                                text = row.getOrNull(colIdx).orEmpty(),
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                modifier = Modifier.width(layout.columnWidthsDp[colIdx].dp),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    HorizontalDivider()
+                }
+            }
+            if (dump.truncated) {
+                Text(
+                    text = stringResource(R.string.explorer_sqlmap_preview_truncated),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+            }
+        }
     }
 }

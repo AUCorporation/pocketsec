@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
@@ -621,10 +622,11 @@ fun InteractiveToolSessionScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    items(
+                    itemsIndexed(
                         items = quickCommands,
-                        key = { "${it.label}_${it.command}" },
-                    ) { cmd ->
+                        key = { index, cmd -> "quick:$index:${cmd.label.length}:${cmd.label}:${cmd.command}" },
+                        contentType = { _, _ -> "quick_command_chip" },
+                    ) { _, cmd ->
                         AssistChip(
                             enabled = chipsEnabled,
                             onClick = {

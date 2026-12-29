@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -48,12 +49,14 @@ fun MyToolsScreen(
     onBrowseStore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val installedItems = StoreFilter.filter(
-        items = items,
-        selectedCategory = null,
-        installedOnly = true,
-        excludeResources = true,
-    )
+    val installedItems = remember(items) {
+        StoreFilter.filter(
+            items = items,
+            selectedCategory = null,
+            installedOnly = true,
+            excludeResources = true,
+        )
+    }
 
     if (installedItems.isEmpty()) {
         Column(
@@ -101,7 +104,11 @@ fun MyToolsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        items(installedItems, key = { it.entry.id }) { item ->
+        items(
+            items = installedItems,
+            key = { it.entry.id },
+            contentType = { "my_tools_card" },
+        ) { item ->
             OutlinedCard(
                 onClick = { onOpenTool(item.entry.id) },
                 modifier = Modifier.fillMaxWidth(),
