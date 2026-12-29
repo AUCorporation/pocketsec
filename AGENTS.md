@@ -36,9 +36,10 @@
 1. **`edit_file` Read-Before-Edit Rule (Mandatory):** Before calling `edit_file` on any file, read at least **30–50 lines** of current surrounding context directly from disk. NEVER attempt edits from prior chat memory or a single-line snippet. If an `edit_file` call fails with a target mismatch, NEVER blindly retry the same block—re-read the target region from disk and apply the exact replacement in one pass.
 2. **File Ownership & Delegation:** The Leader agent MUST NOT apply direct last-minute edits to growing worker-owned application files (e.g., `ToolDetailScreen.kt`, `DynamicManifestForm.kt`, `AppContainer.kt`). Always delegate edits inside worker directories to the owning agent (`Frontend`, `Backend`, or `Catalog`) with an explicit scope and exact line range.
 
-## 6. Versioning & Android Permission Policy
+## 6. Versioning, Git History & Android Permission Policy
 1. **Versioning (`0.2.x` Series):** Continue incremental maintenance releases on the approved **`0.2.x`** series unless the user explicitly approves advancing to `0.3.0` or higher.
 2. **Zero New Permissions:** `app/src/main/AndroidManifest.xml` MUST declare strictly **`android.permission.INTERNET`** only. Do not add any additional Android permissions (use permission-free platform APIs such as SAF `ActivityResultContracts.OpenDocument` where needed).
+3. **Git History Protection (`main` Branch — Permanent):** On `main`, `git push --force`, `git push --force-with-lease`, `git branch -D` / remote branch deletion, and any operation that rewrites already-pushed commit history (including force-pushing after `git commit --amend`, interactive `rebase`, or `git reset --hard`) are **strictly forbidden** (and enforced server-side by GitHub Ruleset). Every fix or rollback affecting a pushed commit MUST be performed via a **forward-only new commit** (`git revert` or a corrective forward commit).
 
 ## 7. New Session Bootstrap Protocol
 At the start of every session in a fresh workspace:

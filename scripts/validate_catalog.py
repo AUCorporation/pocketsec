@@ -186,6 +186,73 @@ def validate_legal_block(rel_manifest: Path, legal: object, errors: list[str]) -
                 )
 
 
+def contains_ascii_control_char(value: str) -> bool:
+    return any(ord(ch) <= 0x1F or ord(ch) == 0x7F for ch in value)
+
+
+def validate_interactive_quick_commands(
+    rel_manifest: Path,
+    quick_commands: object,
+    is_resource: bool,
+    execution_mode: str,
+    errors: list[str],
+) -> None:
+    if quick_commands is None:
+        return
+    if not isinstance(quick_commands, list):
+        errors.append(f"{rel_manifest}: interactive_quick_commands must be an array")
+        return
+    if len(quick_commands) == 0:
+        return
+    if is_resource or execution_mode not in ("interactive", "hybrid"):
+        errors.append(
+            f"{rel_manifest}: interactive_quick_commands is only permitted when module_type == 'tool' "
+            f"and execution_mode is 'interactive' or 'hybrid' (got module_type={'resource' if is_resource else 'tool'}, "
+            f"execution_mode='{execution_mode}')"
+        )
+        return
+    if len(quick_commands) > 10:
+        errors.append(
+            f"{rel_manifest}: interactive_quick_commands exceeds maximum of 10 entries ({len(quick_commands)})"
+        )
+    seen_labels: set[str] = set()
+    for idx, entry in enumerate(quick_commands):
+        if not isinstance(entry, dict):
+            errors.append(f"{rel_manifest}: interactive_quick_commands[{idx}] must be an object")
+            continue
+        label = entry.get("label")
+        command = entry.get("command")
+        auto_send = entry.get("auto_send")
+        if (
+            not isinstance(label, str)
+            or not (1 <= len(label) <= 24)
+            or not label.strip()
+            or contains_ascii_control_char(label)
+        ):
+            errors.append(
+                f"{rel_manifest}: interactive_quick_commands[{idx}].label must be 1..24 printable non-blank chars without control characters"
+            )
+        else:
+            if label in seen_labels:
+                errors.append(
+                    f"{rel_manifest}: duplicate interactive_quick_commands label '{label}'"
+                )
+            seen_labels.add(label)
+        if (
+            not isinstance(command, str)
+            or not (1 <= len(command) <= 80)
+            or not command.strip()
+            or contains_ascii_control_char(command)
+        ):
+            errors.append(
+                f"{rel_manifest}: interactive_quick_commands[{idx}].command must be 1..80 printable non-blank chars without control characters"
+            )
+        if not isinstance(auto_send, bool):
+            errors.append(
+                f"{rel_manifest}: interactive_quick_commands[{idx}].auto_send must be boolean"
+            )
+
+
 def main() -> int:
     errors: list[str] = []
 
@@ -264,6 +331,14 @@ def main() -> int:
             errors.append(
                 f"{rel_manifest}: explorer_mode '{explorer_mode}' is only permitted when module_type == 'tool'"
             )
+
+        validate_interactive_quick_commands(
+            rel_manifest,
+            data.get("interactive_quick_commands"),
+            is_resource,
+            execution_mode,
+            errors,
+        )
 
         binary = data.get("binary")
         if not is_resource and (not isinstance(binary, str) or not binary.strip()):

@@ -31,6 +31,9 @@
       "explorer_mode": {
         "const": "none"
       },
+      "interactive_quick_commands": {
+        "maxItems": 0
+      },
       "parameters": {
         "maxItems": 0
       },
@@ -44,6 +47,32 @@
       "binary"
     ]
   },
+  "allOf": [
+    {
+      "if": {
+        "not": {
+          "required": [
+            "execution_mode"
+          ],
+          "properties": {
+            "execution_mode": {
+              "enum": [
+                "interactive",
+                "hybrid"
+              ]
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "interactive_quick_commands": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ],
   "properties": {
     "id": {
       "type": "string",
@@ -434,6 +463,37 @@
               "warning"
             ],
             "default": "info"
+          }
+        }
+      }
+    },
+    "interactive_quick_commands": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "Optional quick command chips shown in the collapsible Quick bar of InteractiveToolSessionScreen (permitted strictly on interactive/hybrid executable tools).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "label",
+          "command",
+          "auto_send"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24,
+            "pattern": "^[^\\u0000-\\u001F\\u007F]*[^\\u0000-\\u001F\\u007F ][^\\u0000-\\u001F\\u007F]*$"
+          },
+          "command": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[^\\u0000-\\u001F\\u007F]*[^\\u0000-\\u001F\\u007F ][^\\u0000-\\u001F\\u007F]*$"
+          },
+          "auto_send": {
+            "type": "boolean"
           }
         }
       }
