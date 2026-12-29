@@ -9,7 +9,6 @@ import com.aucorp.pocketsec.core.bootstrap.Sha256Verifier
 import com.aucorp.pocketsec.core.bootstrap.TarSecurityException
 import com.aucorp.pocketsec.core.execution.ExecutionBackend
 import com.aucorp.pocketsec.core.execution.ExecutionEvent
-import com.aucorp.pocketsec.core.execution.LogLine
 import com.aucorp.pocketsec.core.execution.RingBufferLogStore
 import com.aucorp.pocketsec.domain.model.ArchiveFormat
 import com.aucorp.pocketsec.domain.model.ArtifactSpec

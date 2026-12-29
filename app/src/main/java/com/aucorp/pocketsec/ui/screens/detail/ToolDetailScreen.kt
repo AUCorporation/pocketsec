@@ -1,6 +1,7 @@
 package com.aucorp.pocketsec.ui.screens.detail
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -66,11 +67,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -132,7 +133,6 @@ import com.aucorp.pocketsec.domain.model.OutputTipLevel
 import com.aucorp.pocketsec.domain.model.ResourceImpact
 import com.aucorp.pocketsec.domain.model.ToolExecutionMode
 import com.aucorp.pocketsec.domain.model.ToolManifest
-import com.aucorp.pocketsec.domain.model.ToolParameter
 import com.aucorp.pocketsec.ui.components.HighImpactBadge
 import com.aucorp.pocketsec.ui.components.InteractiveBadge
 import com.aucorp.pocketsec.ui.components.RootBadge
@@ -227,7 +227,7 @@ fun ToolDetailScreen(
         )
     }
 
-    val clipboardManager = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     val reducer = remember { ToolFormStateReducer(SafeCommandBuilder) }
 
     var selectedTabIndex by remember { mutableIntStateOf(0) }
@@ -1963,8 +1963,10 @@ fun ToolDetailScreen(
                                 },
                                 onLockedRootRowClick = onLockedRootRowClick,
                                 onCopyCommand = { cmd ->
-                                    clipboardManager.setText(AnnotatedString(cmd))
                                     scope.launch {
+                                        clipboard.setClipEntry(
+                                            ClipEntry(ClipData.newPlainText("PocketSec", cmd))
+                                        )
                                         snackbarHostState.showSnackbar(
                                             context.getString(R.string.form_command_copied)
                                         )
@@ -2264,16 +2266,20 @@ fun ToolDetailScreen(
                                         filterState = searchSploitFilterState,
                                         onFilterStateChange = { searchSploitFilterState = it },
                                         onCopyPath = { path ->
-                                            clipboardManager.setText(AnnotatedString(path))
                                             scope.launch {
+                                                clipboard.setClipEntry(
+                                                    ClipEntry(ClipData.newPlainText("PocketSec", path))
+                                                )
                                                 snackbarHostState.showSnackbar(
                                                     context.getString(R.string.explorer_copied_snackbar, path)
                                                 )
                                             }
                                         },
                                         onCopyIdOrUrl = { value ->
-                                            clipboardManager.setText(AnnotatedString(value))
                                             scope.launch {
+                                                clipboard.setClipEntry(
+                                                    ClipEntry(ClipData.newPlainText("PocketSec", value))
+                                                )
                                                 snackbarHostState.showSnackbar(
                                                     context.getString(R.string.explorer_copied_snackbar, value)
                                                 )
@@ -2451,8 +2457,10 @@ fun ToolDetailScreen(
                                             )
                                         },
                                         onCopyText = { value ->
-                                            clipboardManager.setText(AnnotatedString(value))
                                             scope.launch {
+                                                clipboard.setClipEntry(
+                                                    ClipEntry(ClipData.newPlainText("PocketSec", value))
+                                                )
                                                 snackbarHostState.showSnackbar(
                                                     context.getString(R.string.explorer_copied_snackbar, value.take(64))
                                                 )

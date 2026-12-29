@@ -7,21 +7,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilledTonalButton
@@ -36,16 +32,11 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -340,165 +331,6 @@ object VisualExplorerUiPolicy {
     }
 }
 
-/**
- * Clean Material 3 empty-state card displayed when Explorer mode has no structured results yet.
- */
-@Composable
-fun ExplorerEmptyStateCard(
-    message: String,
-    onViewRawOutput: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            horizontalAlignment = Alignment.Start,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Info,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            OutlinedButton(onClick = onViewRawOutput) {
-                Text(text = stringResource(R.string.explorer_view_raw_output))
-            }
-        }
-    }
-}
-
-/**
- * Structured Material 3 card explorer for `pocketsec-searchsploit` output.
- * Rendered as a flat `Column` to remain safe inside the outer `LazyColumn`.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun SearchSploitExplorerView(
-    result: SearchSploitExplorerResult,
-    onCopyPath: (String) -> Unit,
-    onCopyIdOrUrl: (String) -> Unit,
-    onViewRawOutput: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    if (VisualExplorerUiPolicy.shouldShowExplorerEmptyState(result.entries.isNotEmpty())) {
-        ExplorerEmptyStateCard(
-            message = stringResource(R.string.explorer_searchsploit_empty),
-            onViewRawOutput = onViewRawOutput,
-            modifier = modifier,
-        )
-        return
-    }
-
-    var filterQuery by remember { mutableStateOf("") }
-    var selectedType by remember { mutableStateOf<String?>(null) }
-
-    val availableTypes = remember(result.entries) {
-        result.entries
-            .map { it.type.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .sorted()
-    }
-    val filteredEntries = remember(result.entries, filterQuery, selectedType) {
-        VisualExplorerUiPolicy.filterSearchSploitEntries(
-            entries = result.entries,
-            query = filterQuery,
-            selectedType = selectedType,
-        )
-    }
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        OutlinedTextField(
-            value = filterQuery,
-            onValueChange = { filterQuery = it },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            placeholder = { Text(stringResource(R.string.explorer_searchsploit_filter_hint)) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Outlined.Search,
-                    contentDescription = stringResource(R.string.action_search),
-                )
-            },
-            trailingIcon = {
-                if (filterQuery.isNotEmpty()) {
-                    IconButton(onClick = { filterQuery = "" }) {
-                        Icon(
-                            imageVector = Icons.Outlined.Close,
-                            contentDescription = stringResource(R.string.action_clear),
-                        )
-                    }
-                }
-            },
-        )
-
-        if (availableTypes.size > 1) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                FilterChip(
-                    selected = selectedType == null,
-                    onClick = { selectedType = null },
-                    label = { Text(stringResource(R.string.store_category_all)) },
-                )
-                for (type in availableTypes) {
-                    FilterChip(
-                        selected = selectedType.equals(type, ignoreCase = true),
-                        onClick = {
-                            selectedType = if (selectedType.equals(type, ignoreCase = true)) null else type
-                        },
-                        label = { Text(type) },
-                    )
-                }
-            }
-        }
-
-        if (result.truncated) {
-            Text(
-                text = stringResource(R.string.explorer_searchsploit_truncated, result.entries.size),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.tertiary,
-            )
-        }
-
-        if (filteredEntries.isEmpty()) {
-            ExplorerEmptyStateCard(
-                message = stringResource(R.string.explorer_searchsploit_no_matches),
-                onViewRawOutput = onViewRawOutput,
-            )
-        } else {
-            for (entry in filteredEntries) {
-                SearchSploitEntryCard(
-                    entry = entry,
-                    onCopyPath = onCopyPath,
-                    onCopyIdOrUrl = onCopyIdOrUrl,
-                )
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SearchSploitEntryCard(
@@ -602,156 +434,20 @@ private fun SearchSploitEntryCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (entry.relativePath.isNotBlank()) {
-                    OutlinedButton(onClick = { onCopyPath(entry.relativePath) }) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_copy),
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(text = stringResource(R.string.explorer_copy_path))
-                    }
+                    ExplorerCopyButton(
+                        label = stringResource(R.string.explorer_copy_path),
+                        onClick = { onCopyPath(entry.relativePath) },
+                    )
                 }
-                FilledTonalButton(
+                ExplorerCopyButton(
+                    label = if (entry.exploitDbUrl != null) {
+                        stringResource(R.string.explorer_copy_url)
+                    } else {
+                        stringResource(R.string.explorer_copy_edb_id)
+                    },
                     onClick = { onCopyIdOrUrl(entry.exploitDbUrl ?: "EDB-${entry.id}") },
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_copy),
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (entry.exploitDbUrl != null) {
-                            stringResource(R.string.explorer_copy_url)
-                        } else {
-                            stringResource(R.string.explorer_copy_edb_id)
-                        }
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * Structured Material 3 ports explorer for Nmap XML sidecar summaries, with one-tap cross-tool
- * handoff chips on open ports. Rendered as a flat `Column` to stay safe inside `LazyColumn`.
- */
-@Composable
-fun NmapPortsExplorerView(
-    summary: NmapScanSummary?,
-    onPortHandoff: (PortHandoffTarget) -> Unit,
-    onViewRawOutput: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    if (summary == null || summary.hosts.isEmpty()) {
-        val message = summary?.parseError?.takeIf { it.isNotBlank() }
-            ?: stringResource(R.string.explorer_nmap_empty)
-        ExplorerEmptyStateCard(
-            message = message,
-            onViewRawOutput = onViewRawOutput,
-            modifier = modifier,
-        )
-        return
-    }
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        if (summary.truncated) {
-            Text(
-                text = stringResource(R.string.explorer_nmap_truncated),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.tertiary,
-            )
-        }
-        if (!summary.parseError.isNullOrBlank()) {
-            Text(
-                text = summary.parseError,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
-
-        for (host in summary.hosts) {
-            NmapHostCard(
-                host = host,
-                onPortHandoff = onPortHandoff,
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun NmapHostCard(
-    host: NmapHostResult,
-    onPortHandoff: (PortHandoffTarget) -> Unit,
-) {
-    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = host.address,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                        ),
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    if (!host.hostname.isNullOrBlank()) {
-                        Text(
-                            text = host.hostname,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                ExplorerBadge(
-                    text = host.status.uppercase(),
-                    containerColor = if (host.status.equals("up", ignoreCase = true)) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                    contentColor = if (host.status.equals("up", ignoreCase = true)) {
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                    tonal = true,
                 )
-            }
-
-            if (host.ports.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.explorer_nmap_no_ports),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                host.ports.forEachIndexed { index, port ->
-                    if (index > 0) {
-                        HorizontalDivider()
-                    }
-                    NmapPortRow(
-                        host = host,
-                        port = port,
-                        onPortHandoff = onPortHandoff,
-                    )
-                }
             }
         }
     }
@@ -832,408 +528,6 @@ private fun NmapPortRow(
                 }
             }
         }
-    }
-}
-
-/**
- * Guided Material 3 database explorer for `sqlmap` (`--dbs` -> `--tables` -> `--columns` / 20-row preview).
- * Rendered as a flat `Column` to remain safe inside the outer `LazyColumn`.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun SqlmapGuidedExplorerView(
-    state: SqlmapGuidedUiState,
-    hasTargetUrl: Boolean,
-    isRunning: Boolean,
-    onTriggerStep: (SqlmapGuidedStep, database: String?, table: String?) -> Unit,
-    onNavigateDatabases: () -> Unit,
-    onNavigateTables: (String) -> Unit,
-    onViewRawOutput: () -> Unit,
-    modifier: Modifier = Modifier,
-    isInstalled: Boolean = true,
-) {
-    val selectedDb = state.selectedDatabase
-    val selectedTable = state.selectedTable
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        // Breadcrumb row
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            if (selectedDb != null) {
-                TextButton(
-                    onClick = {
-                        if (selectedTable != null) {
-                            onNavigateTables(selectedDb)
-                        } else {
-                            onNavigateDatabases()
-                        }
-                    },
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = stringResource(R.string.action_back),
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(text = stringResource(R.string.action_back))
-                }
-            }
-            Text(
-                text = buildString {
-                    append(stringResource(R.string.explorer_sqlmap_databases))
-                    if (selectedDb != null) {
-                        append(" › ")
-                        append(selectedDb)
-                    }
-                    if (selectedTable != null) {
-                        append(" › ")
-                        append(selectedTable)
-                    }
-                },
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.align(Alignment.CenterVertically),
-            )
-        }
-
-        if (isRunning) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            if (!state.activeDisplayCommand.isNullOrBlank()) {
-                Text(
-                    text = state.activeDisplayCommand,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
-        when {
-            selectedDb == null -> {
-                if (state.databases.isEmpty()) {
-                    ExplorerEmptyStateCard(
-                        message = stringResource(R.string.explorer_sqlmap_empty_dbs),
-                        onViewRawOutput = onViewRawOutput,
-                    )
-                }
-                FilledTonalButton(
-                    enabled = VisualExplorerUiPolicy.canTriggerGuidedStep(
-                        isRunning = isRunning,
-                        step = SqlmapGuidedStep.LIST_DATABASES,
-                        isInstalled = isInstalled,
-                    ) && hasTargetUrl,
-                    onClick = { onTriggerStep(SqlmapGuidedStep.LIST_DATABASES, null, null) },
-                ) {
-                    Text(text = stringResource(R.string.explorer_sqlmap_list_dbs))
-                }
-                for (db in state.databases) {
-                    val canTap = VisualExplorerUiPolicy.canTriggerGuidedStep(
-                        isRunning = isRunning,
-                        step = SqlmapGuidedStep.LIST_TABLES,
-                        database = db,
-                        isInstalled = isInstalled,
-                    ) && hasTargetUrl
-                    OutlinedCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(
-                                if (canTap) {
-                                    Modifier.clickable {
-                                        onTriggerStep(SqlmapGuidedStep.LIST_TABLES, db, null)
-                                    }
-                                } else {
-                                    Modifier
-                                }
-                            ),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = db,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                ),
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = stringResource(R.string.explorer_sqlmap_tables),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (canTap) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-
-            selectedTable == null -> {
-                val tables = state.tablesByDb[selectedDb].orEmpty()
-                if (tables.isEmpty()) {
-                    ExplorerEmptyStateCard(
-                        message = stringResource(R.string.explorer_sqlmap_empty_tables),
-                        onViewRawOutput = onViewRawOutput,
-                    )
-                }
-                for (table in tables) {
-                    val canColumns = VisualExplorerUiPolicy.canTriggerGuidedStep(
-                        isRunning = isRunning,
-                        step = SqlmapGuidedStep.LIST_COLUMNS,
-                        database = selectedDb,
-                        table = table,
-                        isInstalled = isInstalled,
-                    ) && hasTargetUrl
-                    val canPreview = VisualExplorerUiPolicy.canTriggerGuidedStep(
-                        isRunning = isRunning,
-                        step = SqlmapGuidedStep.DUMP_PREVIEW,
-                        database = selectedDb,
-                        table = table,
-                        isInstalled = isInstalled,
-                    ) && hasTargetUrl
-                    OutlinedCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(
-                                if (canColumns) {
-                                    Modifier.clickable {
-                                        onTriggerStep(SqlmapGuidedStep.LIST_COLUMNS, selectedDb, table)
-                                    }
-                                } else {
-                                    Modifier
-                                }
-                            ),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = table,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                ),
-                                fontWeight = FontWeight.Medium,
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                OutlinedButton(
-                                    enabled = canColumns,
-                                    onClick = {
-                                        onTriggerStep(SqlmapGuidedStep.LIST_COLUMNS, selectedDb, table)
-                                    },
-                                ) {
-                                    Text(text = stringResource(R.string.explorer_sqlmap_columns))
-                                }
-                                FilledTonalButton(
-                                    enabled = canPreview,
-                                    onClick = {
-                                        onTriggerStep(SqlmapGuidedStep.DUMP_PREVIEW, selectedDb, table)
-                                    },
-                                ) {
-                                    Text(text = stringResource(R.string.explorer_sqlmap_preview_rows))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            else -> {
-                val columnKey = SqlmapGuidedExplorerParser.tableKey(selectedDb, selectedTable)
-                val columns = state.columnsByTable[columnKey]
-                    ?: state.columnsByTable[selectedTable].orEmpty()
-                val dump = state.dumpTable?.takeIf {
-                    it.table == selectedTable && (it.database == null || it.database == selectedDb)
-                }
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    OutlinedButton(
-                        enabled = VisualExplorerUiPolicy.canTriggerGuidedStep(
-                            isRunning = isRunning,
-                            step = SqlmapGuidedStep.LIST_COLUMNS,
-                            database = selectedDb,
-                            table = selectedTable,
-                            isInstalled = isInstalled,
-                        ) && hasTargetUrl,
-                        onClick = {
-                            onTriggerStep(SqlmapGuidedStep.LIST_COLUMNS, selectedDb, selectedTable)
-                        },
-                    ) {
-                        Text(text = stringResource(R.string.explorer_sqlmap_columns))
-                    }
-                    FilledTonalButton(
-                        enabled = VisualExplorerUiPolicy.canTriggerGuidedStep(
-                            isRunning = isRunning,
-                            step = SqlmapGuidedStep.DUMP_PREVIEW,
-                            database = selectedDb,
-                            table = selectedTable,
-                            isInstalled = isInstalled,
-                        ) && hasTargetUrl,
-                        onClick = {
-                            onTriggerStep(SqlmapGuidedStep.DUMP_PREVIEW, selectedDb, selectedTable)
-                        },
-                    ) {
-                        Text(text = stringResource(R.string.explorer_sqlmap_preview_rows))
-                    }
-                }
-
-                if (columns.isNotEmpty()) {
-                    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.explorer_sqlmap_columns),
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            HorizontalDivider()
-                            for (column in columns) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 2.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = column.name,
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            fontFamily = FontFamily.Monospace,
-                                        ),
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        text = column.type,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = FontFamily.Monospace,
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (dump != null && dump.headers.isNotEmpty()) {
-                    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.explorer_sqlmap_preview_title),
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    for (header in dump.headers) {
-                                        Text(
-                                            text = header,
-                                            style = MaterialTheme.typography.labelMedium.copy(
-                                                fontFamily = FontFamily.Monospace,
-                                            ),
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.widthIn(min = 80.dp),
-                                        )
-                                    }
-                                }
-                                HorizontalDivider()
-                                for (row in dump.rows) {
-                                    Row(
-                                        modifier = Modifier.padding(vertical = 3.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        dump.headers.indices.forEach { colIdx ->
-                                            Text(
-                                                text = row.getOrNull(colIdx).orEmpty(),
-                                                style = MaterialTheme.typography.bodySmall.copy(
-                                                    fontFamily = FontFamily.Monospace,
-                                                ),
-                                                modifier = Modifier.widthIn(min = 80.dp),
-                                            )
-                                        }
-                                    }
-                                    HorizontalDivider()
-                                }
-                            }
-                            if (dump.truncated) {
-                                Text(
-                                    text = stringResource(R.string.explorer_sqlmap_preview_truncated),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.tertiary,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (columns.isEmpty() && dump == null) {
-                    ExplorerEmptyStateCard(
-                        message = stringResource(R.string.explorer_sqlmap_empty_table_detail),
-                        onViewRawOutput = onViewRawOutput,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExplorerBadge(
-    text: String,
-    containerColor: androidx.compose.ui.graphics.Color,
-    contentColor: androidx.compose.ui.graphics.Color,
-    monospace: Boolean = false,
-) {
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = containerColor,
-        contentColor = contentColor,
-    ) {
-        Text(
-            text = text,
-            style = if (monospace) {
-                MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace)
-            } else {
-                MaterialTheme.typography.labelSmall
-            },
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-        )
     }
 }
 
@@ -1353,10 +647,8 @@ fun LazyListScope.searchSploitExplorerItems(
                 }
             }
             if (result.truncated) {
-                Text(
+                ExplorerTruncationNotice(
                     text = stringResource(R.string.explorer_searchsploit_truncated, result.entries.size),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.tertiary,
                 )
             }
         }
@@ -1412,18 +704,12 @@ fun LazyListScope.nmapPortsExplorerItems(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (summary.truncated) {
-                    Text(
+                    ExplorerTruncationNotice(
                         text = stringResource(R.string.explorer_nmap_truncated),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.tertiary,
                     )
                 }
                 if (!summary.parseError.isNullOrBlank()) {
-                    Text(
-                        text = summary.parseError,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                    ExplorerErrorText(message = summary.parseError)
                 }
             }
         }
@@ -1535,47 +821,31 @@ fun LazyListScope.sqlmapGuidedExplorerItems(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (selectedDb != null) {
-                    TextButton(
-                        onClick = {
-                            if (selectedTable != null) {
-                                onNavigateTables(selectedDb)
-                            } else {
-                                onNavigateDatabases()
-                            }
-                        },
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = stringResource(R.string.action_back),
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(text = stringResource(R.string.action_back))
+            ExplorerBreadcrumbHeader(
+                title = buildString {
+                    append(stringResource(R.string.explorer_sqlmap_databases))
+                    if (selectedDb != null) {
+                        append(" › ")
+                        append(selectedDb)
                     }
-                }
-                Text(
-                    text = buildString {
-                        append(stringResource(R.string.explorer_sqlmap_databases))
-                        if (selectedDb != null) {
-                            append(" › ")
-                            append(selectedDb)
-                        }
+                    if (selectedTable != null) {
+                        append(" › ")
+                        append(selectedTable)
+                    }
+                },
+                backLabel = if (selectedDb != null) stringResource(R.string.action_back) else null,
+                onBack = if (selectedDb != null) {
+                    {
                         if (selectedTable != null) {
-                            append(" › ")
-                            append(selectedTable)
+                            onNavigateTables(selectedDb)
+                        } else {
+                            onNavigateDatabases()
                         }
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.align(Alignment.CenterVertically),
-                )
-            }
+                    }
+                } else {
+                    null
+                },
+            )
             if (isRunning) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 if (!state.activeDisplayCommand.isNullOrBlank()) {
@@ -1874,10 +1144,8 @@ private fun SqlmapDumpTableCard(dump: SqlmapDumpTable) {
                 }
             }
             if (dump.truncated) {
-                Text(
+                ExplorerTruncationNotice(
                     text = stringResource(R.string.explorer_sqlmap_preview_truncated),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.tertiary,
                 )
             }
         }

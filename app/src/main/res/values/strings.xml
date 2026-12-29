@@ -186,7 +186,6 @@
     <string name="form_saved_wordlists_title">Saved Wordlists</string>
     <string name="form_saved_wordlists_empty">No saved wordlists yet. Tap Pick File or install CTF Mini Wordlists from Store.</string>
     <string name="form_wordlist_custom_badge">Custom</string>
-    <string name="form_wordlist_bundled_badge">Bundled</string>
     <string name="form_wordlist_selected_badge">Selected</string>
     <string name="form_wordlist_pack_count">%1$d files</string>
     <string name="form_wordlist_pack_count_single">1 file</string>
