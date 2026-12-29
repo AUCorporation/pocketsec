@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -132,7 +133,7 @@ object Radare2ExplorerUiPolicy {
  * Pure Material 3 Visual Binary Explorer for `radare2` (`ExplorerMode.BINARY_JSON`).
  * Rendered as a flat `Column` to remain safe inside the outer `LazyColumn`.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun Radare2BinaryExplorerView(
     state: Radare2ExplorerState,

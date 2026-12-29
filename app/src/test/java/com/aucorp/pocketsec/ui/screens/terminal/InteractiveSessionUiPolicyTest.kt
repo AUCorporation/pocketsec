@@ -351,6 +351,17 @@ class InteractiveSessionUiPolicyTest {
             InteractiveQuickCommandsPolicy.resolveClick(templateCmd, isRunning = false, isEchoDisabled = false),
         )
 
+        // Manual secret-mask Lock toggle (effectiveMasked == true) also disables Quick chips.
+        val manuallyMasked = InteractiveSessionUiPolicy.isSecretInputMasked(
+            isEchoDisabled = false,
+            manualMaskEnabled = true,
+        )
+        assertFalse(InteractiveQuickCommandsPolicy.areQuickChipsEnabled(isRunning = true, isEchoDisabled = manuallyMasked))
+        assertEquals(
+            InteractiveQuickCommandsPolicy.ClickAction.Ignored,
+            InteractiveQuickCommandsPolicy.resolveClick(autoCmd, isRunning = true, isEchoDisabled = manuallyMasked),
+        )
+
         // autoSend == true dispatches Send directly.
         assertEquals(
             InteractiveQuickCommandsPolicy.ClickAction.Send("afl"),

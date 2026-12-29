@@ -981,6 +981,13 @@ fun ToolDetailScreen(
             enableNmapSidecar = false,
             isSameConnection = { (formState.values["file_path"] as? String).orEmpty().trim() == capturedPath },
             onFinished = { finalLines ->
+                val isStillCurrent = isInstalled &&
+                    !interactiveDecision.useInteractivePty &&
+                    radare2ExplorerState.targetBinaryPath == capturedPath &&
+                    radare2ExplorerState.selectedFunction == fn
+                if (!isStillCurrent) {
+                    return@launchStandardProcess
+                }
                 val parsed = Radare2JsonParser.parseDisassemblyFromLogLines(
                     lines = finalLines,
                     functionName = fn.name,
@@ -2336,7 +2343,13 @@ fun ToolDetailScreen(
                                             onLoadTab = { tab -> triggerRadare2Inspector(tab) },
                                             onSelectFunction = { fn -> triggerRadare2Disassembly(fn) },
                                             onCloseDisassembly = {
+                                                if (radare2ExplorerState.isBusy) {
+                                                    runningJob?.cancel()
+                                                    runningJob = null
+                                                }
                                                 radare2ExplorerState = radare2ExplorerState.copy(
+                                                    isBusy = false,
+                                                    activeOperation = null,
                                                     selectedFunction = null,
                                                     disassembly = null,
                                                 )

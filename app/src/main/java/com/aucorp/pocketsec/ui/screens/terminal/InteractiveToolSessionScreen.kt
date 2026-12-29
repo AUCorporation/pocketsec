@@ -307,7 +307,7 @@ fun InteractiveToolSessionScreen(
     var inputValue by remember { mutableStateOf(TextFieldValue("")) }
     var manualMaskEnabled by remember { mutableStateOf(false) }
     var showTerminateDialog by remember { mutableStateOf(false) }
-    var quickDrawerExpanded by remember { mutableStateOf(false) }
+    var quickDrawerExpanded by remember(quickCommands) { mutableStateOf(false) }
 
     val effectiveMasked = InteractiveSessionUiPolicy.isSecretInputMasked(
         isEchoDisabled = state.isEchoDisabled,
@@ -605,7 +605,7 @@ fun InteractiveToolSessionScreen(
 
             val hasQuickCommands = InteractiveQuickCommandsPolicy.shouldShowQuickToggle(quickCommands)
             if (hasQuickCommands && quickDrawerExpanded) {
-                if (state.isEchoDisabled) {
+                if (effectiveMasked) {
                     Text(
                         text = stringResource(R.string.interactive_quick_disabled_secret),
                         style = MaterialTheme.typography.labelSmall,
@@ -614,7 +614,7 @@ fun InteractiveToolSessionScreen(
                 }
                 val chipsEnabled = InteractiveQuickCommandsPolicy.areQuickChipsEnabled(
                     isRunning = state.isRunning,
-                    isEchoDisabled = state.isEchoDisabled,
+                    isEchoDisabled = effectiveMasked,
                 )
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -632,7 +632,7 @@ fun InteractiveToolSessionScreen(
                                     val action = InteractiveQuickCommandsPolicy.resolveClick(
                                         command = cmd,
                                         isRunning = state.isRunning,
-                                        isEchoDisabled = state.isEchoDisabled,
+                                        isEchoDisabled = effectiveMasked,
                                     )
                                 ) {
                                     is InteractiveQuickCommandsPolicy.ClickAction.Send -> {

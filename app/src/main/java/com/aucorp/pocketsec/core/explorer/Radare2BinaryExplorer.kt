@@ -287,6 +287,8 @@ object Radare2ExplorerCommandBuilder {
  */
 object Radare2JsonParser {
 
+    private const val MAX_CANDIDATE_ATTEMPTS: Int = 64
+
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = false
@@ -487,33 +489,49 @@ object Radare2JsonParser {
     }
 
     /**
-     * Extracts the first valid top-level JSON array (`[...]`) from noisy `r2` stdout while
-     * accurately tracking JSON string quotes and backslash escapes so brackets inside string
-     * values or log prefixes like `[x] Analyze...` never corrupt extraction.
+     * Extracts the first valid non-empty top-level JSON array (`[...]`) from noisy `r2` stdout
+     * (falling back to an empty `[]` only if no non-empty JSON array follows), while accurately
+     * tracking JSON string quotes and backslash escapes so brackets inside string values or log
+     * prefixes like `[x] Analyze...` / `WARN: relocs []` never corrupt extraction.
+     *
+     * Caps candidate scan attempts to [MAX_CANDIDATE_ATTEMPTS] and aborts immediately when no
+     * closing `]` remains, preventing worst-case `O(n^2)` scans on hostile unclosed `[{` input.
      */
     internal fun extractTopLevelJsonArray(rawOutput: String): JsonArray? {
         val cleaned = AnsiSanitizer.strip(rawOutput)
-        val len = cleaned.length
-        var searchIdx = 0
+        val lastClosingBracket = cleaned.lastIndexOf(']')
+        if (lastClosingBracket < 0) return null
 
-        while (searchIdx < len) {
+        var searchIdx = 0
+        var emptyFallback: JsonArray? = null
+        var candidateAttempts = 0
+
+        while (searchIdx < lastClosingBracket && candidateAttempts < MAX_CANDIDATE_ATTEMPTS) {
             val start = cleaned.indexOf('[', searchIdx)
-            if (start < 0) return null
+            if (start < 0 || start >= lastClosingBracket) break
 
             var nextNonWs = start + 1
-            while (nextNonWs < len && cleaned[nextNonWs].isWhitespace()) {
+            while (nextNonWs <= lastClosingBracket && cleaned[nextNonWs].isWhitespace()) {
                 nextNonWs += 1
             }
-            if (nextNonWs >= len) return null
+            if (nextNonWs > lastClosingBracket) break
 
             val firstInner = cleaned[nextNonWs]
             // radare2 JSON commands emit either empty `[]` or array of objects `[{...}]`.
-            if (firstInner != '{' && firstInner != ']') {
+            if (firstInner == ']') {
+                if (emptyFallback == null) {
+                    emptyFallback = JsonArray(emptyList())
+                }
+                searchIdx = nextNonWs + 1
+                continue
+            }
+            if (firstInner != '{') {
                 searchIdx = start + 1
                 continue
             }
 
-            val end = findMatchingArrayEnd(cleaned, start)
+            candidateAttempts += 1
+            val end = findMatchingArrayEnd(cleaned, start, lastClosingBracket)
             if (end < 0) {
                 searchIdx = start + 1
                 continue
@@ -522,11 +540,18 @@ object Radare2JsonParser {
             val slice = cleaned.substring(start, end + 1)
             val parsed = runCatching { json.parseToJsonElement(slice) as? JsonArray }.getOrNull()
             if (parsed != null) {
-                return parsed
+                if (parsed.isNotEmpty()) {
+                    return parsed
+                }
+                if (emptyFallback == null) {
+                    emptyFallback = parsed
+                }
+                searchIdx = end + 1
+                continue
             }
             searchIdx = start + 1
         }
-        return null
+        return emptyFallback
     }
 
     private fun parseBoundedJsonArray(rawOutput: String): Pair<JsonArray?, String?> {
@@ -545,13 +570,12 @@ object Radare2JsonParser {
         return array to null
     }
 
-    private fun findMatchingArrayEnd(text: String, start: Int): Int {
+    private fun findMatchingArrayEnd(text: String, start: Int, lastClosingBracket: Int): Int {
         var depth = 0
         var inString = false
         var escaped = false
-        val len = text.length
 
-        for (i in start until len) {
+        for (i in start..lastClosingBracket) {
             val ch = text[i]
             if (inString) {
                 if (escaped) {

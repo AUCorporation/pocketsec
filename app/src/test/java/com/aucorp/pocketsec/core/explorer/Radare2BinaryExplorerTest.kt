@@ -205,6 +205,36 @@ class Radare2BinaryExplorerTest {
     }
 
     @Test
+    fun parseSkipsDiagnosticEmptyBracketsBeforeRealJsonArray(): Unit {
+        val raw = """
+            WARN: relocs []
+            INFO: extra empty [ ]
+            [{"name":".text","size":4096,"vsize":4096,"perm":"-r-x","paddr":4096,"vaddr":4198400}]
+        """.trimIndent()
+
+        val result = Radare2JsonParser.parseSections(raw)
+        assertNull(result.parseError)
+        assertFalse(result.truncated)
+        assertEquals(1, result.entries.size)
+        assertEquals(".text", result.entries[0].name)
+        assertEquals(4198400L, result.entries[0].vaddr)
+        assertEquals("0x401000", result.entries[0].vaddrHex)
+    }
+
+    @Test
+    fun parseBoundsWorstCaseUnclosedBracketBurstWithoutHanging(): Unit {
+        val unclosedNoClosing = "[{".repeat(30_000)
+        val resultNoClosing = Radare2JsonParser.parseSections(unclosedNoClosing)
+        assertTrue(resultNoClosing.entries.isEmpty())
+        assertNotNull(resultNoClosing.parseError)
+
+        val unclosedWithTrailingClose = "[{".repeat(30_000) + "]"
+        val resultTrailingClose = Radare2JsonParser.parseSections(unclosedWithTrailingClose)
+        assertTrue(resultTrailingClose.entries.isEmpty())
+        assertNotNull(resultTrailingClose.parseError)
+    }
+
+    @Test
     fun parseDisassemblyEnforcesLineAndCharCapsAndStripsAnsiAndControlChars(): Unit {
         val longLine = "0x00401000  " + "nop; ".repeat(80)
         val rawLines = buildList {
