@@ -97,6 +97,8 @@ RES_XML_START_ELEMENT_TYPE = 0x0102
 RES_XML_RESOURCE_MAP_TYPE = 0x0180
 AXML_UTF8_FLAG = 1 << 8
 AXML_TYPE_STRING = 0x03
+AXML_TYPE_FIRST_INT = 0x10
+AXML_TYPE_LAST_INT = 0x1F
 ANDROID_ATTR_NAME_RES_ID = 0x01010003
 ANDROID_ATTR_PROTECTION_LEVEL_RES_ID = 0x01010009
 PROTECTION_LEVEL_SIGNATURE = 2
@@ -263,7 +265,8 @@ def parse_binary_manifest_permissions(
                 elif a_name == "package":
                     attr_package_val = str_val
                 elif a_res_id == ANDROID_ATTR_PROTECTION_LEVEL_RES_ID or a_name == "protectionLevel":
-                    attr_prot_level = a_data
+                    if AXML_TYPE_FIRST_INT <= a_type <= AXML_TYPE_LAST_INT:
+                        attr_prot_level = a_data
 
             if tag_name == "manifest" and attr_package_val:
                 package_name = attr_package_val
@@ -272,9 +275,9 @@ def parse_binary_manifest_permissions(
                     errors.append(f"{apk_name}: <uses-permission> missing android:name attribute")
                 else:
                     uses_permissions.append(attr_name_val)
-            elif tag_name == "uses-permission-sdk-23":
+            elif tag_name in ("uses-permission-sdk-23", "uses-permission-sdk-m"):
                 if not attr_name_val:
-                    errors.append(f"{apk_name}: <uses-permission-sdk-23> missing android:name attribute")
+                    errors.append(f"{apk_name}: <{tag_name}> missing android:name attribute")
                 else:
                     uses_permissions_sdk23.append(attr_name_val)
             elif tag_name == "permission" and attr_name_val:
@@ -307,7 +310,7 @@ def _dump_permissions_via_aapt2(
     uses_p: set[str] = set()
     uses_p23: set[str] = set()
     for line in proc.stdout.splitlines():
-        m23 = re.match(r"^\s*uses-permission-sdk-23:\s*name='([^']+)'", line)
+        m23 = re.match(r"^\s*uses-permission-sdk-(?:23|m):\s*name='([^']+)'", line)
         if m23:
             uses_p23.add(m23.group(1))
             continue
@@ -377,13 +380,14 @@ def verify_merged_manifest_permissions(
             f"{disallowed}{extra_note}. Allowed set: {sorted(ALLOWED_MANIFEST_PERMISSIONS)}"
         )
 
-    # Ensure any package-internal androidx.core receiver permission remains signature-level.
+    # Ensure any package-internal androidx.core receiver permission is explicitly declared
+    # with signature protectionLevel (omitted protectionLevel defaults to 'normal' in Android).
     for internal_perm in sorted(all_requested & ALLOWED_INTERNAL_MANIFEST_PERMISSIONS):
         prot = parsed.defined_protection_levels.get(internal_perm)
-        if prot is not None and (prot & 0x0F) != PROTECTION_LEVEL_SIGNATURE:
+        if prot is None or (prot & 0x0F) != PROTECTION_LEVEL_SIGNATURE:
             errors.append(
-                f"{apk_name}: internal permission '{internal_perm}' has non-signature "
-                f"protectionLevel={prot} (expected signature={PROTECTION_LEVEL_SIGNATURE})"
+                f"{apk_name}: internal permission '{internal_perm}' must be declared with "
+                f"signature protectionLevel={PROTECTION_LEVEL_SIGNATURE} (got {prot})"
             )
 
     method_label = "AXML + aapt2 cross-checked" if cross_checked else "pure-Python AXML"

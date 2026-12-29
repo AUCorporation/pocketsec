@@ -339,7 +339,6 @@ class AppContainer(appContext: Context) {
         appScope.launch {
             try {
                 runtimeOperationMutex.withLock {
-                    val startGen = logsAndStorageCoordinator.currentGeneration()
                     val ready = alpineBootstrapManager.isBootstrapped()
                     _isRootfsReady.value = ready
                     if (ready && _bootstrapState.value is BootstrapState.Idle) {
@@ -348,6 +347,7 @@ class AppContainer(appContext: Context) {
                     }
                     val manifestsById = loadManifestsById()
                     modulePackageManager.reconcileInstalledModules(manifestsById)
+                    val startGen = logsAndStorageCoordinator.markDirty()
                     val installed = installedModulesStore.getAll()
                     _installedModuleIds.value = installed.keys
                     installedSnapshotLoaded = true
