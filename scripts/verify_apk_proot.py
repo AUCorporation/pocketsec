@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify PocketSec APK W^X packaging, ELF integrity, 16 KB alignment, DT_NEEDED, JNI/R8 parity, SHA-256 parity, and license assets."""
+"""Verify PocketSec APK W^X packaging, merged manifest permissions, ELF integrity, 16 KB alignment, DT_NEEDED, JNI/R8 parity, SHA-256 parity, and license assets."""
 
 from __future__ import annotations
 
@@ -78,6 +78,29 @@ ELF_MAGIC = b"\x7fELF"
 DEX_MAGIC_PREFIX = b"dex\n"
 MIN_ELF_BYTES = 4096
 
+# Compiled APK merged-manifest permission allowlist policy
+EXPECTED_APPLICATION_ID = "com.aucorp.pocketsec"
+REQUIRED_MANIFEST_PERMISSIONS = frozenset({"android.permission.INTERNET"})
+# Signature-level package-internal permission auto-injected by androidx.core for
+# non-exported dynamic broadcast receiver isolation (protectionLevel="signature" == 2).
+ALLOWED_INTERNAL_MANIFEST_PERMISSIONS = frozenset(
+    {f"{EXPECTED_APPLICATION_ID}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}
+)
+ALLOWED_MANIFEST_PERMISSIONS = (
+    REQUIRED_MANIFEST_PERMISSIONS | ALLOWED_INTERNAL_MANIFEST_PERMISSIONS
+)
+
+# Android Binary XML (AXML) constants
+RES_STRING_POOL_TYPE = 0x0001
+RES_XML_TYPE = 0x0003
+RES_XML_START_ELEMENT_TYPE = 0x0102
+RES_XML_RESOURCE_MAP_TYPE = 0x0180
+AXML_UTF8_FLAG = 1 << 8
+AXML_TYPE_STRING = 0x03
+ANDROID_ATTR_NAME_RES_ID = 0x01010003
+ANDROID_ATTR_PROTECTION_LEVEL_RES_ID = 0x01010009
+PROTECTION_LEVEL_SIGNATURE = 2
+
 PT_LOAD = 1
 PT_DYNAMIC = 2
 SHT_DYNAMIC = 6
@@ -95,6 +118,282 @@ class ElfMetadata:
     pt_load_aligns: list[int]
     dt_needed: list[str]
     exported_global_symbols: set[str]
+
+
+@dataclass
+class ManifestPermissions:
+    package_name: str | None
+    uses_permissions: list[str]
+    uses_permissions_sdk23: list[str]
+    defined_protection_levels: dict[str, int | None]
+
+
+def _parse_axml_string_pool(data: bytes, chunk_off: int, chunk_size: int) -> list[str]:
+    if chunk_size < 28 or chunk_off + chunk_size > len(data):
+        raise ValueError("Truncated AXML string pool header")
+    string_count, _style_count, flags, strings_start, _styles_start = struct.unpack_from(
+        "<IIIII", data, chunk_off + 8
+    )
+    is_utf8 = bool(flags & AXML_UTF8_FLAG)
+    offsets_base = chunk_off + 28
+    strings_base = chunk_off + strings_start
+    chunk_end = chunk_off + chunk_size
+    if offsets_base + string_count * 4 > chunk_end or strings_base > chunk_end:
+        raise ValueError("Out-of-bounds AXML string pool offsets")
+
+    result: list[str] = []
+    for idx in range(string_count):
+        (rel_off,) = struct.unpack_from("<I", data, offsets_base + idx * 4)
+        pos = strings_base + rel_off
+        if pos >= chunk_end:
+            raise ValueError(f"Out-of-bounds AXML string offset at index {idx}")
+        if is_utf8:
+            # Skip UTF-16 character length (1 or 2 bytes)
+            first = data[pos]
+            pos += 2 if (first & 0x80) else 1
+            if pos >= chunk_end:
+                raise ValueError(f"Truncated UTF-8 AXML string length at index {idx}")
+            b = data[pos]
+            if b & 0x80:
+                if pos + 1 >= chunk_end:
+                    raise ValueError(f"Truncated 2-byte UTF-8 AXML length at index {idx}")
+                byte_len = ((b & 0x7F) << 8) | data[pos + 1]
+                pos += 2
+            else:
+                byte_len = b
+                pos += 1
+            if pos + byte_len > chunk_end:
+                raise ValueError(f"Truncated UTF-8 AXML string payload at index {idx}")
+            result.append(data[pos : pos + byte_len].decode("utf-8", errors="replace"))
+        else:
+            if pos + 2 > chunk_end:
+                raise ValueError(f"Truncated UTF-16 AXML string length at index {idx}")
+            u16_len = struct.unpack_from("<H", data, pos)[0]
+            if u16_len & 0x8000:
+                if pos + 4 > chunk_end:
+                    raise ValueError(f"Truncated 4-byte UTF-16 AXML length at index {idx}")
+                u16_len = ((u16_len & 0x7FFF) << 16) | struct.unpack_from("<H", data, pos + 2)[0]
+                pos += 4
+            else:
+                pos += 2
+            byte_len = u16_len * 2
+            if pos + byte_len > chunk_end:
+                raise ValueError(f"Truncated UTF-16 AXML string payload at index {idx}")
+            result.append(data[pos : pos + byte_len].decode("utf-16le", errors="replace"))
+    return result
+
+
+def parse_binary_manifest_permissions(
+    manifest_bytes: bytes,
+    apk_name: str,
+    errors: list[str],
+) -> ManifestPermissions | None:
+    if len(manifest_bytes) < 8:
+        errors.append(f"{apk_name}: AndroidManifest.xml is truncated ({len(manifest_bytes)} bytes)")
+        return None
+    chunk_type, header_size, total_size = struct.unpack_from("<HHI", manifest_bytes, 0)
+    if chunk_type != RES_XML_TYPE or header_size < 8 or total_size > len(manifest_bytes):
+        errors.append(
+            f"{apk_name}: AndroidManifest.xml is not valid Android Binary XML "
+            f"(type={chunk_type:#x}, hdr={header_size}, total={total_size}, actual={len(manifest_bytes)})"
+        )
+        return None
+
+    strings: list[str] = []
+    resource_ids: list[int] = []
+    package_name: str | None = None
+    uses_permissions: list[str] = []
+    uses_permissions_sdk23: list[str] = []
+    defined_protection_levels: dict[str, int | None] = {}
+
+    pos = header_size
+    while pos + 8 <= total_size:
+        ctype, chdr, csize = struct.unpack_from("<HHI", manifest_bytes, pos)
+        if csize < 8 or pos + csize > total_size:
+            errors.append(
+                f"{apk_name}: malformed AXML chunk at offset {pos} (type={ctype:#x}, size={csize})"
+            )
+            return None
+
+        if ctype == RES_STRING_POOL_TYPE:
+            try:
+                strings = _parse_axml_string_pool(manifest_bytes, pos, csize)
+            except ValueError as exc:
+                errors.append(f"{apk_name}: failed parsing AndroidManifest.xml string pool: {exc}")
+                return None
+        elif ctype == RES_XML_RESOURCE_MAP_TYPE:
+            count = (csize - chdr) // 4
+            if chdr >= 8 and pos + chdr + count * 4 <= pos + csize:
+                resource_ids = list(struct.unpack_from(f"<{count}I", manifest_bytes, pos + chdr))
+        elif ctype == RES_XML_START_ELEMENT_TYPE:
+            if csize < 36:
+                errors.append(f"{apk_name}: truncated AXML start-element chunk at offset {pos}")
+                return None
+            _ns_idx, name_idx, attr_start, attr_size, attr_count = struct.unpack_from(
+                "<iiHHH", manifest_bytes, pos + 16
+            )
+            tag_name = strings[name_idx] if 0 <= name_idx < len(strings) else ""
+            attr_base = pos + 16 + attr_start
+            if attr_count > 0 and (attr_size < 20 or attr_base + attr_count * attr_size > pos + csize):
+                errors.append(
+                    f"{apk_name}: out-of-bounds AXML attributes on <{tag_name}> at offset {pos}"
+                )
+                return None
+
+            attr_name_val: str | None = None
+            attr_package_val: str | None = None
+            attr_prot_level: int | None = None
+
+            for a_idx in range(attr_count):
+                a_off = attr_base + a_idx * attr_size
+                _a_ns, a_name_idx, a_raw_idx, _a_sz, _a_res, a_type, a_data = struct.unpack_from(
+                    "<iiiHBBI", manifest_bytes, a_off
+                )
+                a_name = strings[a_name_idx] if 0 <= a_name_idx < len(strings) else ""
+                a_res_id = resource_ids[a_name_idx] if 0 <= a_name_idx < len(resource_ids) else 0
+
+                str_val: str | None = None
+                if a_type == AXML_TYPE_STRING and 0 <= a_data < len(strings):
+                    str_val = strings[a_data]
+                elif 0 <= a_raw_idx < len(strings):
+                    str_val = strings[a_raw_idx]
+
+                if a_res_id == ANDROID_ATTR_NAME_RES_ID or a_name == "name":
+                    attr_name_val = str_val
+                elif a_name == "package":
+                    attr_package_val = str_val
+                elif a_res_id == ANDROID_ATTR_PROTECTION_LEVEL_RES_ID or a_name == "protectionLevel":
+                    attr_prot_level = a_data
+
+            if tag_name == "manifest" and attr_package_val:
+                package_name = attr_package_val
+            elif tag_name == "uses-permission":
+                if not attr_name_val:
+                    errors.append(f"{apk_name}: <uses-permission> missing android:name attribute")
+                else:
+                    uses_permissions.append(attr_name_val)
+            elif tag_name == "uses-permission-sdk-23":
+                if not attr_name_val:
+                    errors.append(f"{apk_name}: <uses-permission-sdk-23> missing android:name attribute")
+                else:
+                    uses_permissions_sdk23.append(attr_name_val)
+            elif tag_name == "permission" and attr_name_val:
+                defined_protection_levels[attr_name_val] = attr_prot_level
+
+        pos += csize
+
+    return ManifestPermissions(
+        package_name=package_name,
+        uses_permissions=uses_permissions,
+        uses_permissions_sdk23=uses_permissions_sdk23,
+        defined_protection_levels=defined_protection_levels,
+    )
+
+
+def _dump_permissions_via_aapt2(
+    aapt2: str,
+    apk_path: Path,
+    errors: list[str],
+) -> tuple[set[str], set[str]] | None:
+    proc = subprocess.run(
+        [aapt2, "dump", "permissions", str(apk_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        errors.append(f"{apk_path.name}: aapt2 dump permissions failed: {proc.stderr.strip()}")
+        return None
+    uses_p: set[str] = set()
+    uses_p23: set[str] = set()
+    for line in proc.stdout.splitlines():
+        m23 = re.match(r"^\s*uses-permission-sdk-23:\s*name='([^']+)'", line)
+        if m23:
+            uses_p23.add(m23.group(1))
+            continue
+        m = re.match(r"^\s*uses-permission:\s*name='([^']+)'", line)
+        if m:
+            uses_p.add(m.group(1))
+    return uses_p, uses_p23
+
+
+def verify_merged_manifest_permissions(
+    zf: zipfile.ZipFile,
+    apk_path: Path,
+    errors: list[str],
+) -> ManifestPermissions | None:
+    apk_name = apk_path.name
+    if "AndroidManifest.xml" not in zf.namelist():
+        errors.append(f"{apk_name}: missing compiled AndroidManifest.xml")
+        return None
+
+    manifest_bytes = zf.read("AndroidManifest.xml")
+    parsed = parse_binary_manifest_permissions(manifest_bytes, apk_name, errors)
+    if parsed is None:
+        return None
+
+    before_err_count = len(errors)
+    if parsed.package_name != EXPECTED_APPLICATION_ID:
+        errors.append(
+            f"{apk_name}: unexpected manifest package '{parsed.package_name}' "
+            f"(expected '{EXPECTED_APPLICATION_ID}')"
+        )
+
+    axml_uses = set(parsed.uses_permissions)
+    axml_uses23 = set(parsed.uses_permissions_sdk23)
+    cross_checked = False
+
+    aapt2 = find_aapt2()
+    if aapt2:
+        aapt2_res = _dump_permissions_via_aapt2(aapt2, apk_path, errors)
+        if aapt2_res is not None:
+            aapt2_uses, aapt2_uses23 = aapt2_res
+            cross_checked = True
+            if aapt2_uses != axml_uses or aapt2_uses23 != axml_uses23:
+                errors.append(
+                    f"{apk_name}: permission parser mismatch between AXML "
+                    f"(uses={sorted(axml_uses)}, sdk23={sorted(axml_uses23)}) and aapt2 "
+                    f"(uses={sorted(aapt2_uses)}, sdk23={sorted(aapt2_uses23)})"
+                )
+
+    all_requested = axml_uses | axml_uses23
+
+    missing_required = sorted(REQUIRED_MANIFEST_PERMISSIONS - axml_uses)
+    if missing_required:
+        errors.append(
+            f"{apk_name}: compiled AndroidManifest.xml missing required permission(s): {missing_required}"
+        )
+
+    disallowed = sorted(all_requested - ALLOWED_MANIFEST_PERMISSIONS)
+    if disallowed:
+        system_leaks = [p for p in disallowed if p.startswith("android.permission.")]
+        extra_note = (
+            f" (FORBIDDEN Android system permission leak(s): {system_leaks})"
+            if system_leaks
+            else ""
+        )
+        errors.append(
+            f"{apk_name}: compiled AndroidManifest.xml declares disallowed merged permission(s): "
+            f"{disallowed}{extra_note}. Allowed set: {sorted(ALLOWED_MANIFEST_PERMISSIONS)}"
+        )
+
+    # Ensure any package-internal androidx.core receiver permission remains signature-level.
+    for internal_perm in sorted(all_requested & ALLOWED_INTERNAL_MANIFEST_PERMISSIONS):
+        prot = parsed.defined_protection_levels.get(internal_perm)
+        if prot is not None and (prot & 0x0F) != PROTECTION_LEVEL_SIGNATURE:
+            errors.append(
+                f"{apk_name}: internal permission '{internal_perm}' has non-signature "
+                f"protectionLevel={prot} (expected signature={PROTECTION_LEVEL_SIGNATURE})"
+            )
+
+    method_label = "AXML + aapt2 cross-checked" if cross_checked else "pure-Python AXML"
+    status_verb = "Verified" if len(errors) == before_err_count else "Extracted"
+    print(
+        f"{status_verb} merged manifest permissions in {apk_name} ({method_label}; "
+        f"package={parsed.package_name}): uses-permission={sorted(axml_uses)}, "
+        f"uses-permission-sdk-23={sorted(axml_uses23)}."
+    )
+    return parsed
 
 
 def find_aapt2() -> str | None:
@@ -634,6 +933,9 @@ def verify_apk(apk_path: Path, jni_libs_dir: Path = DEFAULT_JNI_LIBS_DIR) -> int
             errors=errors,
         )
 
+        # Verify compiled merged AndroidManifest.xml permission allowlist (zero system permission leaks).
+        verify_merged_manifest_permissions(zf, apk_path, errors)
+
         # Verify offline license notices and full verbatim texts survive packaging / R8 shrinking.
         for license_asset in REQUIRED_LICENSE_ASSETS:
             lic_info = entries.get(license_asset)
@@ -655,7 +957,7 @@ def verify_apk(apk_path: Path, jni_libs_dir: Path = DEFAULT_JNI_LIBS_DIR) -> int
         return 1
 
     print(
-        f"APK proot W^X, ELF/16KB/DT_NEEDED, JNI/R8 parity, SHA-256 parity & license verification PASSED for {apk_path.name} "
+        f"APK proot W^X, merged-manifest permissions, ELF/16KB/DT_NEEDED, JNI/R8 parity, SHA-256 parity & license verification PASSED for {apk_path.name} "
         f"({len(REQUIRED_ABIS)} ABIs x {len(REQUIRED_LIBS_PER_ABI)} required ELF binaries; "
         f"{jni_method_count} NativePtyBridge JNI exports + DEX symbols verified across {len(REQUIRED_ABIS)} ABIs; "
         f"{sha256_verified_count} prebuilt proot/talloc/shmem binaries SHA-256 matched; "
