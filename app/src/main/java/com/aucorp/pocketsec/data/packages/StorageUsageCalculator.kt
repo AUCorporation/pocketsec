@@ -2,6 +2,9 @@ package com.aucorp.pocketsec.data.packages
 
 import com.aucorp.pocketsec.domain.model.InstallSource
 import com.aucorp.pocketsec.domain.model.ToolManifest
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.nio.file.FileVisitResult
@@ -145,8 +148,26 @@ object StorageUsageCalculator {
             installedModulesBytes = installedModulesBytes,
             wordlistsBytes = wordlistsBytes,
             savedLogsBytes = savedLogsBytes,
-            perModuleBytes = perModule,
+            perModuleBytes = perModule.toMap(),
             ephemeralBytes = ephemeralBytes,
+        )
+    }
+
+    /**
+     * Off-main-thread wrapper executing [calculateBreakdown] on [ioDispatcher].
+     */
+    suspend fun calculateBreakdownAsync(
+        rootfsDir: File,
+        logsDir: File,
+        installedModules: List<InstalledModuleRecord>,
+        manifestsById: Map<String, ToolManifest> = emptyMap(),
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): StorageBreakdown = withContext(ioDispatcher) {
+        calculateBreakdown(
+            rootfsDir = rootfsDir,
+            logsDir = logsDir,
+            installedModules = installedModules,
+            manifestsById = manifestsById,
         )
     }
 

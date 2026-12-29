@@ -28,6 +28,7 @@ import java.io.InputStreamReader
 import java.io.OutputStream
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -76,6 +77,7 @@ class TerminalSessionManager(
     private val sessionMutex = Mutex()
     private val historyLock = Any()
     private val dirty = AtomicBoolean(false)
+    private val pendingLines = AtomicInteger(0)
     private val sessionCounter = AtomicLong(0L)
 
     private val commandHistory = ArrayDeque<String>(MAX_HISTORY_SIZE)
@@ -209,6 +211,7 @@ class TerminalSessionManager(
     fun clearOutput() {
         logStore.clear()
         dirty.set(false)
+        pendingLines.set(0)
         _state.update {
             it.copy(
                 lines = emptyList(),
@@ -458,7 +461,7 @@ class TerminalSessionManager(
                         text = text,
                     )
                 )
-                dirty.set(true)
+                markLineDirtyAndMaybeFlush()
             },
             onUpsertProgress = { text ->
                 logStore.upsertTransient(
@@ -468,7 +471,7 @@ class TerminalSessionManager(
                         text = text,
                     )
                 )
-                dirty.set(true)
+                markLineDirtyAndMaybeFlush()
             },
             onFinalizeProgress = {
                 logStore.finalizeTransient(streamType)
@@ -501,8 +504,16 @@ class TerminalSessionManager(
         dirty.set(true)
     }
 
+    private fun markLineDirtyAndMaybeFlush() {
+        dirty.set(true)
+        if (pendingLines.incrementAndGet() >= BURST_FLUSH_LINE_THRESHOLD) {
+            flushSnapshot()
+        }
+    }
+
     private fun flushSnapshot() {
         dirty.set(false)
+        pendingLines.set(0)
         val snapshot = logStore.snapshot()
         val dropped = logStore.totalDropped()
         _state.update {
@@ -534,7 +545,8 @@ class TerminalSessionManager(
     companion object {
         const val SHELL_EXECUTABLE: String = "/bin/sh"
         const val DEFAULT_WORKING_DIRECTORY: String = "/work"
-        const val DEFAULT_FLUSH_INTERVAL_MS: Long = 75L
+        const val DEFAULT_FLUSH_INTERVAL_MS: Long = 33L
+        const val BURST_FLUSH_LINE_THRESHOLD: Int = 64
         const val MAX_HISTORY_SIZE: Int = 100
         const val MAX_COMMAND_LENGTH: Int = 4_096
         private const val READ_CHUNK_SIZE: Int = 4_096

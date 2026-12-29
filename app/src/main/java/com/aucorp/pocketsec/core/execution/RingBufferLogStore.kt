@@ -1,5 +1,6 @@
 package com.aucorp.pocketsec.core.execution
 
+import java.util.Collections
 import java.util.EnumMap
 
 /**
@@ -21,6 +22,8 @@ class RingBufferLogStore(
     private val activeTransientSequenceByStream = EnumMap<StreamType, Long>(StreamType::class.java)
     private var droppedCount: Long = 0L
     private var nextSequenceId: Long = 1L
+    private var currentRevision: Long = 0L
+    private var cachedSnapshot: List<LogLine>? = null
 
     fun append(line: LogLine) {
         synchronized(lock) {
@@ -49,6 +52,8 @@ class RingBufferLogStore(
                 if (entry.sequenceId == existingSeq && entry.stream == line.stream) {
                     val updated = line.copy(sequenceId = existingSeq)
                     buffer[idx] = updated
+                    currentRevision += 1L
+                    cachedSnapshot = null
                     return@synchronized updated
                 }
             }
@@ -68,7 +73,15 @@ class RingBufferLogStore(
     }
 
     fun snapshot(): List<LogLine> = synchronized(lock) {
-        buffer.toList()
+        cachedSnapshot ?: Collections.unmodifiableList(buffer.toList()).also { cachedSnapshot = it }
+    }
+
+    fun isEmpty(): Boolean = synchronized(lock) {
+        buffer.isEmpty()
+    }
+
+    fun revision(): Long = synchronized(lock) {
+        currentRevision
     }
 
     fun size(): Int = synchronized(lock) {
@@ -84,6 +97,8 @@ class RingBufferLogStore(
             buffer.clear()
             activeTransientSequenceByStream.clear()
             droppedCount = 0L
+            currentRevision += 1L
+            cachedSnapshot = null
         }
     }
 
@@ -99,6 +114,8 @@ class RingBufferLogStore(
         }
         val assigned = line.copy(sequenceId = nextSequenceId++)
         buffer.addLast(assigned)
+        currentRevision += 1L
+        cachedSnapshot = null
         return assigned
     }
 

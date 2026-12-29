@@ -28,6 +28,7 @@ import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -101,6 +102,7 @@ class InteractiveToolSessionManager(
     private val sessionMutex = Mutex()
     private val historyLock = Any()
     private val dirty = AtomicBoolean(false)
+    private val pendingLines = AtomicInteger(0)
     private val sessionCounter = AtomicLong(0L)
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -294,6 +296,7 @@ class InteractiveToolSessionManager(
     fun clearOutput() {
         logStore.clear()
         dirty.set(false)
+        pendingLines.set(0)
         _state.update {
             it.copy(
                 lines = emptyList(),
@@ -455,6 +458,7 @@ class InteractiveToolSessionManager(
         logStore.clear()
         clearHistory()
         dirty.set(false)
+        pendingLines.set(0)
         currentToolId = manifest.id
 
         val backend = backendProvider()
@@ -737,8 +741,8 @@ class InteractiveToolSessionManager(
                         text = text,
                     )
                 )
-                dirty.set(true)
                 evaluateOutputReadiness(session, text)
+                markLineDirtyAndMaybeFlush()
             },
             onUpsertProgress = { text ->
                 logStore.upsertTransient(
@@ -748,8 +752,8 @@ class InteractiveToolSessionManager(
                         text = text,
                     )
                 )
-                dirty.set(true)
                 evaluateOutputReadiness(session, text)
+                markLineDirtyAndMaybeFlush()
             },
             onFinalizeProgress = {
                 logStore.finalizeTransient(StreamType.STDOUT)
@@ -973,7 +977,7 @@ class InteractiveToolSessionManager(
             }
 
             else -> {
-                val message = if (logStore.snapshot().isEmpty()) {
+                val message = if (logStore.isEmpty()) {
                     "[PocketSec] Process exited with code $code (no output captured)."
                 } else {
                     "[PocketSec] Process exited with code $code."
@@ -1010,8 +1014,16 @@ class InteractiveToolSessionManager(
         dirty.set(true)
     }
 
+    private fun markLineDirtyAndMaybeFlush() {
+        dirty.set(true)
+        if (pendingLines.incrementAndGet() >= BURST_FLUSH_LINE_THRESHOLD) {
+            flushSnapshot()
+        }
+    }
+
     private fun flushSnapshot() {
         dirty.set(false)
+        pendingLines.set(0)
         val snapshot = logStore.snapshot()
         val dropped = logStore.totalDropped()
         _state.update {
@@ -1023,7 +1035,8 @@ class InteractiveToolSessionManager(
     }
 
     companion object {
-        const val DEFAULT_FLUSH_INTERVAL_MS: Long = 75L
+        const val DEFAULT_FLUSH_INTERVAL_MS: Long = 33L
+        const val BURST_FLUSH_LINE_THRESHOLD: Int = 64
         const val DEFAULT_TERMINATE_GRACE_MS: Long = 500L
         const val DEFAULT_NETCAT_QUIET_READY_DELAY_MS: Long = 500L
         const val MAX_INPUT_LENGTH: Int = 8_192

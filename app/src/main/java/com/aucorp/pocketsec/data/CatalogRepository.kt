@@ -7,8 +7,12 @@ import com.aucorp.pocketsec.domain.model.ModuleLegal
 import com.aucorp.pocketsec.domain.model.ModuleType
 import com.aucorp.pocketsec.domain.model.ToolExecutionMode
 import com.aucorp.pocketsec.domain.model.ToolManifest
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Abstraction over reading UTF-8 text assets so [CatalogRepository] can run in pure JVM tests.
@@ -35,57 +39,126 @@ class CatalogRepository(
     private val assetReader: AssetReader,
     private val json: Json = DefaultJson,
 ) {
+    private val indexLock = Any()
+    private val thirdPartyLicensesLock = Any()
+
+    @Volatile
+    private var cachedIndex: CatalogIndex? = null
+
+    @Volatile
+    private var cachedThirdPartyLicenses: String? = null
+
+    private val manifestCache = ConcurrentHashMap<String, ToolManifest>()
+    private val guideCache = ConcurrentHashMap<String, String>()
+    private val bundledLicenseCache = ConcurrentHashMap<String, String>()
+
     fun loadIndex(): CatalogIndex {
-        val raw = assetReader.readText(CatalogConstants.CATALOG_INDEX_PATH)
-        val index = json.decodeFromString(CatalogIndex.serializer(), raw)
-        require(index.schemaVersion >= 1) {
-            "Catalog index schema_version must be >= 1."
-        }
-        for (entry in index.modules) {
-            validateModuleId(entry.id)
-            require(
-                MANIFEST_PATH_REGEX.matches(entry.manifestPath) &&
-                    !entry.manifestPath.contains("..") &&
-                    !entry.manifestPath.contains('\u0000')
-            ) {
-                "Invalid manifest_path '${entry.manifestPath}' for module '${entry.id}'."
+        cachedIndex?.let { return it }
+        return synchronized(indexLock) {
+            cachedIndex?.let { return it }
+            val raw = assetReader.readText(CatalogConstants.CATALOG_INDEX_PATH)
+            val index = json.decodeFromString(CatalogIndex.serializer(), raw)
+            require(index.schemaVersion >= 1) {
+                "Catalog index schema_version must be >= 1."
             }
+            for (entry in index.modules) {
+                validateModuleId(entry.id)
+                require(
+                    MANIFEST_PATH_REGEX.matches(entry.manifestPath) &&
+                        !entry.manifestPath.contains("..") &&
+                        !entry.manifestPath.contains('\u0000')
+                ) {
+                    "Invalid manifest_path '${entry.manifestPath}' for module '${entry.id}'."
+                }
+            }
+            cachedIndex = index
+            index
         }
-        return index
+    }
+
+    suspend fun loadIndexAsync(
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): CatalogIndex = withContext(ioDispatcher) {
+        loadIndex()
     }
 
     fun loadManifest(moduleId: String): ToolManifest {
         validateModuleId(moduleId)
-        val assetPath = "${CatalogConstants.CATALOG_DIR}$moduleId.json"
-        val raw = assetReader.readText(assetPath)
-        val manifest = json.decodeFromString(ToolManifest.serializer(), raw)
-        require(manifest.id == moduleId) {
-            "Manifest id '${manifest.id}' does not match requested module '$moduleId'."
+        return manifestCache.computeIfAbsent(moduleId) { id ->
+            val assetPath = "${CatalogConstants.CATALOG_DIR}$id.json"
+            val raw = assetReader.readText(assetPath)
+            val manifest = json.decodeFromString(ToolManifest.serializer(), raw)
+            require(manifest.id == id) {
+                "Manifest id '${manifest.id}' does not match requested module '$id'."
+            }
+            validateGuidePath(manifest.guidePath)
+            validateLegal(manifest.id, manifest.legal)
+            validateInteractiveQuickCommands(manifest)
+            manifest
         }
-        validateGuidePath(manifest.guidePath)
-        validateLegal(manifest.id, manifest.legal)
-        validateInteractiveQuickCommands(manifest)
-        return manifest
+    }
+
+    suspend fun loadManifestAsync(
+        moduleId: String,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): ToolManifest = withContext(ioDispatcher) {
+        loadManifest(moduleId)
     }
 
     fun loadAllManifests(): List<ToolManifest> {
         return loadIndex().modules.map { entry -> loadManifest(entry.id) }
     }
 
+    suspend fun loadAllManifestsAsync(
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): List<ToolManifest> = withContext(ioDispatcher) {
+        loadAllManifests()
+    }
+
     fun loadGuide(guidePath: String): String {
         validateGuidePath(guidePath)
-        return assetReader.readText(guidePath)
+        return guideCache.computeIfAbsent(guidePath) { path ->
+            assetReader.readText(path)
+        }
+    }
+
+    suspend fun loadGuideAsync(
+        guidePath: String,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): String = withContext(ioDispatcher) {
+        loadGuide(guidePath)
     }
 
     fun loadThirdPartyLicenses(): String {
-        return assetReader.readText(CatalogConstants.THIRD_PARTY_LICENSES_PATH)
+        cachedThirdPartyLicenses?.let { return it }
+        return synchronized(thirdPartyLicensesLock) {
+            cachedThirdPartyLicenses?.let { return it }
+            val text = assetReader.readText(CatalogConstants.THIRD_PARTY_LICENSES_PATH)
+            cachedThirdPartyLicenses = text
+            text
+        }
+    }
+
+    suspend fun loadThirdPartyLicensesAsync(
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): String = withContext(ioDispatcher) {
+        loadThirdPartyLicenses()
     }
 
     fun loadBundledLicenseText(fileName: String): String {
         require(fileName in CatalogConstants.BUNDLED_LICENSE_FILES) {
             "Unsupported or disallowed bundled license file '$fileName'."
         }
-        return assetReader.readText("${CatalogConstants.LICENSES_DIR}$fileName")
+        return bundledLicenseCache.computeIfAbsent(fileName) { name ->
+            assetReader.readText("${CatalogConstants.LICENSES_DIR}$name")
+        }
+    }
+
+    suspend fun loadBundledLicenseTextAsync(
+        fileName: String,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): String = withContext(ioDispatcher) {
+        loadBundledLicenseText(fileName)
     }
 
     companion object {

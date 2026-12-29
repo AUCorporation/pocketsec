@@ -1,5 +1,8 @@
 package com.aucorp.pocketsec.core.execution
 
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -35,6 +38,7 @@ data class LogPreviewResult(
     val lineCount: Int,
     val byteSize: Long,
     val truncated: Boolean,
+    val lines: List<String> = emptyList(),
 )
 
 /**
@@ -67,6 +71,15 @@ class OutputArchiver(
         return archiveLines("${safeToolId}_$timestampMs", lines, LogArchiveFormat.TXT)
     }
 
+    suspend fun exportTxtAsync(
+        toolId: String,
+        lines: List<LogLine>,
+        timestampMs: Long = System.currentTimeMillis(),
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): File = withContext(ioDispatcher) {
+        exportTxt(toolId = toolId, lines = lines, timestampMs = timestampMs)
+    }
+
     fun exportXml(
         toolId: String,
         lines: List<LogLine>,
@@ -74,6 +87,15 @@ class OutputArchiver(
     ): File {
         val safeToolId = validateToolId(toolId)
         return archiveLines("${safeToolId}_$timestampMs", lines, LogArchiveFormat.XML)
+    }
+
+    suspend fun exportXmlAsync(
+        toolId: String,
+        lines: List<LogLine>,
+        timestampMs: Long = System.currentTimeMillis(),
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): File = withContext(ioDispatcher) {
+        exportXml(toolId = toolId, lines = lines, timestampMs = timestampMs)
     }
 
     fun archiveRawText(
@@ -138,6 +160,12 @@ class OutputArchiver(
             .sortedByDescending { it.lastModifiedMs }
     }
 
+    suspend fun listArchivesAsync(
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): List<SavedLogInfo> = withContext(ioDispatcher) {
+        listArchiveDetails()
+    }
+
     /**
      * Streams a bounded preview of [fileName] enforcing both [maxBytes] and [maxLines] so huge
      * scan archives cannot cause OOM on low-RAM Android devices.
@@ -154,9 +182,21 @@ class OutputArchiver(
         val totalByteSize = Files.size(target.toPath())
         val initialCapacity = minOf(totalByteSize, maxBytes.toLong()).toInt().coerceAtLeast(0)
         val contentBuilder = StringBuilder(initialCapacity)
+        val previewLines = ArrayList<String>(minOf(maxLines, 256))
+        val lineBuilder = StringBuilder(128)
         var lineCount = 0
         var accumulatedBytes = 0
         var truncated = false
+
+        fun flushLineBuilder() {
+            val end = if (lineBuilder.isNotEmpty() && lineBuilder[lineBuilder.length - 1] == '\r') {
+                lineBuilder.length - 1
+            } else {
+                lineBuilder.length
+            }
+            previewLines.add(lineBuilder.substring(0, end))
+            lineBuilder.setLength(0)
+        }
 
         InputStreamReader(target.inputStream(), Charsets.UTF_8).use { reader ->
             val chunk = CharArray(PREVIEW_READ_CHUNK_SIZE)
@@ -178,6 +218,7 @@ class OutputArchiver(
                         currentLineHasChars = false
                         contentBuilder.append(ch)
                         accumulatedBytes += charBytes
+                        flushLineBuilder()
                         if (lineCount >= maxLines) {
                             // Check whether more content exists beyond maxLines.
                             val hasRemainingInChunk = i + 1 < read
@@ -190,6 +231,7 @@ class OutputArchiver(
                     } else {
                         currentLineHasChars = true
                         contentBuilder.append(ch)
+                        lineBuilder.append(ch)
                         accumulatedBytes += charBytes
                     }
                 }
@@ -197,6 +239,7 @@ class OutputArchiver(
 
             if (currentLineHasChars && lineCount < maxLines) {
                 lineCount += 1
+                flushLineBuilder()
             }
         }
 
@@ -206,6 +249,20 @@ class OutputArchiver(
             lineCount = lineCount,
             byteSize = totalByteSize,
             truncated = truncated,
+            lines = previewLines.toList(),
+        )
+    }
+
+    suspend fun readArchivePreviewAsync(
+        fileName: String,
+        maxBytes: Int = DEFAULT_PREVIEW_MAX_BYTES,
+        maxLines: Int = DEFAULT_PREVIEW_MAX_LINES,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): LogPreviewResult = withContext(ioDispatcher) {
+        readArchivePreview(
+            fileName = fileName,
+            maxBytes = maxBytes,
+            maxLines = maxLines,
         )
     }
 
@@ -259,6 +316,13 @@ class OutputArchiver(
         return Files.deleteIfExists(targetPath)
     }
 
+    suspend fun deleteArchiveAsync(
+        fileName: String,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): Boolean = withContext(ioDispatcher) {
+        deleteArchive(fileName)
+    }
+
     /**
      * Safely deletes all regular `.txt` and `.xml` archives inside [logsDir], skipping symlinks.
      */
@@ -281,6 +345,12 @@ class OutputArchiver(
             }
         }
         return deleted
+    }
+
+    suspend fun clearAllArchivesAsync(
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): Int = withContext(ioDispatcher) {
+        clearAllArchives()
     }
 
     private fun resolveSafeArchiveFile(baseName: String, format: LogArchiveFormat): File {

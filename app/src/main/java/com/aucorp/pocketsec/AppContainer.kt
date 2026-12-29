@@ -223,8 +223,16 @@ class AppContainer(appContext: Context) {
 
     /**
      * Defense-in-depth runtime installation check for standard, guided, and interactive runs.
+     *
+     * Uses the IO-refreshed in-memory snapshot once loaded so main-thread button click guards
+     * never perform synchronous disk I/O or JSON parsing.
      */
-    fun isModuleInstalled(moduleId: String): Boolean = modulePackageManager.isInstalled(moduleId)
+    fun isModuleInstalled(moduleId: String): Boolean {
+        if (installedSnapshotLoaded) {
+            return moduleId in _installedModuleIds.value
+        }
+        return modulePackageManager.isInstalled(moduleId)
+    }
 
     private val _bootstrapState = MutableStateFlow<BootstrapState>(BootstrapState.Idle)
     val bootstrapState: StateFlow<BootstrapState> = _bootstrapState.asStateFlow()
@@ -255,6 +263,9 @@ class AppContainer(appContext: Context) {
     @Volatile
     private var cachedManifestsById: Map<String, ToolManifest>? = null
 
+    @Volatile
+    private var installedSnapshotLoaded: Boolean = false
+
     val alpineRuntimeCoordinator: AlpineRuntimeCoordinator = AlpineRuntimeCoordinator(
         alpineBootstrapManager = alpineBootstrapManager,
         modulePackageManager = modulePackageManager,
@@ -268,7 +279,11 @@ class AppContainer(appContext: Context) {
         },
         onStateChanged = {
             _isRootfsReady.value = alpineBootstrapManager.isBootstrapped()
-            _installedModuleIds.value = runCatching { installedModulesStore.getAll().keys }.getOrDefault(emptySet())
+            val refreshed = runCatching { installedModulesStore.getAll().keys }.getOrNull()
+            if (refreshed != null) {
+                _installedModuleIds.value = refreshed
+                installedSnapshotLoaded = true
+            }
             runCatching { workspaceFileRepository.refreshWordlists() }
             refreshLogsAndStorageSnapshotLocked()
         },
@@ -318,8 +333,9 @@ class AppContainer(appContext: Context) {
                     modulePackageManager.reconcileInstalledModules(manifestsById)
                     val installed = installedModulesStore.getAll()
                     _installedModuleIds.value = installed.keys
-                    _savedLogs.value = outputArchiver.listArchiveDetails()
-                    _storageBreakdown.value = StorageUsageCalculator.calculateBreakdown(
+                    installedSnapshotLoaded = true
+                    _savedLogs.value = outputArchiver.listArchivesAsync()
+                    _storageBreakdown.value = StorageUsageCalculator.calculateBreakdownAsync(
                         rootfsDir = rootfsDir,
                         logsDir = logsDir,
                         installedModules = installed.values.toList(),
@@ -342,8 +358,8 @@ class AppContainer(appContext: Context) {
             try {
                 val installed = installedModulesStore.getAll().values.toList()
                 val manifestsById = loadManifestsById()
-                _savedLogs.value = outputArchiver.listArchiveDetails()
-                _storageBreakdown.value = StorageUsageCalculator.calculateBreakdown(
+                _savedLogs.value = outputArchiver.listArchivesAsync()
+                _storageBreakdown.value = StorageUsageCalculator.calculateBreakdownAsync(
                     rootfsDir = rootfsDir,
                     logsDir = logsDir,
                     installedModules = installed,
@@ -420,6 +436,7 @@ class AppContainer(appContext: Context) {
                         installedModulesStore.clear()
                         _isRootfsReady.value = false
                         _installedModuleIds.value = emptySet()
+                        installedSnapshotLoaded = true
                         _bootstrapState.value = BootstrapState.Idle
                         workspaceFileRepository.refreshWordlists()
                         refreshLogsAndStorageSnapshotLocked()
@@ -550,6 +567,7 @@ class AppContainer(appContext: Context) {
                 runtimeOperationMutex.withLock {
                     modulePackageManager.install(manifest)
                     _installedModuleIds.value = installedModulesStore.getAll().keys
+                    installedSnapshotLoaded = true
                     workspaceFileRepository.refreshWordlists()
                     refreshLogsAndStorageSnapshotLocked()
                     _operationMessages.tryEmit(
@@ -593,6 +611,7 @@ class AppContainer(appContext: Context) {
                         installedManifestsById = loadManifestsById(),
                     )
                     _installedModuleIds.value = installedModulesStore.getAll().keys
+                    installedSnapshotLoaded = true
                     workspaceFileRepository.refreshWordlists()
                     refreshLogsAndStorageSnapshotLocked()
                     _operationMessages.tryEmit(
