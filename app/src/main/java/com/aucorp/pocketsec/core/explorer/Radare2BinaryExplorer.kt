@@ -8,6 +8,9 @@ import com.aucorp.pocketsec.domain.model.InputFormat
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.validator.InputValidator
 import com.aucorp.pocketsec.domain.validator.ValidationResult
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -297,11 +300,32 @@ object Radare2JsonParser {
     fun parseSectionsFromLogLines(lines: List<LogLine>): Radare2SectionsResult =
         parseSections(lines.asSequence().filter { it.stream == StreamType.STDOUT }.joinToString("\n") { it.text })
 
+    suspend fun parseSectionsFromLogLinesAsync(
+        lines: List<LogLine>,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ): Radare2SectionsResult = withContext(dispatcher) {
+        parseSectionsFromLogLines(lines)
+    }
+
     fun parseStringsFromLogLines(lines: List<LogLine>): Radare2StringsResult =
         parseStrings(lines.asSequence().filter { it.stream == StreamType.STDOUT }.joinToString("\n") { it.text })
 
+    suspend fun parseStringsFromLogLinesAsync(
+        lines: List<LogLine>,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ): Radare2StringsResult = withContext(dispatcher) {
+        parseStringsFromLogLines(lines)
+    }
+
     fun parseFunctionsFromLogLines(lines: List<LogLine>): Radare2FunctionsResult =
         parseFunctions(lines.asSequence().filter { it.stream == StreamType.STDOUT }.joinToString("\n") { it.text })
+
+    suspend fun parseFunctionsFromLogLinesAsync(
+        lines: List<LogLine>,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ): Radare2FunctionsResult = withContext(dispatcher) {
+        parseFunctionsFromLogLines(lines)
+    }
 
     fun parseDisassemblyFromLogLines(
         lines: List<LogLine>,
@@ -312,6 +336,19 @@ object Radare2JsonParser {
         functionName = functionName,
         offsetHex = offsetHex,
     )
+
+    suspend fun parseDisassemblyFromLogLinesAsync(
+        lines: List<LogLine>,
+        functionName: String,
+        offsetHex: String,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ): Radare2DisassemblyResult = withContext(dispatcher) {
+        parseDisassemblyFromLogLines(
+            lines = lines,
+            functionName = functionName,
+            offsetHex = offsetHex,
+        )
+    }
 
     fun parseSections(rawOutput: String): Radare2SectionsResult {
         val (array, error) = parseBoundedJsonArray(rawOutput)
@@ -347,7 +384,7 @@ object Radare2JsonParser {
         }
 
         return Radare2SectionsResult(
-            entries = entries,
+            entries = entries.toList(),
             truncated = truncated,
             parseError = null,
         )
@@ -391,7 +428,7 @@ object Radare2JsonParser {
         }
 
         return Radare2StringsResult(
-            entries = entries,
+            entries = entries.toList(),
             truncated = truncated,
             parseError = null,
         )
@@ -430,7 +467,7 @@ object Radare2JsonParser {
         }
 
         return Radare2FunctionsResult(
-            entries = entries,
+            entries = entries.toList(),
             truncated = truncated,
             parseError = null,
         )
@@ -483,7 +520,7 @@ object Radare2JsonParser {
         return Radare2DisassemblyResult(
             functionName = safeFuncName,
             offsetHex = safeOffsetHex,
-            lines = collected,
+            lines = collected.toList(),
             truncated = truncated,
         )
     }

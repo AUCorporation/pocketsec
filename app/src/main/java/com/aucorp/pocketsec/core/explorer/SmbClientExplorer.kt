@@ -5,6 +5,9 @@ import com.aucorp.pocketsec.core.execution.StreamType
 import com.aucorp.pocketsec.domain.model.InputFormat
 import com.aucorp.pocketsec.domain.validator.InputValidator
 import com.aucorp.pocketsec.domain.validator.ValidationResult
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -141,8 +144,11 @@ class SmbDownloadSidecar private constructor(
         private const val FILE_PREFIX: String = "pocketsec-smb-dl-"
         private const val FILE_SUFFIX: String = ".tmp"
 
-        internal val VALID_GUEST_TEMP_PATH_REGEX =
+        private val VALID_GUEST_TEMP_PATH_REGEX =
             Regex("""^/tmp/pocketsec-smb-dl-[a-fA-F0-9-]+\.tmp$""")
+
+        internal fun isValidGuestTempPath(path: String): Boolean =
+            VALID_GUEST_TEMP_PATH_REGEX.matches(path)
 
         fun prepare(rootfsDir: File): SmbDownloadSidecar {
             val tmpDir = ConfinedTmpSidecarHelper.prepareTmpDir(rootfsDir, "SMB download sidecar")
@@ -178,7 +184,7 @@ object SmbClientActionBuilder {
         args.add("//$safeHost")
         appendPortIfPresent(args, port)
         appendAuthFlags(args, noPass = noPass, user = user, authSidecar = authSidecar, defaultNoPass = true)
-        return args
+        return args.toList()
     }
 
     fun buildListDirectoryCommand(
@@ -208,7 +214,7 @@ object SmbClientActionBuilder {
         appendAuthFlags(args, noPass = noPass, user = user, authSidecar = authSidecar, defaultNoPass = true)
         args.add("-c")
         args.add(smbCmd)
-        return args
+        return args.toList()
     }
 
     fun buildDownloadCommand(
@@ -226,7 +232,7 @@ object SmbClientActionBuilder {
         val safeShare = SmbPathValidator.validateShareName(share)
         val safeSegments = pathSegments.map { SmbPathValidator.validatePathSegment(it) }
         val safeFile = SmbPathValidator.validatePathSegment(fileName)
-        require(SmbDownloadSidecar.VALID_GUEST_TEMP_PATH_REGEX.matches(guestTempDestPath)) {
+        require(SmbDownloadSidecar.isValidGuestTempPath(guestTempDestPath)) {
             "Download destination path must be a confined /tmp/pocketsec-smb-dl-<uuid>.tmp path."
         }
 
@@ -244,7 +250,7 @@ object SmbClientActionBuilder {
         appendAuthFlags(args, noPass = noPass, user = user, authSidecar = authSidecar, defaultNoPass = true)
         args.add("-c")
         args.add(smbCmd)
-        return args
+        return args.toList()
     }
 
     fun buildInteractiveConnectCommand(
@@ -263,7 +269,7 @@ object SmbClientActionBuilder {
         args.add("//$safeHost/$safeShare")
         appendPortIfPresent(args, port)
         appendAuthFlags(args, noPass = noPass, user = user, authSidecar = authSidecar, defaultNoPass = false)
-        return args
+        return args.toList()
     }
 
     fun formatDisplayCommand(
@@ -361,8 +367,22 @@ object SmbClientParser {
     fun parseSharesFromLogLines(lines: List<LogLine>): List<RemoteShareEntry> =
         parseShares(lines.asSequence().filter { it.stream == StreamType.STDOUT }.map { it.text }.toList())
 
+    suspend fun parseSharesFromLogLinesAsync(
+        lines: List<LogLine>,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ): List<RemoteShareEntry> = withContext(dispatcher) {
+        parseSharesFromLogLines(lines)
+    }
+
     fun parseDirectoryListingFromLogLines(lines: List<LogLine>): SmbDirectoryListingResult =
         parseDirectoryListing(lines.asSequence().filter { it.stream == StreamType.STDOUT }.map { it.text }.toList())
+
+    suspend fun parseDirectoryListingFromLogLinesAsync(
+        lines: List<LogLine>,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ): SmbDirectoryListingResult = withContext(dispatcher) {
+        parseDirectoryListingFromLogLines(lines)
+    }
 
     fun parseShares(lines: List<String>): List<RemoteShareEntry> {
         if (lines.isEmpty()) return emptyList()
@@ -415,7 +435,7 @@ object SmbClientParser {
                 )
             )
         }
-        return shares
+        return shares.toList()
     }
 
     fun parseDirectoryListing(lines: List<String>): SmbDirectoryListingResult {
@@ -455,7 +475,7 @@ object SmbClientParser {
         }
 
         return SmbDirectoryListingResult(
-            entries = entries,
+            entries = entries.toList(),
             truncated = truncated,
         )
     }

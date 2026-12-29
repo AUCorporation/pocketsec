@@ -2,6 +2,9 @@ package com.aucorp.pocketsec.core.explorer
 
 import com.aucorp.pocketsec.core.execution.LogLine
 import com.aucorp.pocketsec.core.execution.StreamType
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Structured Exploit-DB entry parsed from `pocketsec-searchsploit` output.
@@ -71,6 +74,13 @@ object SearchSploitExplorerParser {
             .map { it.text }
             .toList()
         return parse(stdoutTexts)
+    }
+
+    suspend fun parseLogLinesAsync(
+        lines: List<LogLine>,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ): SearchSploitExplorerResult = withContext(dispatcher) {
+        parseLogLines(lines)
     }
 
     fun parse(lines: List<String>): SearchSploitExplorerResult {
@@ -203,7 +213,7 @@ object SearchSploitExplorerParser {
         }
 
         return SearchSploitExplorerResult(
-            entries = entries,
+            entries = entries.toList(),
             totalReported = totalReported,
             truncated = truncated,
         )

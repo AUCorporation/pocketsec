@@ -5,6 +5,9 @@ import com.aucorp.pocketsec.core.execution.LogLine
 import com.aucorp.pocketsec.core.execution.StreamType
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
 import com.aucorp.pocketsec.domain.model.ToolManifest
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Strict SQL identifier validator and backtick quoter for MariaDB/MySQL explorer queries.
@@ -161,11 +164,32 @@ object MariaDbBatchParser {
     fun parseDatabasesFromLogLines(lines: List<LogLine>): List<String> =
         parseDatabases(lines.asSequence().filter { it.stream == StreamType.STDOUT }.map { it.text }.toList())
 
+    suspend fun parseDatabasesFromLogLinesAsync(
+        lines: List<LogLine>,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ): List<String> = withContext(dispatcher) {
+        parseDatabasesFromLogLines(lines)
+    }
+
     fun parseTablesFromLogLines(lines: List<LogLine>): List<String> =
         parseTables(lines.asSequence().filter { it.stream == StreamType.STDOUT }.map { it.text }.toList())
 
+    suspend fun parseTablesFromLogLinesAsync(
+        lines: List<LogLine>,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ): List<String> = withContext(dispatcher) {
+        parseTablesFromLogLines(lines)
+    }
+
     fun parseColumnsFromLogLines(lines: List<LogLine>): List<DbColumnInfo> =
         parseColumns(lines.asSequence().filter { it.stream == StreamType.STDOUT }.map { it.text }.toList())
+
+    suspend fun parseColumnsFromLogLinesAsync(
+        lines: List<LogLine>,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ): List<DbColumnInfo> = withContext(dispatcher) {
+        parseColumnsFromLogLines(lines)
+    }
 
     fun parsePreviewFromLogLines(
         lines: List<LogLine>,
@@ -176,6 +200,15 @@ object MariaDbBatchParser {
         database = database,
         table = table,
     )
+
+    suspend fun parsePreviewFromLogLinesAsync(
+        lines: List<LogLine>,
+        database: String?,
+        table: String,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ): DbTablePreview = withContext(dispatcher) {
+        parsePreviewFromLogLines(lines = lines, database = database, table = table)
+    }
 
     fun parseDatabases(lines: List<String>): List<String> {
         val nonBlank = lines.filter { it.isNotBlank() }
@@ -254,7 +287,7 @@ object MariaDbBatchParser {
                 )
             )
         }
-        return result
+        return result.toList()
     }
 
     fun parsePreview(
@@ -303,14 +336,14 @@ object MariaDbBatchParser {
                 if (cut) truncated = true
                 row.add(bounded)
             }
-            rows.add(row)
+            rows.add(row.toList())
         }
 
         return DbTablePreview(
             database = database,
             table = table,
-            headers = headers,
-            rows = rows,
+            headers = headers.toList(),
+            rows = rows.toList(),
             truncated = truncated,
         )
     }

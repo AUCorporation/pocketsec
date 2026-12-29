@@ -3,6 +3,10 @@ package com.aucorp.pocketsec.core.explorer
 import com.aucorp.pocketsec.domain.model.InputFormat
 import com.aucorp.pocketsec.domain.validator.InputValidator
 import com.aucorp.pocketsec.domain.validator.ValidationResult
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.xml.sax.Attributes
 import org.xml.sax.InputSource
 import org.xml.sax.SAXException
@@ -73,43 +77,72 @@ object NmapXmlParser {
     private val BARE_NMAPRUN_DOCTYPE_REGEX = Regex("""<!DOCTYPE\s+nmaprun\s*>""", RegexOption.IGNORE_CASE)
     private val FORBIDDEN_DTD_REGEX = Regex("""<!(?:DOCTYPE|ENTITY)\b""", RegexOption.IGNORE_CASE)
 
-    fun parseFile(file: File): NmapScanSummary {
+    internal sealed interface FileReadOutcome {
+        class Bytes(val bytes: ByteArray) : FileReadOutcome
+        class Error(val summary: NmapScanSummary) : FileReadOutcome
+    }
+
+    internal fun readValidatedFileBytes(file: File): FileReadOutcome {
         val path = file.toPath()
         if (Files.isSymbolicLink(path)) {
-            return NmapScanSummary(
-                hosts = emptyList(),
-                parseError = "Refusing to parse symbolic link as Nmap XML.",
+            return FileReadOutcome.Error(
+                NmapScanSummary(
+                    hosts = emptyList(),
+                    parseError = "Refusing to parse symbolic link as Nmap XML.",
+                )
             )
         }
         if (!file.isFile || !file.canRead()) {
-            return NmapScanSummary(
-                hosts = emptyList(),
-                parseError = "Nmap XML output file is missing or unreadable.",
+            return FileReadOutcome.Error(
+                NmapScanSummary(
+                    hosts = emptyList(),
+                    parseError = "Nmap XML output file is missing or unreadable.",
+                )
             )
         }
         if (file.length() > MAX_XML_BYTES.toLong()) {
-            return NmapScanSummary(
-                hosts = emptyList(),
-                parseError = "Nmap XML output exceeds maximum safe size (${MAX_XML_BYTES / (1024 * 1024)} MiB).",
+            return FileReadOutcome.Error(
+                NmapScanSummary(
+                    hosts = emptyList(),
+                    parseError = "Nmap XML output exceeds maximum safe size (${MAX_XML_BYTES / (1024 * 1024)} MiB).",
+                )
             )
         }
         val bytes = try {
             file.inputStream().use { readBoundedBytes(it, MAX_XML_BYTES) }
         } catch (e: IOException) {
-            return NmapScanSummary(
-                hosts = emptyList(),
-                parseError = e.message ?: "Failed to read Nmap XML file.",
+            return FileReadOutcome.Error(
+                NmapScanSummary(
+                    hosts = emptyList(),
+                    parseError = e.message ?: "Failed to read Nmap XML file.",
+                )
             )
-        } ?: return NmapScanSummary(
-            hosts = emptyList(),
-            parseError = "Nmap XML output exceeds maximum safe size (${MAX_XML_BYTES / (1024 * 1024)} MiB).",
+        } ?: return FileReadOutcome.Error(
+            NmapScanSummary(
+                hosts = emptyList(),
+                parseError = "Nmap XML output exceeds maximum safe size (${MAX_XML_BYTES / (1024 * 1024)} MiB).",
+            )
         )
-        return parseBytes(bytes)
+        return FileReadOutcome.Bytes(bytes)
+    }
+
+    fun parseFile(file: File): NmapScanSummary {
+        return when (val outcome = readValidatedFileBytes(file)) {
+            is FileReadOutcome.Error -> outcome.summary
+            is FileReadOutcome.Bytes -> parseBytes(outcome.bytes)
+        }
     }
 
     fun parse(xml: String): NmapScanSummary {
         val bytes = xml.toByteArray(Charsets.UTF_8)
         return parseBytes(bytes)
+    }
+
+    suspend fun parseBytesAsync(
+        bytes: ByteArray,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ): NmapScanSummary = withContext(dispatcher) {
+        parseBytes(bytes)
     }
 
     fun parseBytes(bytes: ByteArray): NmapScanSummary {
@@ -152,7 +185,7 @@ object NmapXmlParser {
             input.encoding = Charsets.UTF_8.name()
             parser.parse(input, handler)
             NmapScanSummary(
-                hosts = handler.hosts,
+                hosts = handler.hosts.toList(),
                 truncated = handler.truncated,
                 parseError = null,
             )
@@ -344,7 +377,7 @@ object NmapXmlParser {
                                 address = hostAddress,
                                 hostname = hostName,
                                 status = hostStatus.ifBlank { "unknown" },
-                                ports = hostPorts,
+                                ports = hostPorts.toList(),
                             )
                         )
                     }
@@ -385,6 +418,36 @@ class NmapXmlSidecar private constructor(
             }
         } finally {
             cleanup()
+        }
+    }
+
+    /**
+     * Reads bounded XML bytes on [ioDispatcher], guarantees temp-file deletion under
+     * `NonCancellable + ioDispatcher`, and executes XXE-hardened SAX parsing on [parseDispatcher].
+     */
+    suspend fun parseAndCleanupAsync(
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        parseDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ): NmapScanSummary? {
+        val file = hostXmlFile ?: return null
+        val readOutcome = try {
+            withContext(ioDispatcher) {
+                if (!Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    null
+                } else {
+                    NmapXmlParser.readValidatedFileBytes(file)
+                }
+            }
+        } finally {
+            withContext(NonCancellable + ioDispatcher) {
+                cleanup()
+            }
+        } ?: return null
+
+        return when (readOutcome) {
+            is NmapXmlParser.FileReadOutcome.Error -> readOutcome.summary
+            is NmapXmlParser.FileReadOutcome.Bytes ->
+                NmapXmlParser.parseBytesAsync(readOutcome.bytes, dispatcher = parseDispatcher)
         }
     }
 
@@ -489,6 +552,7 @@ object PortHandoffPlanner {
     private val HTTP_PORTS: Set<Int> = setOf(80, 443, 8080, 8443, 8000, 8008, 8888)
     private val TLS_PORTS: Set<Int> = setOf(443, 8443, 465, 993, 995, 636, 587)
     private val NON_WEB_TLS_PORTS: Set<Int> = setOf(465, 993, 995, 636, 587)
+    private val SMB_PORTS: Set<Int> = setOf(445, 139)
     private val WHITESPACE_REGEX = Regex("\\s+")
 
     fun planHandoffs(
@@ -586,7 +650,7 @@ object PortHandoffPlanner {
 
         // 2c. SMB / NetBIOS handoff
         if (!isUdp && (
-                port.port in setOf(445, 139) ||
+                port.port in SMB_PORTS ||
                     "microsoft-ds" in serviceLower ||
                     "smb" in serviceLower ||
                     "netbios-ssn" in serviceLower
@@ -615,7 +679,7 @@ object PortHandoffPlanner {
             targets = targets,
             toolId = "netcat",
             label = "Connect with Netcat",
-            prefillValues = ncValues,
+            prefillValues = ncValues.toMap(),
         )
 
         // 4. SearchSploit handoff when a service product banner was identified
@@ -631,7 +695,7 @@ object PortHandoffPlanner {
             )
         }
 
-        return targets
+        return targets.toList()
     }
 
     internal fun sanitizeSearchSploitQuery(product: String, version: String): String? {

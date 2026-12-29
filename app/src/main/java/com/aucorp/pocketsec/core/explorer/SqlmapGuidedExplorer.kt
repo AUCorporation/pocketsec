@@ -5,6 +5,9 @@ import com.aucorp.pocketsec.core.execution.LogLine
 import com.aucorp.pocketsec.core.execution.StreamType
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
 import com.aucorp.pocketsec.domain.model.ToolManifest
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Strict validator for SQL database and table identifiers passed to sqlmap (`-D` / `-T`),
@@ -121,6 +124,13 @@ object SqlmapGuidedExplorerParser {
             .map { it.text }
             .toList()
         return parse(stdoutTexts)
+    }
+
+    suspend fun parseLogLinesAsync(
+        lines: List<LogLine>,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ): SqlmapGuidedParseResult = withContext(dispatcher) {
+        parseLogLines(lines)
     }
 
     fun parse(lines: List<String>): SqlmapGuidedParseResult {
@@ -295,7 +305,7 @@ object SqlmapGuidedExplorerParser {
                                     if (wasCut) truncated = true
                                     boundedRow.add(boundedCell)
                                 }
-                                cappedRows.add(boundedRow)
+                                cappedRows.add(boundedRow.toList())
                             } else {
                                 truncated = true
                                 break
@@ -307,8 +317,8 @@ object SqlmapGuidedExplorerParser {
                         latestDumpTable = SqlmapDumpTable(
                             database = activeDb,
                             table = activeTable,
-                            headers = cappedHeaders,
-                            rows = cappedRows,
+                            headers = cappedHeaders.toList(),
+                            rows = cappedRows.toList(),
                             truncated = truncated,
                         )
                     }
