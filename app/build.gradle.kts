@@ -14,7 +14,11 @@ val releaseKeystoreFile: File? = System.getenv("KEYSTORE_PATH")
 
 android {
     namespace = "com.aucorp.pocketsec"
-    compileSdk = 35
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "com.aucorp.pocketsec"
