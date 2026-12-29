@@ -1,11 +1,14 @@
 package com.aucorp.pocketsec.core.execution
 
+import com.aucorp.pocketsec.AppContainer
 import com.aucorp.pocketsec.core.ExecutionConfig
 import com.aucorp.pocketsec.core.ExecutionMode
 import com.aucorp.pocketsec.data.AssetReader
 import com.aucorp.pocketsec.data.CatalogConstants
 import com.aucorp.pocketsec.data.CatalogRepository
 import com.aucorp.pocketsec.data.packages.StorageUsageCalculator
+import com.aucorp.pocketsec.data.settings.AppSettings
+import com.aucorp.pocketsec.data.settings.InMemorySettingsRepository
 import com.aucorp.pocketsec.domain.ModuleCategory
 import com.aucorp.pocketsec.domain.model.InstallSource
 import com.aucorp.pocketsec.domain.model.LegalDistribution
@@ -455,6 +458,48 @@ class StreamCoalescingAndIoPerformanceTest {
                 scope.cancel()
             }
         }
+
+    @Test
+    fun observeExecutionModeChangesCatchesImmediateModeSwitchBeforeSubscription(): Unit = runTest {
+        val pausedDispatcher = StandardTestDispatcher(testScheduler)
+        val pausedScope = CoroutineScope(SupervisorJob() + pausedDispatcher)
+        val observed = ArrayList<ExecutionMode>()
+
+        try {
+            // Case 1: Mode switches immediately AFTER observeExecutionModeChanges() returns
+            // but BEFORE the launched collector runs on pausedDispatcher.
+            val repoWithEarlySwitch = InMemorySettingsRepository(AppSettings(executionMode = ExecutionMode.ROOT))
+            val earlyJob = AppContainer.observeExecutionModeChanges(pausedScope, repoWithEarlySwitch) { mode ->
+                observed.add(mode)
+            }
+            repoWithEarlySwitch.setExecutionMode(ExecutionMode.PROOT)
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(
+                "Mode switch occurring before coroutine subscription must not be dropped",
+                listOf(ExecutionMode.PROOT),
+                observed,
+            )
+            earlyJob.cancel()
+
+            // Case 2: No change before subscription does NOT trigger a spurious initial callback,
+            // while subsequent mode switches do trigger cleanly.
+            val observedNormal = ArrayList<ExecutionMode>()
+            val normalRepo = InMemorySettingsRepository(AppSettings(executionMode = ExecutionMode.PROOT))
+            val normalJob = AppContainer.observeExecutionModeChanges(pausedScope, normalRepo) { mode ->
+                observedNormal.add(mode)
+            }
+            testScheduler.advanceUntilIdle()
+            assertTrue("Unchanged initial state must not invoke onModeChanged", observedNormal.isEmpty())
+
+            normalRepo.setExecutionMode(ExecutionMode.ROOT)
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf(ExecutionMode.ROOT), observedNormal)
+            normalJob.cancel()
+        } finally {
+            pausedScope.cancel()
+        }
+    }
 
     private suspend fun awaitCondition(
         failureMessage: String,

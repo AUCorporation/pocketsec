@@ -48,7 +48,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -695,21 +694,25 @@ class AppContainer(appContext: Context) {
         }
 
         /**
-         * Observes changes to [ExecutionMode] after the initial snapshot and invokes [onModeChanged]
-         * so active root/proot terminal sessions are torn down immediately on mode switch.
+         * Observes changes to [ExecutionMode] relative to the mode captured synchronously at
+         * registration time and invokes [onModeChanged] so active root/proot terminal sessions
+         * are torn down immediately even if a mode switch occurs before coroutine subscription.
          */
         fun observeExecutionModeChanges(
             scope: CoroutineScope,
             settingsRepository: SettingsRepository,
             onModeChanged: suspend (ExecutionMode) -> Unit,
         ): Job {
+            var previousMode = settingsRepository.settings.value.executionMode
             return scope.launch {
                 settingsRepository.settings
                     .map { it.executionMode }
                     .distinctUntilChanged()
-                    .drop(1)
                     .collect { mode ->
-                        onModeChanged(mode)
+                        if (mode != previousMode) {
+                            previousMode = mode
+                            onModeChanged(mode)
+                        }
                     }
             }
         }
