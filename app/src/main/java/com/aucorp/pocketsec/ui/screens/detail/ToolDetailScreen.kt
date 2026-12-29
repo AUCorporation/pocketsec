@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -434,6 +435,10 @@ fun ToolDetailScreen(
     var searchSploitFilterState by remember(manifest.id) { mutableStateOf(SearchSploitFilterState()) }
     var r2SearchQuery by remember(manifest.id, radare2ExplorerState.activeTab, radare2ExplorerState.targetBinaryPath) {
         mutableStateOf("")
+    }
+    val r2DisasmHorizontalScroll = rememberScrollState()
+    LaunchedEffect(radare2ExplorerState.selectedFunction) {
+        r2DisasmHorizontalScroll.scrollTo(0)
     }
     var pendingDownloadEntry by remember(manifest.id) { mutableStateOf<RemoteFileEntry?>(null) }
 
@@ -910,22 +915,42 @@ fun ToolDetailScreen(
             enableNmapSidecar = false,
             isSameConnection = { (formState.values["file_path"] as? String).orEmpty().trim() == capturedPath },
             onFinished = { finalLines ->
-                radare2ExplorerState = when (tab) {
-                    Radare2ExplorerTab.SECTIONS -> radare2ExplorerState.copy(
-                        sections = Radare2JsonParser.parseSectionsFromLogLinesAsync(finalLines),
-                        isBusy = false,
-                        activeOperation = null,
-                    )
-                    Radare2ExplorerTab.STRINGS -> radare2ExplorerState.copy(
-                        strings = Radare2JsonParser.parseStringsFromLogLinesAsync(finalLines),
-                        isBusy = false,
-                        activeOperation = null,
-                    )
-                    Radare2ExplorerTab.FUNCTIONS -> radare2ExplorerState.copy(
-                        functions = Radare2JsonParser.parseFunctionsFromLogLinesAsync(finalLines),
-                        isBusy = false,
-                        activeOperation = null,
-                    )
+                val isStillCurrent = {
+                    isInstalled &&
+                        !interactiveDecision.useInteractivePty &&
+                        radare2ExplorerState.targetBinaryPath == capturedPath
+                }
+                if (!isStillCurrent()) {
+                    return@launchStandardProcess
+                }
+                when (tab) {
+                    Radare2ExplorerTab.SECTIONS -> {
+                        val parsed = Radare2JsonParser.parseSectionsFromLogLinesAsync(finalLines)
+                        if (!isStillCurrent()) return@launchStandardProcess
+                        radare2ExplorerState = radare2ExplorerState.copy(
+                            sections = parsed,
+                            isBusy = false,
+                            activeOperation = null,
+                        )
+                    }
+                    Radare2ExplorerTab.STRINGS -> {
+                        val parsed = Radare2JsonParser.parseStringsFromLogLinesAsync(finalLines)
+                        if (!isStillCurrent()) return@launchStandardProcess
+                        radare2ExplorerState = radare2ExplorerState.copy(
+                            strings = parsed,
+                            isBusy = false,
+                            activeOperation = null,
+                        )
+                    }
+                    Radare2ExplorerTab.FUNCTIONS -> {
+                        val parsed = Radare2JsonParser.parseFunctionsFromLogLinesAsync(finalLines)
+                        if (!isStillCurrent()) return@launchStandardProcess
+                        radare2ExplorerState = radare2ExplorerState.copy(
+                            functions = parsed,
+                            isBusy = false,
+                            activeOperation = null,
+                        )
+                    }
                 }
             },
         )
@@ -987,11 +1012,13 @@ fun ToolDetailScreen(
             enableNmapSidecar = false,
             isSameConnection = { (formState.values["file_path"] as? String).orEmpty().trim() == capturedPath },
             onFinished = { finalLines ->
-                val isStillCurrent = isInstalled &&
-                    !interactiveDecision.useInteractivePty &&
-                    radare2ExplorerState.targetBinaryPath == capturedPath &&
-                    radare2ExplorerState.selectedFunction == fn
-                if (!isStillCurrent) {
+                val isStillCurrent = {
+                    isInstalled &&
+                        !interactiveDecision.useInteractivePty &&
+                        radare2ExplorerState.targetBinaryPath == capturedPath &&
+                        radare2ExplorerState.selectedFunction == fn
+                }
+                if (!isStillCurrent()) {
                     return@launchStandardProcess
                 }
                 val parsed = Radare2JsonParser.parseDisassemblyFromLogLinesAsync(
@@ -999,6 +1026,9 @@ fun ToolDetailScreen(
                     functionName = fn.name,
                     offsetHex = fn.offsetHex,
                 )
+                if (!isStillCurrent()) {
+                    return@launchStandardProcess
+                }
                 if (!linearFallback && Radare2ExplorerUiPolicy.shouldFallbackToLinearDisasm(parsed)) {
                     triggerRadare2Disassembly(fn = fn, linearFallback = true)
                 } else {
@@ -2390,6 +2420,7 @@ fun ToolDetailScreen(
                                         isInteractiveMode = interactiveDecision.useInteractivePty,
                                         isAnyRunActive = runningJob?.isActive == true,
                                         isInstalled = isInstalled,
+                                        disasmHorizontalScrollState = r2DisasmHorizontalScroll,
                                         onSelectTab = { tab ->
                                             radare2ExplorerState = radare2ExplorerState.copy(
                                                 activeTab = tab,

@@ -1,5 +1,6 @@
 package com.aucorp.pocketsec.ui.screens.detail
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -659,6 +660,7 @@ fun LazyListScope.radare2BinaryExplorerItems(
     isInteractiveMode: Boolean,
     isAnyRunActive: Boolean,
     isInstalled: Boolean,
+    disasmHorizontalScrollState: ScrollState,
     onSelectTab: (Radare2ExplorerTab) -> Unit,
     onLoadTab: (Radare2ExplorerTab) -> Unit,
     onSelectFunction: (Radare2FunctionEntry) -> Unit,
@@ -922,7 +924,7 @@ fun LazyListScope.radare2BinaryExplorerItems(
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
+                                .horizontalScroll(disasmHorizontalScrollState),
                             softWrap = false,
                         )
                     }
