@@ -2,8 +2,8 @@ package com.aucorp.pocketsec.ui.screens.system
 
 import android.content.ActivityNotFoundException
 import android.content.ClipData
-import android.content.Context
 import android.content.Intent
+import android.content.res.Resources
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -50,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -111,6 +112,7 @@ fun LogsAndSystemScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
 
     var showRootDialog by remember { mutableStateOf(false) }
@@ -154,21 +156,21 @@ fun LogsAndSystemScreen(
                 throw ce
             } catch (e: ActivityNotFoundException) {
                 snackbarHostState.showSnackbar(
-                    context.getString(
+                    resources.getString(
                         R.string.system_log_share_error,
                         e.message ?: e::class.java.simpleName,
                     )
                 )
             } catch (e: SecurityException) {
                 snackbarHostState.showSnackbar(
-                    context.getString(
+                    resources.getString(
                         R.string.system_log_share_error,
                         e.message ?: e::class.java.simpleName,
                     )
                 )
             } catch (e: Exception) {
                 snackbarHostState.showSnackbar(
-                    context.getString(
+                    resources.getString(
                         R.string.system_log_share_error,
                         e.message ?: e::class.java.simpleName,
                     )
@@ -419,9 +421,6 @@ fun LogsAndSystemScreen(
                 }
                 HorizontalDivider()
                 ListItem(
-                    headlineContent = {
-                        Text(text = stringResource(R.string.system_amoled_title))
-                    },
                     supportingContent = {
                         Text(text = stringResource(R.string.system_amoled_subtitle))
                     },
@@ -431,7 +430,9 @@ fun LogsAndSystemScreen(
                             onCheckedChange = onAmoledChanged,
                         )
                     },
-                )
+                ) {
+                    Text(text = stringResource(R.string.system_amoled_title))
+                }
             }
         }
 
@@ -462,9 +463,6 @@ fun LogsAndSystemScreen(
                 }
                 HorizontalDivider()
                 ListItem(
-                    headlineContent = {
-                        Text(text = stringResource(R.string.system_su_status_title))
-                    },
                     supportingContent = {
                         Text(
                             text = if (deviceProfile.suBinaryPresent) {
@@ -477,7 +475,9 @@ fun LogsAndSystemScreen(
                             }
                         )
                     },
-                )
+                ) {
+                    Text(text = stringResource(R.string.system_su_status_title))
+                }
             }
         }
 
@@ -485,9 +485,6 @@ fun LogsAndSystemScreen(
         item(key = "hardware", contentType = "system_hardware") {
             SectionCard(title = stringResource(R.string.system_section_hardware)) {
                 ListItem(
-                    headlineContent = {
-                        Text(text = stringResource(R.string.system_abi_label))
-                    },
                     supportingContent = {
                         Text(
                             text = deviceProfile.preferredAbi
@@ -495,12 +492,11 @@ fun LogsAndSystemScreen(
                                 ?: stringResource(R.string.system_abi_unknown)
                         )
                     },
-                )
+                ) {
+                    Text(text = stringResource(R.string.system_abi_label))
+                }
                 HorizontalDivider()
                 ListItem(
-                    headlineContent = {
-                        Text(text = stringResource(R.string.system_ram_label))
-                    },
                     supportingContent = {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(text = formatRamGb(totalRamGb))
@@ -529,7 +525,9 @@ fun LogsAndSystemScreen(
                             }
                         }
                     },
-                )
+                ) {
+                    Text(text = stringResource(R.string.system_ram_label))
+                }
             }
         }
 
@@ -580,7 +578,7 @@ fun LogsAndSystemScreen(
                                     ),
                                 )
                                 Text(
-                                    text = formatBytesHuman(context, bytes),
+                                    text = formatBytesHuman(resources, bytes),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -649,9 +647,6 @@ fun LogsAndSystemScreen(
                     if (isRootfsReady || isRuntimeBusy) {
                         HorizontalDivider()
                         ListItem(
-                            headlineContent = {
-                                Text(text = stringResource(R.string.alpine_reinstall_modules_title))
-                            },
                             supportingContent = {
                                 Text(text = stringResource(R.string.alpine_reinstall_modules_subtitle))
                             },
@@ -662,7 +657,9 @@ fun LogsAndSystemScreen(
                                     enabled = !isRuntimeBusy,
                                 )
                             },
-                        )
+                        ) {
+                            Text(text = stringResource(R.string.alpine_reinstall_modules_title))
+                        }
                     }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -752,7 +749,7 @@ fun LogsAndSystemScreen(
                                     throw ce
                                 } catch (e: Exception) {
                                     snackbarHostState.showSnackbar(
-                                        context.getString(
+                                        resources.getString(
                                             R.string.system_log_preview_error,
                                             e.message ?: e::class.java.simpleName,
                                         )
@@ -760,12 +757,9 @@ fun LogsAndSystemScreen(
                                 }
                             }
                         },
-                        headlineContent = {
-                            Text(text = log.toolName)
-                        },
                         supportingContent = {
                             Text(
-                                text = "$formattedDate · ${formatBytesHuman(context, log.sizeBytes)} · ${log.extension.uppercase(Locale.US)}",
+                                text = "$formattedDate · ${formatBytesHuman(resources, log.sizeBytes)} · ${log.extension.uppercase(Locale.US)}",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         },
@@ -785,7 +779,9 @@ fun LogsAndSystemScreen(
                                 }
                             }
                         },
-                    )
+                    ) {
+                        Text(text = log.toolName)
+                    }
                 }
             }
         }
@@ -1157,17 +1153,18 @@ private fun StorageRow(
     label: String,
     bytes: Long,
 ) {
-    val context = LocalContext.current
+    val resources = LocalResources.current
     ListItem(
-        headlineContent = { Text(text = label) },
         trailingContent = {
             Text(
-                text = formatBytesHuman(context, bytes),
+                text = formatBytesHuman(resources, bytes),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         },
-    )
+    ) {
+        Text(text = label)
+    }
 }
 
 @Composable
@@ -1188,13 +1185,13 @@ private fun SectionCard(
     }
 }
 
-private fun formatBytesHuman(context: Context, bytes: Long): String {
+private fun formatBytesHuman(resources: Resources, bytes: Long): String {
     val mb = bytes / (1024.0 * 1024.0)
     return if (mb >= 1.0) {
-        String.format(Locale.US, context.getString(R.string.format_size_mb), mb)
+        String.format(Locale.US, resources.getString(R.string.format_size_mb), mb)
     } else {
         val kb = bytes / 1024.0
-        String.format(Locale.US, context.getString(R.string.format_size_kb), kb)
+        String.format(Locale.US, resources.getString(R.string.format_size_kb), kb)
     }
 }
 

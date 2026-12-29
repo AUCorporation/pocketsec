@@ -35,7 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -74,7 +74,7 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PocketSecAppRoot(container: AppContainer) {
-    val context = LocalContext.current
+    val resources = LocalResources.current
     val settings by container.settingsRepository.settings.collectAsStateWithLifecycle()
     val bootstrapState by container.bootstrapState.collectAsStateWithLifecycle()
     val isRootfsReady by container.isRootfsReady.collectAsStateWithLifecycle()
@@ -149,7 +149,7 @@ fun PocketSecAppRoot(container: AppContainer) {
             throw ce
         } catch (e: Exception) {
             snackbarHostState.showSnackbar(
-                context.getString(
+                resources.getString(
                     R.string.store_operation_failed,
                     e.message ?: e::class.java.simpleName,
                 )
@@ -171,43 +171,43 @@ fun PocketSecAppRoot(container: AppContainer) {
         container.operationMessages.collect { event ->
             val message = when (event.type) {
                 RuntimeOperationEventType.BOOTSTRAP_READY ->
-                    context.getString(R.string.op_bootstrap_ready)
+                    resources.getString(R.string.op_bootstrap_ready)
                 RuntimeOperationEventType.BOOTSTRAP_FAILED ->
-                    context.getString(R.string.op_bootstrap_failed, event.detail.orEmpty())
+                    resources.getString(R.string.op_bootstrap_failed, event.detail.orEmpty())
                 RuntimeOperationEventType.REINSTALL_MODULES_COMPLETED ->
-                    context.getString(R.string.op_reinstall_modules_completed, event.detail.orEmpty())
+                    resources.getString(R.string.op_reinstall_modules_completed, event.detail.orEmpty())
                 RuntimeOperationEventType.REINSTALL_MODULES_PARTIAL_FAILURE ->
-                    context.getString(
+                    resources.getString(
                         R.string.op_reinstall_modules_partial_failure,
                         event.detail.orEmpty(),
                         event.moduleName.orEmpty(),
                     )
                 RuntimeOperationEventType.MODULE_INSTALLED ->
-                    context.getString(R.string.op_module_installed, event.moduleName.orEmpty())
+                    resources.getString(R.string.op_module_installed, event.moduleName.orEmpty())
                 RuntimeOperationEventType.MODULE_UNINSTALLED ->
-                    context.getString(R.string.op_module_uninstalled, event.moduleName.orEmpty())
+                    resources.getString(R.string.op_module_uninstalled, event.moduleName.orEmpty())
                 RuntimeOperationEventType.MODULE_INSTALL_FAILED ->
-                    context.getString(
+                    resources.getString(
                         R.string.op_module_install_failed,
                         event.moduleName.orEmpty(),
                         event.detail.orEmpty(),
                     )
                 RuntimeOperationEventType.MODULE_UNINSTALL_FAILED ->
-                    context.getString(
+                    resources.getString(
                         R.string.op_module_uninstall_failed,
                         event.moduleName.orEmpty(),
                         event.detail.orEmpty(),
                     )
                 RuntimeOperationEventType.ROOT_DOWNGRADED_TO_PROOT ->
-                    context.getString(R.string.op_root_downgraded)
+                    resources.getString(R.string.op_root_downgraded)
                 RuntimeOperationEventType.ALPINE_RESET_DONE ->
-                    context.getString(R.string.op_alpine_reset_done)
+                    resources.getString(R.string.op_alpine_reset_done)
                 RuntimeOperationEventType.ALPINE_RESET_FAILED ->
-                    context.getString(R.string.op_alpine_reset_failed, event.detail.orEmpty())
+                    resources.getString(R.string.op_alpine_reset_failed, event.detail.orEmpty())
                 RuntimeOperationEventType.LOG_DELETED ->
-                    context.getString(R.string.op_log_deleted, event.detail.orEmpty())
+                    resources.getString(R.string.op_log_deleted, event.detail.orEmpty())
                 RuntimeOperationEventType.LOGS_CLEARED ->
-                    context.getString(R.string.op_logs_cleared, event.detail.orEmpty())
+                    resources.getString(R.string.op_logs_cleared, event.detail.orEmpty())
             }
             snackbarHostState.showSnackbar(message)
         }
@@ -216,12 +216,12 @@ fun PocketSecAppRoot(container: AppContainer) {
     fun showRootRequiredSnackbar() {
         scope.launch {
             val actionLabel = if (container.deviceProfile.suBinaryPresent) {
-                context.getString(R.string.action_enable)
+                resources.getString(R.string.action_enable)
             } else {
                 null
             }
             val result = snackbarHostState.showSnackbar(
-                message = context.getString(R.string.form_root_required_snackbar),
+                message = resources.getString(R.string.form_root_required_snackbar),
                 actionLabel = actionLabel,
                 duration = SnackbarDuration.Short,
             )
@@ -243,7 +243,7 @@ fun PocketSecAppRoot(container: AppContainer) {
                 throw ce
             } catch (e: Exception) {
                 snackbarHostState.showSnackbar(
-                    context.getString(
+                    resources.getString(
                         R.string.store_operation_failed,
                         e.message ?: e::class.java.simpleName,
                     )
@@ -263,7 +263,7 @@ fun PocketSecAppRoot(container: AppContainer) {
                 throw ce
             } catch (e: Exception) {
                 snackbarHostState.showSnackbar(
-                    context.getString(
+                    resources.getString(
                         R.string.store_operation_failed,
                         e.message ?: e::class.java.simpleName,
                     )
@@ -401,11 +401,11 @@ fun PocketSecAppRoot(container: AppContainer) {
                                 is HandoffResolution.NotInstalled -> {
                                     scope.launch {
                                         val result = snackbarHostState.showSnackbar(
-                                            message = context.getString(
+                                            message = resources.getString(
                                                 R.string.explorer_handoff_not_installed,
                                                 resolution.displayName,
                                             ),
-                                            actionLabel = context.getString(R.string.tab_store),
+                                            actionLabel = resources.getString(R.string.tab_store),
                                             duration = SnackbarDuration.Short,
                                         )
                                         if (result == SnackbarResult.ActionPerformed) {

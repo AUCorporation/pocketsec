@@ -57,7 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -370,7 +370,7 @@ fun InteractiveToolSessionScreen(
     modifier: Modifier = Modifier,
     quickCommands: List<InteractiveQuickCommand> = emptyList(),
 ) {
-    val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val state by sessionManager.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
@@ -567,13 +567,13 @@ fun InteractiveToolSessionScreen(
                             val saved = sessionManager.saveLog()
                             onLogSaved()
                             snackbarHostState.showSnackbar(
-                                context.getString(R.string.form_log_saved, saved.name)
+                                resources.getString(R.string.form_log_saved, saved.name)
                             )
                         } catch (ce: CancellationException) {
                             throw ce
                         } catch (_: Exception) {
                             snackbarHostState.showSnackbar(
-                                context.getString(R.string.form_log_save_failed)
+                                resources.getString(R.string.form_log_save_failed)
                             )
                         }
                     }

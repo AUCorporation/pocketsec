@@ -70,6 +70,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -207,6 +208,7 @@ fun ToolDetailScreen(
     }
 
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val interactiveState by if (interactiveSessionManager != null) {
         interactiveSessionManager.state.collectAsStateWithLifecycle()
@@ -385,18 +387,18 @@ fun ToolDetailScreen(
                 val formattedSize = if (imported.sizeBytes >= 1024L * 1024L) {
                     String.format(
                         Locale.US,
-                        context.getString(R.string.format_size_mb),
+                        resources.getString(R.string.format_size_mb),
                         imported.sizeBytes / (1024.0 * 1024.0),
                     )
                 } else {
                     String.format(
                         Locale.US,
-                        context.getString(R.string.format_size_kb),
+                        resources.getString(R.string.format_size_kb),
                         imported.sizeBytes / 1024.0,
                     )
                 }
                 snackbarHostState.showSnackbar(
-                    context.getString(
+                    resources.getString(
                         R.string.form_file_imported_snackbar,
                         imported.sanitizedName,
                         formattedSize,
@@ -406,7 +408,7 @@ fun ToolDetailScreen(
                 throw ce
             } catch (e: Exception) {
                 snackbarHostState.showSnackbar(
-                    context.getString(
+                    resources.getString(
                         R.string.form_file_import_failed,
                         e.message ?: e::class.java.simpleName,
                     )
@@ -540,7 +542,7 @@ fun ToolDetailScreen(
         } catch (exception: ModuleNotInstalledException) {
             scope.launch {
                 snackbarHostState.showSnackbar(
-                    exception.message ?: context.getString(R.string.module_not_installed_banner)
+                    exception.message ?: resources.getString(R.string.module_not_installed_banner)
                 )
             }
             return@rememberLauncherForActivityResult
@@ -548,7 +550,7 @@ fun ToolDetailScreen(
 
         if (!isRootfsReady) {
             scope.launch {
-                snackbarHostState.showSnackbar(context.getString(R.string.store_requires_runtime_note))
+                snackbarHostState.showSnackbar(resources.getString(R.string.store_requires_runtime_note))
             }
             return@rememberLauncherForActivityResult
         }
@@ -556,7 +558,7 @@ fun ToolDetailScreen(
         if (!entry.isSafeName) {
             scope.launch {
                 snackbarHostState.showSnackbar(
-                    entry.unsafeReason ?: context.getString(R.string.explorer_files_unsafe_name)
+                    entry.unsafeReason ?: resources.getString(R.string.explorer_files_unsafe_name)
                 )
             }
             return@rememberLauncherForActivityResult
@@ -574,7 +576,7 @@ fun ToolDetailScreen(
         currentJob = scope.launch {
             previousJob?.cancelAndJoin()
             fileExplorerState = fileExplorerState.copy(
-                activeOperation = context.getString(R.string.explorer_files_downloading, entry.name),
+                activeOperation = resources.getString(R.string.explorer_files_downloading, entry.name),
                 lastError = null,
             )
 
@@ -638,13 +640,13 @@ fun ToolDetailScreen(
                     preparedDownload.isWithinSizeLimit()
                 }
                 if (sizeExceeded.get() || !withinLimit) {
-                    val msg = context.getString(R.string.explorer_files_download_too_large)
+                    val msg = resources.getString(R.string.explorer_files_download_too_large)
                     fileExplorerState = fileExplorerState.copy(lastError = msg)
                     snackbarHostState.showSnackbar(msg)
                 } else if (lastExitCode != 0) {
-                    val msg = context.getString(
+                    val msg = resources.getString(
                         R.string.explorer_files_download_failed,
-                        context.getString(R.string.form_exit_code, lastExitCode ?: -1),
+                        resources.getString(R.string.form_exit_code, lastExitCode ?: -1),
                     )
                     fileExplorerState = fileExplorerState.copy(lastError = msg)
                     snackbarHostState.showSnackbar(msg)
@@ -655,24 +657,24 @@ fun ToolDetailScreen(
                         out.use { preparedDownload.copyBoundedToOutputStream(it) }
                     }
                     val sizeText = if (copiedBytes >= 1024L * 1024L) {
-                        String.format(Locale.US, context.getString(R.string.format_size_mb), copiedBytes / (1024.0 * 1024.0))
+                        String.format(Locale.US, resources.getString(R.string.format_size_mb), copiedBytes / (1024.0 * 1024.0))
                     } else {
-                        String.format(Locale.US, context.getString(R.string.format_size_kb), copiedBytes / 1024.0)
+                        String.format(Locale.US, resources.getString(R.string.format_size_kb), copiedBytes / 1024.0)
                     }
                     snackbarHostState.showSnackbar(
-                        context.getString(R.string.explorer_files_download_saved, entry.name, sizeText)
+                        resources.getString(R.string.explorer_files_download_saved, entry.name, sizeText)
                     )
                 }
             } catch (ce: CancellationException) {
                 if (sizeExceeded.get()) {
-                    val msg = context.getString(R.string.explorer_files_download_too_large)
+                    val msg = resources.getString(R.string.explorer_files_download_too_large)
                     fileExplorerState = fileExplorerState.copy(lastError = msg)
                     scope.launch { snackbarHostState.showSnackbar(msg) }
                 } else {
                     throw ce
                 }
             } catch (e: Exception) {
-                val msg = context.getString(
+                val msg = resources.getString(
                     R.string.explorer_files_download_failed,
                     e.message ?: e::class.java.simpleName,
                 )
@@ -712,7 +714,7 @@ fun ToolDetailScreen(
             }
             scope.launch {
                 snackbarHostState.showSnackbar(
-                    exception.message ?: context.getString(R.string.module_not_installed_banner)
+                    exception.message ?: resources.getString(R.string.module_not_installed_banner)
                 )
             }
             return
@@ -787,7 +789,7 @@ fun ToolDetailScreen(
                                 LogLine(
                                     timestampMs = System.currentTimeMillis(),
                                     stream = StreamType.SYSTEM,
-                                    text = context.getString(R.string.form_exit_code, event.exitCode),
+                                    text = resources.getString(R.string.form_exit_code, event.exitCode),
                                 )
                             )
                             outputDirty.set(false)
@@ -815,7 +817,7 @@ fun ToolDetailScreen(
                     LogLine(
                         timestampMs = System.currentTimeMillis(),
                         stream = StreamType.STDERR,
-                        text = context.getString(
+                        text = resources.getString(
                             R.string.form_execution_error,
                             throwable.message ?: throwable::class.java.simpleName,
                         ),
@@ -860,7 +862,7 @@ fun ToolDetailScreen(
     fun triggerRadare2Inspector(tab: Radare2ExplorerTab) {
         if (!isRootfsReady) {
             scope.launch {
-                snackbarHostState.showSnackbar(context.getString(R.string.form_runtime_required))
+                snackbarHostState.showSnackbar(resources.getString(R.string.form_runtime_required))
             }
             return
         }
@@ -905,9 +907,9 @@ fun ToolDetailScreen(
         }
 
         val opText = when (tab) {
-            Radare2ExplorerTab.SECTIONS -> context.getString(R.string.explorer_r2_op_sections)
-            Radare2ExplorerTab.STRINGS -> context.getString(R.string.explorer_r2_op_strings)
-            Radare2ExplorerTab.FUNCTIONS -> context.getString(R.string.explorer_r2_op_functions)
+            Radare2ExplorerTab.SECTIONS -> resources.getString(R.string.explorer_r2_op_sections)
+            Radare2ExplorerTab.STRINGS -> resources.getString(R.string.explorer_r2_op_strings)
+            Radare2ExplorerTab.FUNCTIONS -> resources.getString(R.string.explorer_r2_op_functions)
         }
         radare2ExplorerState = radare2ExplorerState.copy(
             targetBinaryPath = capturedPath,
@@ -971,7 +973,7 @@ fun ToolDetailScreen(
     ) {
         if (!isRootfsReady) {
             scope.launch {
-                snackbarHostState.showSnackbar(context.getString(R.string.form_runtime_required))
+                snackbarHostState.showSnackbar(resources.getString(R.string.form_runtime_required))
             }
             return
         }
@@ -1012,7 +1014,7 @@ fun ToolDetailScreen(
             selectedFunction = fn,
             disassembly = null,
             isBusy = true,
-            activeOperation = context.getString(R.string.explorer_r2_op_disasm, fn.name),
+            activeOperation = resources.getString(R.string.explorer_r2_op_disasm, fn.name),
             errorMessage = null,
         )
 
@@ -1061,14 +1063,14 @@ fun ToolDetailScreen(
         } catch (exception: ModuleNotInstalledException) {
             scope.launch {
                 snackbarHostState.showSnackbar(
-                    exception.message ?: context.getString(R.string.module_not_installed_banner)
+                    exception.message ?: resources.getString(R.string.module_not_installed_banner)
                 )
             }
             return
         }
         if (!isRootfsReady) {
             scope.launch {
-                snackbarHostState.showSnackbar(context.getString(R.string.form_runtime_required))
+                snackbarHostState.showSnackbar(resources.getString(R.string.form_runtime_required))
             }
             return
         }
@@ -1087,10 +1089,10 @@ fun ToolDetailScreen(
         val passwordSnapshot = credentialPassword
         val baseValues = formState.values
         val opLabel = when (step) {
-            MariaDbExplorerStep.LIST_DATABASES -> context.getString(R.string.explorer_sqlmap_list_dbs)
-            MariaDbExplorerStep.LIST_TABLES -> "${context.getString(R.string.explorer_sqlmap_tables)}: $database"
-            MariaDbExplorerStep.LIST_COLUMNS -> "${context.getString(R.string.explorer_sqlmap_columns)}: $table"
-            MariaDbExplorerStep.PREVIEW_TABLE -> "${context.getString(R.string.explorer_db_preview_50)}: $table"
+            MariaDbExplorerStep.LIST_DATABASES -> resources.getString(R.string.explorer_sqlmap_list_dbs)
+            MariaDbExplorerStep.LIST_TABLES -> "${resources.getString(R.string.explorer_sqlmap_tables)}: $database"
+            MariaDbExplorerStep.LIST_COLUMNS -> "${resources.getString(R.string.explorer_sqlmap_columns)}: $table"
+            MariaDbExplorerStep.PREVIEW_TABLE -> "${resources.getString(R.string.explorer_db_preview_50)}: $table"
         }
 
         dbExplorerState = dbExplorerState.copy(
@@ -1206,14 +1208,14 @@ fun ToolDetailScreen(
         } catch (exception: ModuleNotInstalledException) {
             scope.launch {
                 snackbarHostState.showSnackbar(
-                    exception.message ?: context.getString(R.string.module_not_installed_banner)
+                    exception.message ?: resources.getString(R.string.module_not_installed_banner)
                 )
             }
             return
         }
         if (!isRootfsReady) {
             scope.launch {
-                snackbarHostState.showSnackbar(context.getString(R.string.form_runtime_required))
+                snackbarHostState.showSnackbar(resources.getString(R.string.form_runtime_required))
             }
             return
         }
@@ -1229,7 +1231,7 @@ fun ToolDetailScreen(
             scope.launch {
                 snackbarHostState.showSnackbar(
                     SmbPathValidator.unsafeReasonForShare(share)
-                        ?: context.getString(R.string.explorer_files_unsafe_name)
+                        ?: resources.getString(R.string.explorer_files_unsafe_name)
                 )
             }
             return
@@ -1244,7 +1246,7 @@ fun ToolDetailScreen(
         val noPassSnapshot = smbNoPass
 
         val opLabel = if (share == null) {
-            context.getString(R.string.explorer_files_list_shares)
+            resources.getString(R.string.explorer_files_list_shares)
         } else {
             "//$host/$share" + if (pathSegments.isEmpty()) "" else "/${pathSegments.joinToString("/")}"
         }
@@ -1348,14 +1350,14 @@ fun ToolDetailScreen(
         } catch (exception: ModuleNotInstalledException) {
             scope.launch {
                 snackbarHostState.showSnackbar(
-                    exception.message ?: context.getString(R.string.module_not_installed_banner)
+                    exception.message ?: resources.getString(R.string.module_not_installed_banner)
                 )
             }
             return
         }
         if (!isRootfsReady) {
             scope.launch {
-                snackbarHostState.showSnackbar(context.getString(R.string.form_runtime_required))
+                snackbarHostState.showSnackbar(resources.getString(R.string.form_runtime_required))
             }
             return
         }
@@ -1381,7 +1383,7 @@ fun ToolDetailScreen(
         } catch (exception: Exception) {
             scope.launch {
                 snackbarHostState.showSnackbar(
-                    exception.message ?: context.getString(R.string.form_runtime_required)
+                    exception.message ?: resources.getString(R.string.form_runtime_required)
                 )
             }
             return
@@ -1424,14 +1426,14 @@ fun ToolDetailScreen(
         } catch (exception: ModuleNotInstalledException) {
             scope.launch {
                 snackbarHostState.showSnackbar(
-                    exception.message ?: context.getString(R.string.module_not_installed_banner)
+                    exception.message ?: resources.getString(R.string.module_not_installed_banner)
                 )
             }
             return
         }
         if (!isRootfsReady) {
             scope.launch {
-                snackbarHostState.showSnackbar(context.getString(R.string.form_runtime_required))
+                snackbarHostState.showSnackbar(resources.getString(R.string.form_runtime_required))
             }
             return
         }
@@ -1451,7 +1453,7 @@ fun ToolDetailScreen(
         } catch (exception: CommandBuildException) {
             scope.launch {
                 snackbarHostState.showSnackbar(
-                    exception.message ?: context.getString(R.string.form_runtime_required)
+                    exception.message ?: resources.getString(R.string.form_runtime_required)
                 )
             }
             return
@@ -1494,7 +1496,7 @@ fun ToolDetailScreen(
                             withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
                         }
                         snackbarHostState.showSnackbar(
-                            e.message ?: context.getString(R.string.module_not_installed_banner)
+                            e.message ?: resources.getString(R.string.module_not_installed_banner)
                         )
                     } finally {
                         if (runningJob === prepJob) {
@@ -1512,7 +1514,7 @@ fun ToolDetailScreen(
                 if (share.isEmpty() || !SmbPathValidator.isSafeShareName(share)) {
                     scope.launch {
                         snackbarHostState.showSnackbar(
-                            context.getString(R.string.credential_smb_share_required)
+                            resources.getString(R.string.credential_smb_share_required)
                         )
                     }
                     return
@@ -1571,7 +1573,7 @@ fun ToolDetailScreen(
                             withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
                         }
                         snackbarHostState.showSnackbar(
-                            e.message ?: context.getString(R.string.module_not_installed_banner)
+                            e.message ?: resources.getString(R.string.module_not_installed_banner)
                         )
                     } finally {
                         if (runningJob === prepJob) {
@@ -1599,7 +1601,7 @@ fun ToolDetailScreen(
             } catch (exception: ModuleNotInstalledException) {
                 scope.launch {
                     snackbarHostState.showSnackbar(
-                        exception.message ?: context.getString(R.string.module_not_installed_banner)
+                        exception.message ?: resources.getString(R.string.module_not_installed_banner)
                     )
                 }
             }
@@ -1640,7 +1642,7 @@ fun ToolDetailScreen(
                         withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
                     }
                     snackbarHostState.showSnackbar(
-                        e.message ?: context.getString(R.string.form_runtime_required)
+                        e.message ?: resources.getString(R.string.form_runtime_required)
                     )
                 } finally {
                     if (!handedOff && runningJob === prepJob) {
@@ -1712,7 +1714,7 @@ fun ToolDetailScreen(
                         withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
                     }
                     snackbarHostState.showSnackbar(
-                        e.message ?: context.getString(R.string.form_runtime_required)
+                        e.message ?: resources.getString(R.string.form_runtime_required)
                     )
                 } finally {
                     if (!handedOff && runningJob === prepJob) {
@@ -1968,7 +1970,7 @@ fun ToolDetailScreen(
                                             ClipEntry(ClipData.newPlainText("PocketSec", cmd))
                                         )
                                         snackbarHostState.showSnackbar(
-                                            context.getString(R.string.form_command_copied)
+                                            resources.getString(R.string.form_command_copied)
                                         )
                                     }
                                 },
@@ -1979,7 +1981,7 @@ fun ToolDetailScreen(
                                     if (!isRootfsReady) {
                                         scope.launch {
                                             snackbarHostState.showSnackbar(
-                                                context.getString(R.string.form_file_picker_runtime_required)
+                                                resources.getString(R.string.form_file_picker_runtime_required)
                                             )
                                         }
                                         return@DynamicManifestForm
@@ -1992,7 +1994,7 @@ fun ToolDetailScreen(
                                         pendingPickerParamId = null
                                         scope.launch {
                                             snackbarHostState.showSnackbar(
-                                                context.getString(R.string.form_file_picker_unavailable)
+                                                resources.getString(R.string.form_file_picker_unavailable)
                                             )
                                         }
                                     }
@@ -2013,7 +2015,7 @@ fun ToolDetailScreen(
                                                     formState = reducer.onTextChanged(formState, paramId, "").state
                                                 }
                                                 snackbarHostState.showSnackbar(
-                                                    context.getString(
+                                                    resources.getString(
                                                         R.string.form_wordlist_deleted_snackbar,
                                                         wordlist.name,
                                                     )
@@ -2023,7 +2025,7 @@ fun ToolDetailScreen(
                                             throw ce
                                         } catch (e: Exception) {
                                             snackbarHostState.showSnackbar(
-                                                context.getString(
+                                                resources.getString(
                                                     R.string.form_file_import_failed,
                                                     e.message ?: e::class.java.simpleName,
                                                 )
@@ -2137,14 +2139,14 @@ fun ToolDetailScreen(
                                                 if (savedFile != null) {
                                                     onLogSaved()
                                                     snackbarHostState.showSnackbar(
-                                                        context.getString(
+                                                        resources.getString(
                                                             R.string.form_log_saved,
                                                             savedFile.name,
                                                         )
                                                     )
                                                 } else {
                                                     snackbarHostState.showSnackbar(
-                                                        context.getString(R.string.form_log_save_failed)
+                                                        resources.getString(R.string.form_log_save_failed)
                                                     )
                                                 }
                                             }
@@ -2271,7 +2273,7 @@ fun ToolDetailScreen(
                                                     ClipEntry(ClipData.newPlainText("PocketSec", path))
                                                 )
                                                 snackbarHostState.showSnackbar(
-                                                    context.getString(R.string.explorer_copied_snackbar, path)
+                                                    resources.getString(R.string.explorer_copied_snackbar, path)
                                                 )
                                             }
                                         },
@@ -2281,7 +2283,7 @@ fun ToolDetailScreen(
                                                     ClipEntry(ClipData.newPlainText("PocketSec", value))
                                                 )
                                                 snackbarHostState.showSnackbar(
-                                                    context.getString(R.string.explorer_copied_snackbar, value)
+                                                    resources.getString(R.string.explorer_copied_snackbar, value)
                                                 )
                                             }
                                         },
@@ -2382,7 +2384,7 @@ fun ToolDetailScreen(
                                                 scope.launch {
                                                     snackbarHostState.showSnackbar(
                                                         entry.unsafeReason
-                                                            ?: context.getString(R.string.explorer_files_unsafe_name)
+                                                            ?: resources.getString(R.string.explorer_files_unsafe_name)
                                                     )
                                                 }
                                                 return@fileExplorerItems
@@ -2394,7 +2396,7 @@ fun ToolDetailScreen(
                                                 pendingDownloadEntry = null
                                                 scope.launch {
                                                     snackbarHostState.showSnackbar(
-                                                        context.getString(
+                                                        resources.getString(
                                                             R.string.explorer_files_download_picker_unavailable
                                                         )
                                                     )
@@ -2416,7 +2418,7 @@ fun ToolDetailScreen(
                                             scope.launch {
                                                 snackbarHostState.showSnackbar(
                                                     entry.unsafeReason
-                                                        ?: context.getString(R.string.explorer_files_unsafe_name)
+                                                        ?: resources.getString(R.string.explorer_files_unsafe_name)
                                                 )
                                             }
                                         },
@@ -2462,7 +2464,7 @@ fun ToolDetailScreen(
                                                     ClipEntry(ClipData.newPlainText("PocketSec", value))
                                                 )
                                                 snackbarHostState.showSnackbar(
-                                                    context.getString(R.string.explorer_copied_snackbar, value.take(64))
+                                                    resources.getString(R.string.explorer_copied_snackbar, value.take(64))
                                                 )
                                             }
                                         },
@@ -2543,7 +2545,7 @@ fun ToolDetailScreen(
                                                 } else {
                                                     scope.launch {
                                                         snackbarHostState.showSnackbar(
-                                                            context.getString(
+                                                            resources.getString(
                                                                 R.string.guide_preset_applied,
                                                                 preset.title,
                                                             )
@@ -2645,12 +2647,6 @@ private fun HybridInteractiveModeCard(
 
     OutlinedCard(modifier = Modifier.fillMaxWidth()) {
         ListItem(
-            headlineContent = {
-                Text(
-                    text = stringResource(R.string.interactive_mode_switch_title),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-            },
             supportingContent = {
                 Text(
                     text = helperText,
@@ -2667,7 +2663,12 @@ private fun HybridInteractiveModeCard(
                     onCheckedChange = onCheckedChange,
                 )
             },
-        )
+        ) {
+            Text(
+                text = stringResource(R.string.interactive_mode_switch_title),
+                style = MaterialTheme.typography.titleSmall,
+            )
+        }
     }
 }
 
@@ -2729,7 +2730,7 @@ private fun ResourcePackDetailScreen(
     isInstalled: Boolean = true,
     onGoToStore: () -> Unit = onBack,
 ) {
-    val context = LocalContext.current
+    val resources = LocalResources.current
     var selectedTabIndex by remember(manifest.id) { mutableIntStateOf(0) }
     val allWordlists by workspaceFileRepository.wordlists.collectAsStateWithLifecycle()
     val packWordlists = remember(allWordlists, manifest.id) {
@@ -2888,7 +2889,7 @@ private fun ResourcePackDetailScreen(
                                                 .padding(end = 12.dp),
                                         )
                                         Text(
-                                            text = formatResourceFileSize(context, wordlist.sizeBytes),
+                                            text = formatResourceFileSize(resources, wordlist.sizeBytes),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -2985,13 +2986,13 @@ private fun ToolLegalFooterCard(manifest: ToolManifest) {
     }
 }
 
-private fun formatResourceFileSize(context: android.content.Context, bytes: Long): String {
+private fun formatResourceFileSize(resources: android.content.res.Resources, bytes: Long): String {
     val mb = bytes / (1024.0 * 1024.0)
     return if (mb >= 1.0) {
-        String.format(Locale.US, context.getString(R.string.format_size_mb), mb)
+        String.format(Locale.US, resources.getString(R.string.format_size_mb), mb)
     } else {
         val kb = bytes / 1024.0
-        String.format(Locale.US, context.getString(R.string.format_size_kb), kb)
+        String.format(Locale.US, resources.getString(R.string.format_size_kb), kb)
     }
 }
 

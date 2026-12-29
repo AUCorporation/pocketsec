@@ -9,7 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - **Code Cleanup & `compileSdk 37.2` / Compose `2026.12.00` Platform Upgrade:**
   - Removed 6 dead legacy monolithic explorer composables superseded by `LazyListScope` virtualization (~1,900+ lines removed), extracted shared Material 3 explorer UI building blocks into `ExplorerSharedComponents.kt`, and cleaned unused imports and the unused `form_wordlist_bundled_badge` string resource.
-  - Migrated `app/build.gradle.kts` to `compileSdk` `37.2` (keeping `targetSdk = 35` and `minSdk = 26`), upgraded `androidx.core:core-ktx` (`1.15.0` → `1.20.0`) and `androidx.compose:compose-bom` (`2024.12.01` → `2026.12.00`, bringing Compose `1.13.1` and Material 3 `1.5.0`), migrated `ToolDetailScreen` clipboard writes from deprecated `LocalClipboardManager` to `LocalClipboard` + `ClipEntry`, and synchronized `THIRD_PARTY_LICENSES.md` and `app/src/main/assets/licenses/third_party_licenses.md`.
+  - Migrated `app/build.gradle.kts` to `compileSdk` `37.2` (keeping `targetSdk = 35` and `minSdk = 26`), upgraded `androidx.core:core-ktx` (`1.15.0` → `1.20.0`) and `androidx.compose:compose-bom` (`2024.12.01` → `2026.12.00`, bringing Compose `1.13.1` and Material 3 `1.5.0`), migrated UI calls from deprecated `LocalClipboardManager` / `LocalContext.current.getString` / `ListItem(headlineContent = ...)` to `LocalClipboard` + `ClipEntry`, `LocalResources.current`, and trailing-`content` `ListItem`, and synchronized `THIRD_PARTY_LICENSES.md` and `app/src/main/assets/licenses/third_party_licenses.md`.
 
 ### Performance
 - **Terminal/Log Virtualization, Stream Coalescing & Main-Thread Disk I/O Isolation:**

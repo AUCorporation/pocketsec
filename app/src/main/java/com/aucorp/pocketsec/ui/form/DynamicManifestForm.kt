@@ -39,7 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -395,7 +395,7 @@ private fun SavedWordlistsCard(
     onSelect: (String) -> Unit,
     onDelete: (ManagedWordlist) -> Unit,
 ) {
-    val context = LocalContext.current
+    val resources = LocalResources.current
     val customWordlists = remember(wordlists) {
         WorkspaceFileRepository.filterCustomWordlists(wordlists)
     }
@@ -435,7 +435,7 @@ private fun SavedWordlistsCard(
                 // Top Section: Custom / User-imported wordlists (always directly visible)
                 customWordlists.forEachIndexed { index, wordlist ->
                     WordlistRow(
-                        context = context,
+                        resources = resources,
                         wordlist = wordlist,
                         isSelected = selectedGuestPath == wordlist.containerPath,
                         enabled = enabled,
@@ -523,7 +523,7 @@ private fun SavedWordlistsCard(
                     if (isExpanded) {
                         group.wordlists.forEachIndexed { index, wordlist ->
                             WordlistRow(
-                                context = context,
+                                resources = resources,
                                 wordlist = wordlist,
                                 isSelected = selectedGuestPath == wordlist.containerPath,
                                 enabled = enabled,
@@ -548,7 +548,7 @@ private fun SavedWordlistsCard(
 
 @Composable
 private fun WordlistRow(
-    context: android.content.Context,
+    resources: android.content.res.Resources,
     wordlist: ManagedWordlist,
     isSelected: Boolean,
     enabled: Boolean,
@@ -608,7 +608,7 @@ private fun WordlistRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = formatWordlistSize(context, wordlist.sizeBytes),
+                        text = formatWordlistSize(resources, wordlist.sizeBytes),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -644,13 +644,13 @@ private fun WordlistRow(
     }
 }
 
-private fun formatWordlistSize(context: android.content.Context, bytes: Long): String {
+private fun formatWordlistSize(resources: android.content.res.Resources, bytes: Long): String {
     val mb = bytes / (1024.0 * 1024.0)
     return if (mb >= 1.0) {
-        String.format(Locale.US, context.getString(R.string.format_size_mb), mb)
+        String.format(Locale.US, resources.getString(R.string.format_size_mb), mb)
     } else {
         val kb = bytes / 1024.0
-        String.format(Locale.US, context.getString(R.string.format_size_kb), kb)
+        String.format(Locale.US, resources.getString(R.string.format_size_kb), kb)
     }
 }
 
@@ -743,9 +743,6 @@ private fun ToggleParameterRow(
     ) {
         ListItem(
             modifier = Modifier.alpha(if (isDisabled) 0.6f else 1f),
-            headlineContent = {
-                ParameterBadgeRow(parameter = parameter, rootEnabled = rootEnabled)
-            },
             supportingContent = parameter.description?.let { desc ->
                 { Text(text = desc) }
             },
@@ -756,7 +753,9 @@ private fun ToggleParameterRow(
                     onCheckedChange = onCheckedChange,
                 )
             },
-        )
+        ) {
+            ParameterBadgeRow(parameter = parameter, rootEnabled = rootEnabled)
+        }
         if (isSuppressed) {
             Text(
                 text = suppressedNote ?: stringResource(R.string.interactive_mode_suppressed_param),

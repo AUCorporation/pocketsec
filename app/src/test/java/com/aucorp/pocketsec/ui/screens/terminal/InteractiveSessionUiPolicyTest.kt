@@ -647,7 +647,6 @@ class InteractiveSessionUiPolicyTest {
             withTimeout(5_000L) {
                 manager.state.first { !it.isRunning }
             }
-            Unit
         } finally {
             fakeHandle.release()
             managerScope.cancel()
