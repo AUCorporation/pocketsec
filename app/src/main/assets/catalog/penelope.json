@@ -1,0 +1,176 @@
+{
+  "id": "penelope",
+  "name": "Penelope",
+  "description": "Multi-session reverse shell handler with automatic upgrade and safe detach support (authorized labs only).",
+  "category": "network",
+  "binary": "penelope",
+  "execution_mode": "interactive",
+  "explorer_mode": "none",
+  "install_source": "static_binary",
+  "packages": [
+    "python3"
+  ],
+  "artifacts": {
+    "noarch": {
+      "url": "https://raw.githubusercontent.com/brightio/penelope/v0.21.0/penelope.py",
+      "sha256": "220e32085699033e1021d2679695142b0410f391644a0476b669c263f05f2a79",
+      "archive_format": "raw",
+      "entry_path": "penelope.py"
+    },
+    "license": {
+      "url": "https://raw.githubusercontent.com/brightio/penelope/v0.21.0/LICENSE",
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "archive_format": "raw",
+      "entry_path": "LICENSE"
+    }
+  },
+  "estimated_size_mb": 0.2,
+  "requires_root_any": false,
+  "resource_impact": "normal",
+  "guide_path": "guides/penelope.md",
+  "legal": {
+    "license_spdx": "GPL-3.0-or-later",
+    "upstream_url": "https://github.com/brightio/penelope",
+    "license_url": "https://github.com/brightio/penelope/blob/v0.21.0/LICENSE",
+    "distribution": "runtime_download",
+    "attribution": "Penelope by brightio is licensed under GPL-3.0-or-later; downloaded from GitHub at runtime and executed with Python 3."
+  },
+  "parameters": [
+    {
+      "id": "port",
+      "label": "Listen Port (-p)",
+      "flag": "-p",
+      "type": "number",
+      "input_format": "integer",
+      "required": true,
+      "default_value": 4444,
+      "placeholder": "4444",
+      "description": "TCP port for Penelope to listen on for incoming authorized lab sessions."
+    },
+    {
+      "id": "interface",
+      "label": "Bind Interface / IP (-i)",
+      "flag": "-i",
+      "type": "text",
+      "input_format": "ip_or_host",
+      "required": false,
+      "placeholder": "0.0.0.0",
+      "description": "Optional local interface or IP address to bind the listener."
+    },
+    {
+      "id": "single_session",
+      "label": "Single Session (-S)",
+      "flag": "-S",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "description": "Stops listening for additional sessions after the first connection is received."
+    },
+    {
+      "id": "no_attach",
+      "label": "Do Not Auto-Attach (-C)",
+      "flag": "-C",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "description": "Queues new sessions in the background instead of attaching immediately."
+    },
+    {
+      "id": "no_upgrade",
+      "label": "Skip Auto-Upgrade (-U)",
+      "flag": "-U",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "description": "Leaves received shells un-upgraded without running PTY upgrade steps."
+    },
+    {
+      "id": "oscp_safe",
+      "label": "OSCP-Safe Mode (-O)",
+      "flag": "-O",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "description": "Disables automated post-connection commands for strict exam/lab compliance."
+    },
+    {
+      "id": "show_payloads",
+      "label": "Show Reverse Shell Payloads (-a)",
+      "flag": "-a",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "description": "Displays helper listener payloads on startup."
+    }
+  ],
+  "presets": [
+    {
+      "id": "listener_4444",
+      "title": "Standard Listener (4444)",
+      "description": "Listen on port 4444 and display helper payload snippets on startup.",
+      "values": {
+        "port": 4444,
+        "show_payloads": true
+      }
+    },
+    {
+      "id": "oscp_safe_listener",
+      "title": "OSCP-Safe Listener (4444)",
+      "description": "Listen on port 4444 in strict OSCP-safe mode without auto-attaching.",
+      "values": {
+        "port": 4444,
+        "oscp_safe": true,
+        "no_attach": true
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "Listening for reverse shells",
+      "meaning": "Penelope is bound and waiting for an incoming lab connection.",
+      "level": "info"
+    },
+    {
+      "token": "Got reverse shell",
+      "meaning": "A session connected; use F12 (Detach) to return to the Penelope prompt.",
+      "level": "highlight"
+    },
+    {
+      "token": "Address already in use",
+      "meaning": "Another process is bound to that port; choose a different listen port.",
+      "level": "warning"
+    },
+    {
+      "token": "Permission denied",
+      "meaning": "Binding ports below 1024 requires root; use 1024-65535 in non-root mode.",
+      "level": "warning"
+    }
+  ],
+  "interactive_quick_commands": [
+    {
+      "label": "sessions",
+      "command": "sessions",
+      "auto_send": true
+    },
+    {
+      "label": "interact <id>",
+      "command": "interact ",
+      "auto_send": false
+    },
+    {
+      "label": "listeners",
+      "command": "listeners",
+      "auto_send": true
+    },
+    {
+      "label": "help",
+      "command": "help",
+      "auto_send": true
+    },
+    {
+      "label": "exit",
+      "command": "exit",
+      "auto_send": true
+    }
+  ]
+}

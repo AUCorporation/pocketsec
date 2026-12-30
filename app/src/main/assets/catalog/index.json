@@ -244,6 +244,34 @@
       "estimated_size_mb": 1.0,
       "requires_root_any": false,
       "manifest_path": "catalog/socat.json"
+    },
+    {
+      "id": "penelope",
+      "name": "Penelope",
+      "category": "network",
+      "description": "Multi-session reverse shell handler with automatic upgrade and safe detach support (authorized labs only).",
+      "estimated_size_mb": 0.2,
+      "requires_root_any": false,
+      "manifest_path": "catalog/penelope.json"
+    },
+    {
+      "id": "nuclei",
+      "name": "Nuclei",
+      "category": "web",
+      "description": "Fast template-based vulnerability scanner for authorized HTTP, TLS, and network checks.",
+      "estimated_size_mb": 126.0,
+      "requires_root_any": false,
+      "manifest_path": "catalog/nuclei.json"
+    },
+    {
+      "id": "nuclei-templates",
+      "name": "Nuclei Templates",
+      "module_type": "resource",
+      "category": "web",
+      "description": "Official ProjectDiscovery Nuclei template collection (v10.5.5, ~46.6 MiB unpacked, ~15,000 YAML checks).",
+      "estimated_size_mb": 46.6,
+      "requires_root_any": false,
+      "manifest_path": "catalog/nuclei-templates.json"
     }
   ]
 }

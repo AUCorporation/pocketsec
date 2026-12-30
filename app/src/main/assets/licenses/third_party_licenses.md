@@ -95,7 +95,7 @@ Note on verbatim notices: The BSD-3-Clause text above for `libandroid-shmem` is 
 
 ## 3. Runtime-Downloaded Modules & Trademark Notice
 
-None of the 27 security, CTF, and resource modules listed in the PocketSec catalog (`nmap`, `dig`, `whois`, `netcat`, `ffuf`, `curl`, `sqlmap`, `mariadb`, `ssh`, `smbclient`, `john`, `exiftool`, `strings`, `radare2`, `ctf-mini-wordlists`, `hydra`, `nikto`, `aircrack-ng`, `sslscan`, `tcpdump`, `subfinder`, `searchsploit`, `sqlite3`, `psql`, `sftp`, `redis-cli`, `socat`) nor the Alpine Linux `3.21.10` `minirootfs` are bundled inside the PocketSec APK.
+None of the 30 security, CTF, and resource modules listed in the PocketSec catalog (`nmap`, `dig`, `whois`, `netcat`, `ffuf`, `curl`, `sqlmap`, `mariadb`, `ssh`, `smbclient`, `john`, `exiftool`, `strings`, `radare2`, `ctf-mini-wordlists`, `hydra`, `nikto`, `aircrack-ng`, `sslscan`, `tcpdump`, `subfinder`, `searchsploit`, `sqlite3`, `psql`, `sftp`, `redis-cli`, `socat`, `penelope`, `nuclei`, `nuclei-templates`) nor the Alpine Linux `3.21.10` `minirootfs` are bundled inside the PocketSec APK.
 
 When a user explicitly chooses to install the Alpine runtime or an individual module, PocketSec downloads it at runtime directly from official upstream sources (Alpine Linux 3.21 repositories, Debian mirrors, official GitHub Releases, official GitLab Exploit-DB repository, or PyPI) into app-private storage. Each downloaded tool remains governed strictly by its own upstream open-source license, whose verified SPDX identifier and official upstream links are declared in each module manifest and displayed dynamically below in the PocketSec app.
 

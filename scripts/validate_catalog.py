@@ -74,6 +74,19 @@ ALLOWED_SPDX_LICENSES = frozenset({
 ALLOWED_SPDX_EXCEPTIONS = frozenset({
     "OpenSSL-Exception",
 })
+ALLOWED_RESOURCE_TARGET_DIRS = frozenset({
+    "usr/share/nuclei-templates",
+})
+ALLOWED_EXPLORER_MODES = frozenset({
+    "none",
+    "cards",
+    "ports",
+    "guided_db",
+    "db_explorer",
+    "file_explorer",
+    "binary_json",
+    "nuclei_jsonl",
+})
 REQUIRED_GUIDE_PATTERNS = (
     ("Overview", re.compile(r"^#{1,3}\s+.*overview", re.IGNORECASE | re.MULTILINE)),
     ("Key Flags", re.compile(r"^#{1,3}\s+.*(key\s+flags|common\s+flags|flags|included\s+lists)", re.IGNORECASE | re.MULTILINE)),
@@ -82,7 +95,7 @@ REQUIRED_GUIDE_PATTERNS = (
 )
 REQUIRED_RESOURCE_GUIDE_PATTERNS = (
     ("Overview", re.compile(r"^#{1,3}\s+.*overview", re.IGNORECASE | re.MULTILINE)),
-    ("Included Lists", re.compile(r"^#{1,3}\s+.*(included\s+lists|included\s+wordlists|included\s+files)", re.IGNORECASE | re.MULTILINE)),
+    ("Included Lists", re.compile(r"^#{1,3}\s+.*(included\s+lists|included\s+wordlists|included\s+files|included\s+templates)", re.IGNORECASE | re.MULTILINE)),
     ("Usage Examples", re.compile(r"^#{1,3}\s+.*(usage|how\s+to\s+use|ctf\s+scenarios|scenarios)", re.IGNORECASE | re.MULTILINE)),
 )
 
@@ -335,15 +348,32 @@ def main() -> int:
             )
 
         explorer_mode = data.get("explorer_mode", "none")
-        if explorer_mode not in ("none", "cards", "ports", "guided_db", "db_explorer", "file_explorer", "binary_json"):
+        if explorer_mode not in ALLOWED_EXPLORER_MODES:
             errors.append(
                 f"{rel_manifest}: invalid explorer_mode '{explorer_mode}' "
-                "(allowed: 'none', 'cards', 'ports', 'guided_db', 'db_explorer', 'file_explorer', 'binary_json')"
+                f"(allowed: {sorted(ALLOWED_EXPLORER_MODES)})"
             )
         elif explorer_mode != "none" and is_resource:
             errors.append(
                 f"{rel_manifest}: explorer_mode '{explorer_mode}' is only permitted when module_type == 'tool'"
             )
+
+        resource_target_dir = data.get("resource_target_dir")
+        if resource_target_dir is not None:
+            if not is_resource:
+                errors.append(
+                    f"{rel_manifest}: resource_target_dir is only permitted when module_type == 'resource'"
+                )
+            elif (
+                not isinstance(resource_target_dir, str)
+                or resource_target_dir.startswith("/")
+                or ".." in Path(resource_target_dir).parts
+                or resource_target_dir not in ALLOWED_RESOURCE_TARGET_DIRS
+            ):
+                errors.append(
+                    f"{rel_manifest}: invalid resource_target_dir '{resource_target_dir}' "
+                    f"(allowed: {sorted(ALLOWED_RESOURCE_TARGET_DIRS)})"
+                )
 
         validate_interactive_quick_commands(
             rel_manifest,

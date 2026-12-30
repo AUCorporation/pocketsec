@@ -1,0 +1,30 @@
+{
+  "id": "nuclei-templates",
+  "name": "Nuclei Templates",
+  "module_type": "resource",
+  "description": "Official ProjectDiscovery Nuclei template collection (v10.5.5, ~46.6 MiB unpacked, ~15,000 YAML checks).",
+  "category": "web",
+  "install_source": "wordlist_pack",
+  "resource_target_dir": "usr/share/nuclei-templates",
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/projectdiscovery/nuclei-templates/archive/refs/tags/v10.5.5.tar.gz",
+      "sha256": "8c822cc932e5d61bc43ebd5802347c027ed47260067d55671d8c32e5e8c069fa",
+      "archive_format": "tar.gz"
+    }
+  },
+  "estimated_size_mb": 46.6,
+  "requires_root_any": false,
+  "resource_impact": "high",
+  "guide_path": "guides/nuclei-templates.md",
+  "legal": {
+    "license_spdx": "MIT",
+    "upstream_url": "https://github.com/projectdiscovery/nuclei-templates",
+    "license_url": "https://github.com/projectdiscovery/nuclei-templates/blob/v10.5.5/LICENSE.md",
+    "distribution": "runtime_download",
+    "attribution": "ProjectDiscovery nuclei-templates (v10.5.5, ~46.6 MiB unpacked / ~15,000 YAML templates) is licensed under the MIT License; downloaded at runtime."
+  },
+  "parameters": [],
+  "presets": [],
+  "output_tips": []
+}

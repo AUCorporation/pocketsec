@@ -45,7 +45,12 @@
   "else": {
     "required": [
       "binary"
-    ]
+    ],
+    "not": {
+      "required": [
+        "resource_target_dir"
+      ]
+    }
   },
   "allOf": [
     {
@@ -113,10 +118,11 @@
         "guided_db",
         "db_explorer",
         "file_explorer",
-        "binary_json"
+        "binary_json",
+        "nuclei_jsonl"
       ],
       "default": "none",
-      "description": "Optional structured GUI explorer mode ('none' default; 'cards', 'ports', 'guided_db', 'db_explorer', 'file_explorer', or 'binary_json' permitted strictly on executable tools)."
+      "description": "Optional structured GUI explorer mode ('none' default; 'cards', 'ports', 'guided_db', 'db_explorer', 'file_explorer', 'binary_json', or 'nuclei_jsonl' permitted strictly on executable tools)."
     },
     "category": {
       "type": "string",
@@ -142,6 +148,13 @@
         "wordlist_pack",
         "python_dataset"
       ]
+    },
+    "resource_target_dir": {
+      "type": "string",
+      "enum": [
+        "usr/share/nuclei-templates"
+      ],
+      "description": "Optional allowlisted rootfs-relative target directory for resource packs (defaults to 'usr/share/wordlists/<id>' when omitted; permitted strictly on module_type == 'resource')."
     },
     "packages": {
       "type": "array",
