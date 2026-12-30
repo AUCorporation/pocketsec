@@ -68,7 +68,21 @@ class InteractiveSessionUiPolicyTest {
             .map { it.id }
             .toSet()
         assertEquals(
-            setOf("ssh", "netcat", "radare2", "searchsploit", "nmap", "sqlmap", "mariadb", "smbclient"),
+            setOf(
+                "ssh",
+                "netcat",
+                "radare2",
+                "searchsploit",
+                "nmap",
+                "sqlmap",
+                "mariadb",
+                "smbclient",
+                "sqlite3",
+                "psql",
+                "sftp",
+                "redis-cli",
+                "socat",
+            ),
             badgedIds,
         )
 

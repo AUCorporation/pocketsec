@@ -4,8 +4,11 @@ import com.aucorp.pocketsec.core.ExecutionMode
 import com.aucorp.pocketsec.core.execution.InteractiveSessionUiState
 import com.aucorp.pocketsec.core.execution.TerminalReadiness
 import com.aucorp.pocketsec.core.explorer.MariaDbExplorerStep
+import com.aucorp.pocketsec.core.explorer.PgPassFileSidecar
 import com.aucorp.pocketsec.core.explorer.PortHandoffTarget
+import com.aucorp.pocketsec.core.explorer.PostgresExplorerStep
 import com.aucorp.pocketsec.core.explorer.RemoteFileEntry
+import com.aucorp.pocketsec.core.explorer.SqliteExplorerStep
 import com.aucorp.pocketsec.core.explorer.SqlmapColumn
 import com.aucorp.pocketsec.core.explorer.SqlmapDumpTable
 import com.aucorp.pocketsec.core.explorer.SqlmapGuidedExplorerParser
@@ -13,6 +16,7 @@ import com.aucorp.pocketsec.core.explorer.SqlmapGuidedParseResult
 import com.aucorp.pocketsec.core.explorer.SqlmapGuidedStep
 import com.aucorp.pocketsec.data.AssetReader
 import com.aucorp.pocketsec.data.CatalogRepository
+import com.aucorp.pocketsec.domain.RedisClientPolicy
 import com.aucorp.pocketsec.ui.form.CommandPreview
 import com.aucorp.pocketsec.ui.form.ToolFormStateReducer
 import com.aucorp.pocketsec.ui.screens.terminal.InteractiveSessionUiPolicy
@@ -28,7 +32,7 @@ class VisualExplorerUiPolicyTest {
     private val reducer = ToolFormStateReducer()
 
     @Test
-    fun interactiveBadgeMatchesExactEightCapableTools() {
+    fun interactiveBadgeMatchesExactThirteenCapableTools(): Unit {
         val manifests = repository.loadAllManifests()
         val badgedIds = manifests
             .filter { InteractiveSessionUiPolicy.shouldShowInteractiveBadge(it) }
@@ -36,7 +40,21 @@ class VisualExplorerUiPolicyTest {
             .toSet()
 
         assertEquals(
-            setOf("ssh", "netcat", "radare2", "searchsploit", "nmap", "sqlmap", "mariadb", "smbclient"),
+            setOf(
+                "ssh",
+                "netcat",
+                "radare2",
+                "searchsploit",
+                "nmap",
+                "sqlmap",
+                "mariadb",
+                "smbclient",
+                "sqlite3",
+                "psql",
+                "sftp",
+                "redis-cli",
+                "socat",
+            ),
             badgedIds,
         )
         assertFalse(InteractiveSessionUiPolicy.shouldShowInteractiveBadge(repository.loadManifest("curl")))
@@ -436,6 +454,107 @@ class VisualExplorerUiPolicyTest {
         assertEquals("10.0.0.5", smbState.values["list_host"])
         assertEquals("445", smbState.values["port"])
         assertTrue(smbState.preview is CommandPreview.Ready)
+    }
+
+    @Test
+    fun v030BuiltInToolsPoliciesRedactionSkipSharesAndHandoffs(): Unit {
+        val sqlite3 = repository.loadManifest("sqlite3")
+        val psql = repository.loadManifest("psql")
+        val sftp = repository.loadManifest("sftp")
+        val redisCli = repository.loadManifest("redis-cli")
+        val smbclient = repository.loadManifest("smbclient")
+
+        // Explorer mode & share-skip flags
+        assertTrue(VisualExplorerUiPolicy.shouldShowOutputModeSelector(sqlite3))
+        assertTrue(VisualExplorerUiPolicy.shouldShowOutputModeSelector(psql))
+        assertTrue(VisualExplorerUiPolicy.shouldShowOutputModeSelector(sftp))
+        assertFalse(VisualExplorerUiPolicy.shouldShowOutputModeSelector(redisCli))
+        assertTrue(VisualExplorerUiPolicy.shouldSkipSharesForFileExplorer(sftp))
+        assertFalse(VisualExplorerUiPolicy.shouldSkipSharesForFileExplorer(smbclient))
+
+        // Transient password card visibility
+        assertFalse(VisualExplorerUiPolicy.showsTransientPasswordCard(sqlite3))
+        assertTrue(VisualExplorerUiPolicy.showsTransientPasswordCard(psql))
+        assertTrue(VisualExplorerUiPolicy.showsTransientPasswordCard(redisCli))
+        assertFalse(VisualExplorerUiPolicy.showsTransientPasswordCard(sftp))
+
+        // Masked previews never leak passwords
+        val psqlBase = CommandPreview.Ready(
+            argv = listOf("psql", "-h", "10.0.0.5", "-U", "postgres"),
+            displayCommand = "psql -h 10.0.0.5 -U postgres",
+        )
+        val psqlRedacted = VisualExplorerUiPolicy.redactCommandPreview(
+            manifest = psql,
+            basePreview = psqlBase,
+            hasPassword = true,
+            hasDomain = false,
+            noPass = false,
+            user = "postgres",
+        ) as CommandPreview.Ready
+        assertTrue(psqlRedacted.displayCommand.startsWith(PgPassFileSidecar.REDACTED_PGPASS_ENV))
+
+        val redisBase = CommandPreview.Ready(
+            argv = listOf("redis-cli", "-h", "10.0.0.5", "INFO", "server"),
+            displayCommand = "redis-cli -h 10.0.0.5 INFO server",
+        )
+        val redisRedacted = VisualExplorerUiPolicy.redactCommandPreview(
+            manifest = redisCli,
+            basePreview = redisBase,
+            hasPassword = true,
+            hasDomain = false,
+            noPass = false,
+        ) as CommandPreview.Ready
+        assertTrue(redisRedacted.displayCommand.startsWith(RedisClientPolicy.REDACTED_REDIS_AUTH_ENV))
+
+        // SQLite & PostgreSQL explorer step guards
+        assertTrue(
+            VisualExplorerUiPolicy.canTriggerSqliteExplorerStep(
+                isRunning = false,
+                step = SqliteExplorerStep.LIST_DATABASES,
+            )
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerSqliteExplorerStep(
+                isRunning = false,
+                step = SqliteExplorerStep.LIST_TABLES,
+                database = "--evil",
+            )
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerPostgresExplorerStep(
+                isRunning = true,
+                step = PostgresExplorerStep.LIST_DATABASES,
+            )
+        )
+        assertTrue(
+            VisualExplorerUiPolicy.canTriggerPostgresExplorerStep(
+                isRunning = false,
+                step = PostgresExplorerStep.PREVIEW_TABLE,
+                database = "postgres",
+                table = "public.users",
+            )
+        )
+
+        // Connection keys isolate distinct targets
+        assertFalse(
+            VisualExplorerUiPolicy.dbConnectionKey(mapOf("db_file" to "/work/a.db"), "sqlite3") ==
+                VisualExplorerUiPolicy.dbConnectionKey(mapOf("db_file" to "/work/b.db"), "sqlite3")
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.fileConnectionKey("sftp", mapOf("host" to "10.0.0.1", "user" to "a")) ==
+                VisualExplorerUiPolicy.fileConnectionKey("sftp", mapOf("host" to "10.0.0.2", "user" to "a"))
+        )
+
+        // Nmap handoff resolution for psql, redis-cli, and sftp
+        val psqlTarget = PortHandoffTarget("psql", "Open in PostgreSQL", mapOf("host" to "10.0.0.9", "port" to "5432"))
+        val redisTarget = PortHandoffTarget("redis-cli", "Open in Redis CLI", mapOf("host" to "10.0.0.9", "port" to "6379"))
+        val sftpTarget = PortHandoffTarget("sftp", "Browse with SFTP", mapOf("host" to "10.0.0.9", "port" to "22"))
+        assertTrue(VisualExplorerUiPolicy.resolveHandoffTarget(psqlTarget, setOf("psql")) is HandoffResolution.OpenTool)
+        assertTrue(VisualExplorerUiPolicy.resolveHandoffTarget(redisTarget, setOf("redis-cli")) is HandoffResolution.OpenTool)
+        assertTrue(
+            VisualExplorerUiPolicy.resolveHandoffTarget(sftpTarget, setOf("nmap"), mapOf("sftp" to "SFTP Client"))
+                is HandoffResolution.NotInstalled
+        )
     }
 
     private fun resolveAssetsDir(): File {

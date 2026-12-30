@@ -372,8 +372,11 @@ fun LazyListScope.fileExplorerItems(
     onNavigateUp: () -> Unit,
     onUnsafeEntryClick: (RemoteFileEntry) -> Unit,
     onViewRawOutput: () -> Unit,
+    skipShares: Boolean = false,
+    authInteractiveHint: String? = null,
 ) {
     val selectedShare = state.selectedShare
+    val showDirectoryListing = skipShares || selectedShare != null
     val actionsEnabled = isInstalled && !isRunning && canConnect
 
     item(key = "file_header", contentType = "file_header") {
@@ -383,29 +386,37 @@ fun LazyListScope.fileExplorerItems(
         ) {
             ExplorerBreadcrumbHeader(
                 title = buildString {
-                    append(stringResource(R.string.explorer_files_shares))
-                    if (selectedShare != null) {
-                        append(" › ")
-                        append(selectedShare)
+                    if (skipShares) {
+                        append(stringResource(R.string.explorer_sftp_files))
+                    } else {
+                        append(stringResource(R.string.explorer_files_shares))
+                        if (selectedShare != null) {
+                            append(" › ")
+                            append(selectedShare)
+                        }
                     }
                     for (segment in state.currentPath) {
                         append(" › ")
                         append(segment)
                     }
                 },
-                backLabel = if (selectedShare != null) {
-                    if (state.currentPath.isNotEmpty()) {
-                        stringResource(R.string.explorer_files_up)
-                    } else {
-                        stringResource(R.string.action_back)
+                backLabel = when {
+                    skipShares && state.currentPath.isNotEmpty() -> stringResource(R.string.explorer_files_up)
+                    !skipShares && selectedShare != null -> {
+                        if (state.currentPath.isNotEmpty()) {
+                            stringResource(R.string.explorer_files_up)
+                        } else {
+                            stringResource(R.string.action_back)
+                        }
                     }
-                } else {
-                    null
+                    else -> null
                 },
-                onBack = if (selectedShare != null) {
-                    { if (state.currentPath.isNotEmpty()) onNavigateUp() else onNavigateShares() }
-                } else {
-                    null
+                onBack = when {
+                    skipShares && state.currentPath.isNotEmpty() -> ({ onNavigateUp() })
+                    !skipShares && selectedShare != null -> (
+                        { if (state.currentPath.isNotEmpty()) onNavigateUp() else onNavigateShares() }
+                        )
+                    else -> null
                 },
             )
             if (isRunning) {
@@ -420,13 +431,23 @@ fun LazyListScope.fileExplorerItems(
                     )
                 }
             }
+            if (!authInteractiveHint.isNullOrBlank()) {
+                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = authInteractiveHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
             if (!state.lastError.isNullOrBlank()) {
                 ExplorerErrorText(message = state.lastError)
             }
         }
     }
 
-    if (selectedShare == null) {
+    if (!showDirectoryListing) {
         item(key = "file_list_shares_btn", contentType = "file_actions") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (state.shares.isEmpty()) {
@@ -496,6 +517,13 @@ fun LazyListScope.fileExplorerItems(
             }
         }
     } else {
+        if (skipShares) {
+            item(key = "file_list_dir_btn", contentType = "file_actions") {
+                FilledTonalButton(enabled = actionsEnabled, onClick = onListShares) {
+                    Text(text = stringResource(R.string.explorer_sftp_list_files))
+                }
+            }
+        }
         if (state.truncated) {
             item(key = "file_truncated", contentType = "file_notice") {
                 ExplorerTruncationNotice(
@@ -506,7 +534,9 @@ fun LazyListScope.fileExplorerItems(
         if (state.entries.isEmpty()) {
             item(key = "file_empty_dir", contentType = "file_empty") {
                 ExplorerEmptyStateCard(
-                    message = stringResource(R.string.explorer_files_empty_dir),
+                    message = stringResource(
+                        if (skipShares) R.string.explorer_sftp_empty_dir else R.string.explorer_files_empty_dir
+                    ),
                     onViewRawOutput = onViewRawOutput,
                 )
             }

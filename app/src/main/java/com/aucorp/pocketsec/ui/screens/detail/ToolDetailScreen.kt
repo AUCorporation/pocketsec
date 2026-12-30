@@ -103,7 +103,11 @@ import com.aucorp.pocketsec.core.explorer.MariaDbCredentialSidecar
 import com.aucorp.pocketsec.core.explorer.MariaDbExplorerStep
 import com.aucorp.pocketsec.core.explorer.NmapScanSummary
 import com.aucorp.pocketsec.core.explorer.NmapXmlSidecar
+import com.aucorp.pocketsec.core.explorer.PgPassFileSidecar
 import com.aucorp.pocketsec.core.explorer.PortHandoffTarget
+import com.aucorp.pocketsec.core.explorer.PostgresActionBuilder
+import com.aucorp.pocketsec.core.explorer.PostgresDelimitedParser
+import com.aucorp.pocketsec.core.explorer.PostgresExplorerStep
 import com.aucorp.pocketsec.core.explorer.Radare2ExplorerCommandBuilder
 import com.aucorp.pocketsec.core.explorer.Radare2ExplorerState
 import com.aucorp.pocketsec.core.explorer.Radare2ExplorerTab
@@ -114,17 +118,25 @@ import com.aucorp.pocketsec.core.explorer.RemoteFileExplorerCaps
 import com.aucorp.pocketsec.core.explorer.RemoteFileExplorerState
 import com.aucorp.pocketsec.core.explorer.SearchSploitExplorerParser
 import com.aucorp.pocketsec.core.explorer.SearchSploitExplorerResult
+import com.aucorp.pocketsec.core.explorer.SftpActionBuilder
+import com.aucorp.pocketsec.core.explorer.SftpBatchFileSidecar
+import com.aucorp.pocketsec.core.explorer.SftpDownloadSidecar
+import com.aucorp.pocketsec.core.explorer.SftpListParser
 import com.aucorp.pocketsec.core.explorer.SmbAuthFileSidecar
 import com.aucorp.pocketsec.core.explorer.SmbClientActionBuilder
 import com.aucorp.pocketsec.core.explorer.SmbClientParser
 import com.aucorp.pocketsec.core.explorer.SmbDownloadSidecar
 import com.aucorp.pocketsec.core.explorer.SmbPathValidator
+import com.aucorp.pocketsec.core.explorer.SqliteActionBuilder
+import com.aucorp.pocketsec.core.explorer.SqliteExplorerStep
+import com.aucorp.pocketsec.core.explorer.SqliteJsonParser
 import com.aucorp.pocketsec.core.explorer.SqlmapGuidedActionBuilder
 import com.aucorp.pocketsec.core.explorer.SqlmapGuidedExplorerParser
 import com.aucorp.pocketsec.core.explorer.SqlmapGuidedStep
 import com.aucorp.pocketsec.data.files.WorkspaceFileRepository
 import com.aucorp.pocketsec.domain.CommandBuildException
 import com.aucorp.pocketsec.domain.InteractiveExecutionPolicy
+import com.aucorp.pocketsec.domain.RedisClientPolicy
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
 import com.aucorp.pocketsec.domain.model.ExplorerMode
 import com.aucorp.pocketsec.domain.model.FilePickerMode
@@ -444,6 +456,7 @@ fun ToolDetailScreen(
         r2DisasmHorizontalScroll.scrollTo(0)
     }
     var pendingDownloadEntry by remember(manifest.id) { mutableStateOf<RemoteFileEntry?>(null) }
+    var sftpAuthInteractiveHint by remember(manifest.id) { mutableStateOf<String?>(null) }
 
     // Non-saveable transient credential inputs (never persisted to Android Bundle or logs).
     var credentialPassword by remember(manifest.id) { mutableStateOf("") }
@@ -454,7 +467,14 @@ fun ToolDetailScreen(
     val isDbExplorer = manifest.explorerMode == ExplorerMode.DB_EXPLORER
     val isFileExplorer = manifest.explorerMode == ExplorerMode.FILE_EXPLORER
     val isBinaryJsonExplorer = manifest.explorerMode == ExplorerMode.BINARY_JSON
-    val smbNoPass = formState.values["no_pass"] as? Boolean == true
+    val isMariaDb = manifest.id == "mariadb"
+    val isSqlite = manifest.id == "sqlite3"
+    val isPostgres = manifest.id == "psql"
+    val isSmbClient = manifest.id == "smbclient"
+    val isSftp = manifest.id == "sftp"
+    val isRedisCli = manifest.id == "redis-cli"
+    val showCredentialsCard = VisualExplorerUiPolicy.showsTransientPasswordCard(manifest)
+    val smbNoPass = isSmbClient && (formState.values["no_pass"] as? Boolean == true)
 
     val currentTargetUrl = (formState.values["url"] as? String).orEmpty()
     LaunchedEffect(manifest.id, currentTargetUrl) {
@@ -480,7 +500,7 @@ fun ToolDetailScreen(
         }
     }
 
-    val currentDbConnectionKey = VisualExplorerUiPolicy.dbConnectionKey(formState.values)
+    val currentDbConnectionKey = VisualExplorerUiPolicy.dbConnectionKey(formState.values, manifest.id)
     LaunchedEffect(manifest.id, currentDbConnectionKey) {
         if (isDbExplorer) {
             runningJob?.cancel()
@@ -489,12 +509,13 @@ fun ToolDetailScreen(
         }
     }
 
-    val currentSmbConnectionKey = VisualExplorerUiPolicy.smbConnectionKey(formState.values, smbDomain)
+    val currentSmbConnectionKey = VisualExplorerUiPolicy.fileConnectionKey(manifest.id, formState.values, smbDomain)
     LaunchedEffect(manifest.id, currentSmbConnectionKey) {
         if (isFileExplorer) {
             runningJob?.cancel()
             runningJob = null
             fileExplorerState = RemoteFileExplorerState()
+            sftpAuthInteractiveHint = null
         }
     }
 
@@ -535,7 +556,9 @@ fun ToolDetailScreen(
         pendingDownloadEntry = null
         val share = fileExplorerState.selectedShare
         val pathSegments = fileExplorerState.currentPath
-        if (uri == null || entry == null || share.isNullOrBlank()) return@rememberLauncherForActivityResult
+        if (uri == null || entry == null || (!isSftp && share.isNullOrBlank())) {
+            return@rememberLauncherForActivityResult
+        }
 
         try {
             ToolExecutionGuard.requireInstalled(manifest, isModuleInstalledCheck)
@@ -564,6 +587,129 @@ fun ToolDetailScreen(
             return@rememberLauncherForActivityResult
         }
 
+        if (isSftp) {
+            val baseValuesSnapshot = formState.values
+            val previousJob = runningJob
+            var currentJob: Job? = null
+            currentJob = scope.launch {
+                previousJob?.cancelAndJoin()
+                fileExplorerState = fileExplorerState.copy(
+                    activeOperation = resources.getString(R.string.explorer_files_downloading, entry.name),
+                    lastError = null,
+                )
+
+                val downloadSidecarRef = AtomicReference<SftpDownloadSidecar?>(null)
+                var batchSidecar: SftpBatchFileSidecar? = null
+                val sizeExceeded = AtomicBoolean(false)
+                var lastExitCode: Int? = null
+
+                val watcherJob = launch(Dispatchers.IO) {
+                    while (isActive) {
+                        delay(250L)
+                        val target = downloadSidecarRef.get()?.hostFile ?: continue
+                        if (target.exists() && target.length() > RemoteFileExplorerCaps.MAX_DOWNLOAD_BYTES) {
+                            sizeExceeded.set(true)
+                            currentJob?.cancel()
+                            break
+                        }
+                    }
+                }
+
+                try {
+                    val preparedDownload = withContext(Dispatchers.IO) {
+                        SftpDownloadSidecar.prepare(rootfsDir)
+                    }
+                    downloadSidecarRef.set(preparedDownload)
+                    val batchLines = SftpActionBuilder.buildDownloadBatchLines(
+                        currentPath = pathSegments,
+                        fileName = entry.name,
+                        guestDestPath = preparedDownload.guestFilePath,
+                    )
+                    batchSidecar = withContext(Dispatchers.IO) {
+                        SftpBatchFileSidecar.create(rootfsDir, batchLines)
+                    }
+                    val downloadArgv = SftpActionBuilder.buildDownloadCommand(
+                        manifest = manifest,
+                        baseValues = baseValuesSnapshot,
+                        batchSidecar = batchSidecar,
+                        isInstalled = isModuleInstalledCheck,
+                    )
+                    val config = ExecutionConfig(
+                        mode = executionMode,
+                        workingDirectory = ExecutionConfig.DEFAULT_WORKING_DIRECTORY,
+                        rootfsPath = withContext(Dispatchers.IO) { rootfsDir.canonicalPath },
+                    )
+                    executionBackend.execute(downloadArgv, config, logStore).collect { event ->
+                        if (event is ExecutionEvent.Exited) {
+                            lastExitCode = event.exitCode
+                        }
+                    }
+                    watcherJob.cancel()
+                    outputLines = logStore.snapshot()
+
+                    val withinLimit = withContext(Dispatchers.IO) {
+                        preparedDownload.isWithinSizeLimit()
+                    }
+                    if (sizeExceeded.get() || !withinLimit) {
+                        val msg = resources.getString(R.string.explorer_files_download_too_large)
+                        fileExplorerState = fileExplorerState.copy(lastError = msg)
+                        snackbarHostState.showSnackbar(msg)
+                    } else if (lastExitCode != 0) {
+                        val msg = resources.getString(
+                            R.string.explorer_files_download_failed,
+                            resources.getString(R.string.form_exit_code, lastExitCode ?: -1),
+                        )
+                        fileExplorerState = fileExplorerState.copy(lastError = msg)
+                        snackbarHostState.showSnackbar(msg)
+                    } else {
+                        val copiedBytes = withContext(Dispatchers.IO) {
+                            val out = context.contentResolver.openOutputStream(uri)
+                                ?: throw IllegalStateException("Unable to open destination file.")
+                            out.use { preparedDownload.copyBoundedToOutputStream(it) }
+                        }
+                        val sizeText = if (copiedBytes >= 1024L * 1024L) {
+                            String.format(Locale.US, resources.getString(R.string.format_size_mb), copiedBytes / (1024.0 * 1024.0))
+                        } else {
+                            String.format(Locale.US, resources.getString(R.string.format_size_kb), copiedBytes / 1024.0)
+                        }
+                        snackbarHostState.showSnackbar(
+                            resources.getString(R.string.explorer_files_download_saved, entry.name, sizeText)
+                        )
+                    }
+                } catch (ce: CancellationException) {
+                    if (sizeExceeded.get()) {
+                        val msg = resources.getString(R.string.explorer_files_download_too_large)
+                        fileExplorerState = fileExplorerState.copy(lastError = msg)
+                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                    } else {
+                        throw ce
+                    }
+                } catch (e: Exception) {
+                    val msg = resources.getString(
+                        R.string.explorer_files_download_failed,
+                        e.message ?: e::class.java.simpleName,
+                    )
+                    fileExplorerState = fileExplorerState.copy(lastError = msg)
+                    snackbarHostState.showSnackbar(msg)
+                } finally {
+                    watcherJob.cancel()
+                    val dl = downloadSidecarRef.get()
+                    val batch = batchSidecar
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        dl?.cleanup()
+                        batch?.cleanup()
+                    }
+                    if (runningJob === currentJob) {
+                        runningJob = null
+                        fileExplorerState = fileExplorerState.copy(activeOperation = null)
+                    }
+                }
+            }
+            runningJob = currentJob
+            return@rememberLauncherForActivityResult
+        }
+
+        val smbShare = share ?: return@rememberLauncherForActivityResult
         val host = (formState.values["list_host"] as? String).orEmpty().trim()
         val port = (formState.values["port"] as? String)?.trim()?.toIntOrNull()
         val user = (formState.values["user"] as? String)?.trim().orEmpty()
@@ -614,7 +760,7 @@ fun ToolDetailScreen(
                 }
                 val downloadArgv = SmbClientActionBuilder.buildDownloadCommand(
                     host = host,
-                    share = share,
+                    share = smbShare,
                     pathSegments = pathSegments,
                     fileName = entry.name,
                     guestTempDestPath = preparedDownload.guestFilePath,
@@ -700,6 +846,7 @@ fun ToolDetailScreen(
     fun launchStandardProcess(
         argv: List<String>,
         enableNmapSidecar: Boolean,
+        extraEnvironment: Map<String, String> = emptyMap(),
         onCleanupSidecar: (suspend () -> Unit)? = null,
         isSameConnection: (() -> Boolean)? = null,
         onFinished: (suspend (List<LogLine>) -> Unit)? = null,
@@ -752,6 +899,7 @@ fun ToolDetailScreen(
                 mode = executionMode,
                 workingDirectory = ExecutionConfig.DEFAULT_WORKING_DIRECTORY,
                 rootfsPath = withContext(Dispatchers.IO) { rootfsDir.canonicalPath },
+                extraEnvironment = extraEnvironment,
             )
 
             // Coalesce rapid stdout/stderr bursts onto a ~33 ms (~30 FPS) cadence or burst threshold.
@@ -1144,7 +1292,7 @@ fun ToolDetailScreen(
                     argv = cmdArgv,
                     enableNmapSidecar = false,
                     onCleanupSidecar = sidecarToClose?.let { s -> { s.cleanup() } },
-                    isSameConnection = { VisualExplorerUiPolicy.dbConnectionKey(formState.values) == capturedConnectionKey },
+                    isSameConnection = { VisualExplorerUiPolicy.dbConnectionKey(formState.values, manifest.id) == capturedConnectionKey },
                     onFinished = { finalLines ->
                         dbExplorerState = when (step) {
                             MariaDbExplorerStep.LIST_DATABASES -> {
@@ -1189,6 +1337,387 @@ fun ToolDetailScreen(
                 }
                 val msg = e.message ?: e::class.java.simpleName
                 dbExplorerState = dbExplorerState.copy(activeOperation = null, lastError = msg)
+                snackbarHostState.showSnackbar(msg)
+            } finally {
+                if (!handedOff && runningJob === prepJob) {
+                    runningJob = null
+                }
+            }
+        }
+        runningJob = prepJob
+    }
+
+    fun triggerSqliteExplorerStep(
+        step: SqliteExplorerStep,
+        database: String?,
+        table: String?,
+    ) {
+        try {
+            ToolExecutionGuard.requireInstalled(manifest, isModuleInstalledCheck)
+        } catch (exception: ModuleNotInstalledException) {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    exception.message ?: resources.getString(R.string.module_not_installed_banner)
+                )
+            }
+            return
+        }
+        if (!isRootfsReady) {
+            scope.launch {
+                snackbarHostState.showSnackbar(resources.getString(R.string.form_runtime_required))
+            }
+            return
+        }
+        if (!VisualExplorerUiPolicy.canTriggerSqliteExplorerStep(
+                isRunning = runningJob?.isActive == true,
+                step = step,
+                database = database,
+                table = table,
+                isInstalled = isInstalled,
+            )
+        ) {
+            return
+        }
+
+        val capturedConnectionKey = currentDbConnectionKey
+        val cmdArgv = try {
+            SqliteActionBuilder.buildCommand(
+                manifest = manifest,
+                formValues = formState.values,
+                step = step,
+                database = database,
+                table = table,
+                isInstalled = isModuleInstalledCheck,
+            )
+        } catch (e: Exception) {
+            val msg = e.message ?: e::class.java.simpleName
+            dbExplorerState = dbExplorerState.copy(activeOperation = null, lastError = msg)
+            scope.launch { snackbarHostState.showSnackbar(msg) }
+            return
+        }
+
+        val opLabel = when (step) {
+            SqliteExplorerStep.LIST_DATABASES -> resources.getString(R.string.explorer_sqlmap_list_dbs)
+            SqliteExplorerStep.LIST_TABLES -> "${resources.getString(R.string.explorer_sqlmap_tables)}: $database"
+            SqliteExplorerStep.LIST_COLUMNS -> "${resources.getString(R.string.explorer_sqlmap_columns)}: $table"
+            SqliteExplorerStep.PREVIEW_TABLE -> "${resources.getString(R.string.explorer_db_preview_50)}: $table"
+        }
+        dbExplorerState = dbExplorerState.copy(
+            selectedDatabase = when (step) {
+                SqliteExplorerStep.LIST_DATABASES -> null
+                SqliteExplorerStep.LIST_TABLES,
+                SqliteExplorerStep.LIST_COLUMNS,
+                SqliteExplorerStep.PREVIEW_TABLE,
+                -> database
+            },
+            selectedTable = when (step) {
+                SqliteExplorerStep.LIST_DATABASES,
+                SqliteExplorerStep.LIST_TABLES,
+                -> null
+                SqliteExplorerStep.LIST_COLUMNS,
+                SqliteExplorerStep.PREVIEW_TABLE,
+                -> table
+            },
+            activeOperation = opLabel,
+            lastError = null,
+        )
+
+        launchStandardProcess(
+            argv = cmdArgv,
+            enableNmapSidecar = false,
+            isSameConnection = { VisualExplorerUiPolicy.dbConnectionKey(formState.values, manifest.id) == capturedConnectionKey },
+            onFinished = { finalLines ->
+                dbExplorerState = when (step) {
+                    SqliteExplorerStep.LIST_DATABASES -> {
+                        val dbs = SqliteJsonParser.parseDatabasesFromLogLinesAsync(finalLines)
+                        dbExplorerState.copy(databases = dbs, activeOperation = null)
+                    }
+                    SqliteExplorerStep.LIST_TABLES -> {
+                        val tables = SqliteJsonParser.parseTablesFromLogLinesAsync(finalLines)
+                        val updatedTables = LinkedHashMap(dbExplorerState.tablesByDb)
+                        if (database != null) {
+                            updatedTables[database] = tables
+                        }
+                        dbExplorerState.copy(tablesByDb = updatedTables, activeOperation = null)
+                    }
+                    SqliteExplorerStep.LIST_COLUMNS -> {
+                        val cols = SqliteJsonParser.parseColumnsFromLogLinesAsync(finalLines)
+                        val updatedCols = LinkedHashMap(dbExplorerState.columnsByTable)
+                        if (table != null) {
+                            updatedCols[DbExplorerCaps.tableKey(database, table)] = cols
+                        }
+                        dbExplorerState.copy(columnsByTable = updatedCols, activeOperation = null)
+                    }
+                    SqliteExplorerStep.PREVIEW_TABLE -> {
+                        val preview = if (table != null) {
+                            SqliteJsonParser.parseTablePreviewFromLogLinesAsync(finalLines, database, table)
+                        } else {
+                            null
+                        }
+                        dbExplorerState.copy(preview = preview, activeOperation = null)
+                    }
+                }
+            },
+        )
+    }
+
+    fun triggerPostgresExplorerStep(
+        step: PostgresExplorerStep,
+        database: String?,
+        table: String?,
+    ) {
+        try {
+            ToolExecutionGuard.requireInstalled(manifest, isModuleInstalledCheck)
+        } catch (exception: ModuleNotInstalledException) {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    exception.message ?: resources.getString(R.string.module_not_installed_banner)
+                )
+            }
+            return
+        }
+        if (!isRootfsReady) {
+            scope.launch {
+                snackbarHostState.showSnackbar(resources.getString(R.string.form_runtime_required))
+            }
+            return
+        }
+        if (!VisualExplorerUiPolicy.canTriggerPostgresExplorerStep(
+                isRunning = runningJob?.isActive == true,
+                step = step,
+                database = database,
+                table = table,
+                isInstalled = isInstalled,
+            )
+        ) {
+            return
+        }
+
+        val capturedConnectionKey = currentDbConnectionKey
+        val passwordSnapshot = credentialPassword
+        val baseValues = formState.values
+        val opLabel = when (step) {
+            PostgresExplorerStep.LIST_DATABASES -> resources.getString(R.string.explorer_sqlmap_list_dbs)
+            PostgresExplorerStep.LIST_TABLES -> "${resources.getString(R.string.explorer_sqlmap_tables)}: $database"
+            PostgresExplorerStep.LIST_COLUMNS -> "${resources.getString(R.string.explorer_sqlmap_columns)}: $table"
+            PostgresExplorerStep.PREVIEW_TABLE -> "${resources.getString(R.string.explorer_db_preview_50)}: $table"
+        }
+
+        dbExplorerState = dbExplorerState.copy(
+            selectedDatabase = when (step) {
+                PostgresExplorerStep.LIST_DATABASES -> null
+                PostgresExplorerStep.LIST_TABLES,
+                PostgresExplorerStep.LIST_COLUMNS,
+                PostgresExplorerStep.PREVIEW_TABLE,
+                -> database
+            },
+            selectedTable = when (step) {
+                PostgresExplorerStep.LIST_DATABASES,
+                PostgresExplorerStep.LIST_TABLES,
+                -> null
+                PostgresExplorerStep.LIST_COLUMNS,
+                PostgresExplorerStep.PREVIEW_TABLE,
+                -> table
+            },
+            activeOperation = opLabel,
+            lastError = null,
+        )
+
+        val host = (baseValues["host"] as? String).orEmpty().trim()
+        val port = (baseValues["port"] as? String)?.trim()?.toIntOrNull()
+        val user = (baseValues["user"] as? String).orEmpty().trim()
+        val dbForPgPass = when (step) {
+            PostgresExplorerStep.LIST_DATABASES -> null
+            else -> database?.takeIf { it.isNotBlank() }
+        }
+
+        var prepJob: Job? = null
+        prepJob = scope.launch {
+            var pgPassSidecar: PgPassFileSidecar? = null
+            var handedOff = false
+            try {
+                if (passwordSnapshot.isNotEmpty()) {
+                    pgPassSidecar = withContext(Dispatchers.IO) {
+                        PgPassFileSidecar.create(
+                            rootfsDir = rootfsDir,
+                            host = host,
+                            port = port,
+                            database = dbForPgPass,
+                            username = user,
+                            password = passwordSnapshot,
+                        )
+                    }
+                }
+                val invocation = PostgresActionBuilder.buildInvocation(
+                    manifest = manifest,
+                    baseValues = baseValues,
+                    executionMode = executionMode,
+                    step = step,
+                    database = database,
+                    table = table,
+                    pgPassSidecar = pgPassSidecar,
+                    hasPassword = passwordSnapshot.isNotEmpty(),
+                    isInstalled = isModuleInstalledCheck,
+                )
+                val sidecarToClose = pgPassSidecar
+                pgPassSidecar = null
+                handedOff = true
+                if (runningJob === prepJob) {
+                    runningJob = null
+                }
+                launchStandardProcess(
+                    argv = invocation.argv,
+                    enableNmapSidecar = false,
+                    extraEnvironment = invocation.extraEnvironment,
+                    onCleanupSidecar = sidecarToClose?.let { s -> { s.cleanup() } },
+                    isSameConnection = { VisualExplorerUiPolicy.dbConnectionKey(formState.values, manifest.id) == capturedConnectionKey },
+                    onFinished = { finalLines ->
+                        dbExplorerState = when (step) {
+                            PostgresExplorerStep.LIST_DATABASES -> {
+                                val dbs = PostgresDelimitedParser.parseDatabasesFromLogLinesAsync(finalLines)
+                                dbExplorerState.copy(databases = dbs, activeOperation = null)
+                            }
+                            PostgresExplorerStep.LIST_TABLES -> {
+                                val tables = PostgresDelimitedParser.parseTablesFromLogLinesAsync(finalLines)
+                                val updatedTables = LinkedHashMap(dbExplorerState.tablesByDb)
+                                if (database != null) {
+                                    updatedTables[database] = tables
+                                }
+                                dbExplorerState.copy(tablesByDb = updatedTables, activeOperation = null)
+                            }
+                            PostgresExplorerStep.LIST_COLUMNS -> {
+                                val cols = PostgresDelimitedParser.parseColumnsFromLogLinesAsync(finalLines)
+                                val updatedCols = LinkedHashMap(dbExplorerState.columnsByTable)
+                                if (table != null) {
+                                    updatedCols[DbExplorerCaps.tableKey(database, table)] = cols
+                                }
+                                dbExplorerState.copy(columnsByTable = updatedCols, activeOperation = null)
+                            }
+                            PostgresExplorerStep.PREVIEW_TABLE -> {
+                                val preview = if (table != null) {
+                                    PostgresDelimitedParser.parseTablePreviewFromLogLinesAsync(finalLines, database, table)
+                                } else {
+                                    null
+                                }
+                                dbExplorerState.copy(preview = preview, activeOperation = null)
+                            }
+                        }
+                    },
+                )
+            } catch (ce: CancellationException) {
+                pgPassSidecar?.let { s ->
+                    withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
+                }
+                throw ce
+            } catch (e: Exception) {
+                pgPassSidecar?.let { s ->
+                    withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
+                }
+                val msg = e.message ?: e::class.java.simpleName
+                dbExplorerState = dbExplorerState.copy(activeOperation = null, lastError = msg)
+                snackbarHostState.showSnackbar(msg)
+            } finally {
+                if (!handedOff && runningJob === prepJob) {
+                    runningJob = null
+                }
+            }
+        }
+        runningJob = prepJob
+    }
+
+    fun triggerSftpBrowse(pathSegments: List<String>) {
+        try {
+            ToolExecutionGuard.requireInstalled(manifest, isModuleInstalledCheck)
+        } catch (exception: ModuleNotInstalledException) {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    exception.message ?: resources.getString(R.string.module_not_installed_banner)
+                )
+            }
+            return
+        }
+        if (!isRootfsReady) {
+            scope.launch {
+                snackbarHostState.showSnackbar(resources.getString(R.string.form_runtime_required))
+            }
+            return
+        }
+        if (!VisualExplorerUiPolicy.canTriggerFileExplorerAction(
+                isRunning = runningJob?.isActive == true,
+                isInstalled = isInstalled,
+            )
+        ) {
+            return
+        }
+
+        val capturedConnectionKey = currentSmbConnectionKey
+        val baseValues = formState.values
+        val opLabel = if (pathSegments.isEmpty()) {
+            resources.getString(R.string.explorer_sftp_list_files)
+        } else {
+            pathSegments.joinToString("/")
+        }
+        fileExplorerState = fileExplorerState.copy(
+            selectedShare = null,
+            currentPath = pathSegments,
+            activeOperation = opLabel,
+            lastError = null,
+        )
+        sftpAuthInteractiveHint = null
+
+        var prepJob: Job? = null
+        prepJob = scope.launch {
+            var batchSidecar: SftpBatchFileSidecar? = null
+            var handedOff = false
+            try {
+                val batchLines = SftpActionBuilder.buildListDirectoryBatchLines(pathSegments)
+                batchSidecar = withContext(Dispatchers.IO) {
+                    SftpBatchFileSidecar.create(rootfsDir, batchLines)
+                }
+                val cmdArgv = SftpActionBuilder.buildListDirectoryCommand(
+                    manifest = manifest,
+                    baseValues = baseValues,
+                    batchSidecar = batchSidecar,
+                    isInstalled = isModuleInstalledCheck,
+                )
+                val sidecarToClose = batchSidecar
+                batchSidecar = null
+                handedOff = true
+                if (runningJob === prepJob) {
+                    runningJob = null
+                }
+                launchStandardProcess(
+                    argv = cmdArgv,
+                    enableNmapSidecar = false,
+                    onCleanupSidecar = { sidecarToClose.cleanup() },
+                    isSameConnection = {
+                        VisualExplorerUiPolicy.fileConnectionKey(manifest.id, formState.values, smbDomain) == capturedConnectionKey
+                    },
+                    onFinished = { finalLines ->
+                        val parsed = SftpListParser.parseLogLinesAsync(finalLines)
+                        fileExplorerState = fileExplorerState.copy(
+                            entries = parsed.entries,
+                            truncated = parsed.truncated,
+                            activeOperation = null,
+                        )
+                        sftpAuthInteractiveHint = if (parsed.authRequiresInteractiveHint) {
+                            resources.getString(R.string.explorer_sftp_auth_interactive_hint)
+                        } else {
+                            null
+                        }
+                    },
+                )
+            } catch (ce: CancellationException) {
+                batchSidecar?.let { s ->
+                    withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
+                }
+                throw ce
+            } catch (e: Exception) {
+                batchSidecar?.let { s ->
+                    withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
+                }
+                val msg = e.message ?: e::class.java.simpleName
+                fileExplorerState = fileExplorerState.copy(activeOperation = null, lastError = msg)
                 snackbarHostState.showSnackbar(msg)
             } finally {
                 if (!handedOff && runningJob === prepJob) {
@@ -1460,7 +1989,7 @@ fun ToolDetailScreen(
         }
 
         if (runDecision.useInteractivePty && interactiveSessionManager != null) {
-            if (isDbExplorer && credentialPassword.isNotEmpty()) {
+            if (isMariaDb && credentialPassword.isNotEmpty()) {
                 if (runningJob?.isActive == true) return
                 val pwSnapshot = credentialPassword
                 var prepJob: Job? = null
@@ -1508,7 +2037,99 @@ fun ToolDetailScreen(
                 return
             }
 
-            if (isFileExplorer) {
+            if (isPostgres && credentialPassword.isNotEmpty()) {
+                if (runningJob?.isActive == true) return
+                val pwSnapshot = credentialPassword
+                val host = (formState.values["host"] as? String).orEmpty().trim()
+                val port = (formState.values["port"] as? String)?.trim()?.toIntOrNull()
+                val user = (formState.values["user"] as? String).orEmpty().trim()
+                val dbName = (formState.values["database"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                var prepJob: Job? = null
+                prepJob = scope.launch {
+                    var pgPassSidecar: PgPassFileSidecar? = null
+                    try {
+                        pgPassSidecar = withContext(Dispatchers.IO) {
+                            PgPassFileSidecar.create(
+                                rootfsDir = rootfsDir,
+                                host = host,
+                                port = port,
+                                database = dbName,
+                                username = user,
+                                password = pwSnapshot,
+                            )
+                        }
+                        val baseDisplay = validatedArgv.joinToString(" ")
+                        val displayCmd = PgPassFileSidecar.formatPreview(baseDisplay)
+                        val toClose = pgPassSidecar
+                        pgPassSidecar = null
+                        interactiveSessionManager.start(
+                            manifest = manifest,
+                            argv = validatedArgv,
+                            displayCommand = displayCmd,
+                            extraEnvironment = mapOf("PGPASSFILE" to toClose.guestFilePath),
+                            onSessionCleanup = {
+                                withContext(NonCancellable + Dispatchers.IO) {
+                                    toClose.cleanup()
+                                }
+                            },
+                        )
+                        lastRunWasInteractive = true
+                    } catch (ce: CancellationException) {
+                        pgPassSidecar?.let { s ->
+                            withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
+                        }
+                        throw ce
+                    } catch (e: Exception) {
+                        pgPassSidecar?.let { s ->
+                            withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
+                        }
+                        snackbarHostState.showSnackbar(
+                            e.message ?: resources.getString(R.string.module_not_installed_banner)
+                        )
+                    } finally {
+                        if (runningJob === prepJob) {
+                            runningJob = null
+                        }
+                    }
+                }
+                runningJob = prepJob
+                return
+            }
+
+            if (isRedisCli) {
+                val extraEnv = try {
+                    RedisClientPolicy.buildEnvironment(credentialPassword)
+                } catch (e: Exception) {
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            e.message ?: resources.getString(R.string.form_runtime_required)
+                        )
+                    }
+                    return
+                }
+                val displayCmd = RedisClientPolicy.formatDisplayCommand(
+                    argv = validatedArgv,
+                    hasPassword = credentialPassword.isNotEmpty(),
+                )
+                try {
+                    interactiveSessionManager.start(
+                        manifest = manifest,
+                        argv = validatedArgv,
+                        displayCommand = displayCmd,
+                        extraEnvironment = extraEnv,
+                    )
+                    lastRunWasInteractive = true
+                } catch (exception: ModuleNotInstalledException) {
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            exception.message ?: resources.getString(R.string.module_not_installed_banner)
+                        )
+                    }
+                }
+                return
+            }
+
+            if (isSmbClient) {
                 if (runningJob?.isActive == true) return
                 val share = smbShareName.trim()
                 if (share.isEmpty() || !SmbPathValidator.isSafeShareName(share)) {
@@ -1608,7 +2229,7 @@ fun ToolDetailScreen(
             return
         }
 
-        if (isDbExplorer && credentialPassword.isNotEmpty()) {
+        if (isMariaDb && credentialPassword.isNotEmpty()) {
             if (runningJob?.isActive == true) return
             val pwSnapshot = credentialPassword
             lastRunWasInteractive = false
@@ -1654,7 +2275,84 @@ fun ToolDetailScreen(
             return
         }
 
-        if (isFileExplorer) {
+        if (isPostgres && credentialPassword.isNotEmpty()) {
+            if (runningJob?.isActive == true) return
+            val pwSnapshot = credentialPassword
+            val host = (formState.values["host"] as? String).orEmpty().trim()
+            val port = (formState.values["port"] as? String)?.trim()?.toIntOrNull()
+            val user = (formState.values["user"] as? String).orEmpty().trim()
+            val dbName = (formState.values["database"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            lastRunWasInteractive = false
+            var prepJob: Job? = null
+            prepJob = scope.launch {
+                var pgPassSidecar: PgPassFileSidecar? = null
+                var handedOff = false
+                try {
+                    pgPassSidecar = withContext(Dispatchers.IO) {
+                        PgPassFileSidecar.create(
+                            rootfsDir = rootfsDir,
+                            host = host,
+                            port = port,
+                            database = dbName,
+                            username = user,
+                            password = pwSnapshot,
+                        )
+                    }
+                    val toClose = pgPassSidecar
+                    pgPassSidecar = null
+                    handedOff = true
+                    if (runningJob === prepJob) {
+                        runningJob = null
+                    }
+                    launchStandardProcess(
+                        argv = validatedArgv,
+                        enableNmapSidecar = false,
+                        extraEnvironment = mapOf("PGPASSFILE" to toClose.guestFilePath),
+                        onCleanupSidecar = { toClose.cleanup() },
+                    )
+                } catch (ce: CancellationException) {
+                    pgPassSidecar?.let { s ->
+                        withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
+                    }
+                    throw ce
+                } catch (e: Exception) {
+                    pgPassSidecar?.let { s ->
+                        withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
+                    }
+                    snackbarHostState.showSnackbar(
+                        e.message ?: resources.getString(R.string.form_runtime_required)
+                    )
+                } finally {
+                    if (!handedOff && runningJob === prepJob) {
+                        runningJob = null
+                    }
+                }
+            }
+            runningJob = prepJob
+            return
+        }
+
+        if (isRedisCli) {
+            val extraEnv = try {
+                RedisClientPolicy.buildEnvironment(credentialPassword)
+            } catch (e: Exception) {
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        e.message ?: resources.getString(R.string.form_runtime_required)
+                    )
+                }
+                return
+            }
+            lastRunWasInteractive = false
+            launchStandardProcess(
+                argv = validatedArgv,
+                enableNmapSidecar = false,
+                extraEnvironment = extraEnv,
+            )
+            return
+        }
+
+        if (isSmbClient) {
             if (runningJob?.isActive == true) return
             val capturedConnectionKey = currentSmbConnectionKey
             val host = (formState.values["list_host"] as? String).orEmpty().trim()
@@ -1913,20 +2611,26 @@ fun ToolDetailScreen(
                             }
                         }
 
-                        if (isDbExplorer || isFileExplorer) {
+                        if (showCredentialsCard) {
                             item(key = "session_credentials") {
+                                val passwordLabel = when {
+                                    isPostgres -> stringResource(R.string.credential_psql_password_label)
+                                    isRedisCli -> stringResource(R.string.credential_redis_password_label)
+                                    else -> stringResource(R.string.credential_password_label)
+                                }
                                 SessionCredentialsCard(
                                     password = credentialPassword,
                                     onPasswordChange = { credentialPassword = it },
                                     showPassword = showPassword,
                                     onToggleShowPassword = { showPassword = !showPassword },
-                                    showDomain = isFileExplorer,
+                                    showDomain = isSmbClient,
                                     domain = smbDomain,
                                     onDomainChange = { smbDomain = it },
-                                    credentialsDisabled = isFileExplorer && smbNoPass,
-                                    showTargetShare = isFileExplorer && interactiveDecision.useInteractivePty,
+                                    credentialsDisabled = isSmbClient && smbNoPass,
+                                    showTargetShare = isSmbClient && interactiveDecision.useInteractivePty,
                                     targetShare = smbShareName,
                                     onTargetShareChange = { smbShareName = it },
+                                    passwordLabel = passwordLabel,
                                 )
                             }
                         }
@@ -2322,25 +3026,44 @@ fun ToolDetailScreen(
                                     )
                                 }
                                 ExplorerMode.DB_EXPLORER -> {
-                                    val canConnectDb =
-                                        !(formState.values["host"] as? String).isNullOrBlank() &&
-                                            !(formState.values["user"] as? String).isNullOrBlank()
+                                    val canConnectDb = when {
+                                        isSqlite -> !(formState.values["db_file"] as? String).isNullOrBlank()
+                                        else ->
+                                            !(formState.values["host"] as? String).isNullOrBlank() &&
+                                                !(formState.values["user"] as? String).isNullOrBlank()
+                                    }
                                     dbExplorerItems(
                                         state = dbExplorerState,
                                         canConnect = canConnectDb,
                                         isRunning = runningJob?.isActive == true,
                                         isInstalled = isInstalled,
                                         onListDatabases = {
-                                            triggerDbExplorerStep(MariaDbExplorerStep.LIST_DATABASES, null, null)
+                                            when {
+                                                isSqlite -> triggerSqliteExplorerStep(SqliteExplorerStep.LIST_DATABASES, null, null)
+                                                isPostgres -> triggerPostgresExplorerStep(PostgresExplorerStep.LIST_DATABASES, null, null)
+                                                else -> triggerDbExplorerStep(MariaDbExplorerStep.LIST_DATABASES, null, null)
+                                            }
                                         },
                                         onSelectDatabase = { db ->
-                                            triggerDbExplorerStep(MariaDbExplorerStep.LIST_TABLES, db, null)
+                                            when {
+                                                isSqlite -> triggerSqliteExplorerStep(SqliteExplorerStep.LIST_TABLES, db, null)
+                                                isPostgres -> triggerPostgresExplorerStep(PostgresExplorerStep.LIST_TABLES, db, null)
+                                                else -> triggerDbExplorerStep(MariaDbExplorerStep.LIST_TABLES, db, null)
+                                            }
                                         },
                                         onSelectTable = { db, table ->
-                                            triggerDbExplorerStep(MariaDbExplorerStep.LIST_COLUMNS, db, table)
+                                            when {
+                                                isSqlite -> triggerSqliteExplorerStep(SqliteExplorerStep.LIST_COLUMNS, db, table)
+                                                isPostgres -> triggerPostgresExplorerStep(PostgresExplorerStep.LIST_COLUMNS, db, table)
+                                                else -> triggerDbExplorerStep(MariaDbExplorerStep.LIST_COLUMNS, db, table)
+                                            }
                                         },
                                         onPreviewTable = { db, table ->
-                                            triggerDbExplorerStep(MariaDbExplorerStep.PREVIEW_TABLE, db, table)
+                                            when {
+                                                isSqlite -> triggerSqliteExplorerStep(SqliteExplorerStep.PREVIEW_TABLE, db, table)
+                                                isPostgres -> triggerPostgresExplorerStep(PostgresExplorerStep.PREVIEW_TABLE, db, table)
+                                                else -> triggerDbExplorerStep(MariaDbExplorerStep.PREVIEW_TABLE, db, table)
+                                            }
                                         },
                                         onNavigateDatabases = {
                                             dbExplorerState = dbExplorerState.copy(
@@ -2358,25 +3081,40 @@ fun ToolDetailScreen(
                                     )
                                 }
                                 ExplorerMode.FILE_EXPLORER -> {
-                                    val canConnectSmb =
+                                    val canConnectFile = if (isSftp) {
+                                        !(formState.values["host"] as? String).isNullOrBlank()
+                                    } else {
                                         !(formState.values["list_host"] as? String).isNullOrBlank()
+                                    }
                                     fileExplorerItems(
                                         state = fileExplorerState,
-                                        canConnect = canConnectSmb,
+                                        canConnect = canConnectFile,
                                         isRunning = runningJob?.isActive == true,
                                         isInstalled = isInstalled,
                                         onListShares = {
-                                            triggerSmbBrowse(share = null, pathSegments = emptyList())
+                                            if (isSftp) {
+                                                triggerSftpBrowse(pathSegments = emptyList())
+                                            } else {
+                                                triggerSmbBrowse(share = null, pathSegments = emptyList())
+                                            }
                                         },
                                         onOpenShare = { share ->
-                                            triggerSmbBrowse(share = share, pathSegments = emptyList())
+                                            if (!isSftp) {
+                                                triggerSmbBrowse(share = share, pathSegments = emptyList())
+                                            }
                                         },
                                         onOpenDirectory = { entry ->
-                                            val share = fileExplorerState.selectedShare ?: return@fileExplorerItems
-                                            triggerSmbBrowse(
-                                                share = share,
-                                                pathSegments = fileExplorerState.currentPath + entry.name,
-                                            )
+                                            if (isSftp) {
+                                                triggerSftpBrowse(
+                                                    pathSegments = fileExplorerState.currentPath + entry.name,
+                                                )
+                                            } else {
+                                                val share = fileExplorerState.selectedShare ?: return@fileExplorerItems
+                                                triggerSmbBrowse(
+                                                    share = share,
+                                                    pathSegments = fileExplorerState.currentPath + entry.name,
+                                                )
+                                            }
                                         },
                                         onDownloadFile = { entry ->
                                             if (!isInstalled || runningJob?.isActive == true) return@fileExplorerItems
@@ -2410,9 +3148,13 @@ fun ToolDetailScreen(
                                             )
                                         },
                                         onNavigateUp = {
-                                            val share = fileExplorerState.selectedShare ?: return@fileExplorerItems
                                             val parent = fileExplorerState.currentPath.dropLast(1)
-                                            triggerSmbBrowse(share = share, pathSegments = parent)
+                                            if (isSftp) {
+                                                triggerSftpBrowse(pathSegments = parent)
+                                            } else {
+                                                val share = fileExplorerState.selectedShare ?: return@fileExplorerItems
+                                                triggerSmbBrowse(share = share, pathSegments = parent)
+                                            }
                                         },
                                         onUnsafeEntryClick = { entry ->
                                             scope.launch {
@@ -2423,6 +3165,8 @@ fun ToolDetailScreen(
                                             }
                                         },
                                         onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
+                                        skipShares = VisualExplorerUiPolicy.shouldSkipSharesForFileExplorer(manifest),
+                                        authInteractiveHint = if (isSftp) sftpAuthInteractiveHint else null,
                                     )
                                 }
                                 ExplorerMode.BINARY_JSON -> {
@@ -3035,6 +3779,7 @@ private fun SessionCredentialsCard(
     targetShare: String,
     onTargetShareChange: (String) -> Unit,
     modifier: Modifier = Modifier,
+    passwordLabel: String = stringResource(R.string.credential_password_label),
 ) {
     OutlinedCard(modifier = modifier.fillMaxWidth()) {
         Column(
@@ -3058,7 +3803,7 @@ private fun SessionCredentialsCard(
                 enabled = !credentialsDisabled,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text(text = stringResource(R.string.credential_password_label)) },
+                label = { Text(text = passwordLabel) },
                 visualTransformation = if (showPassword) {
                     VisualTransformation.None
                 } else {

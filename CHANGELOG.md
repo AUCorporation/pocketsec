@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **5 New Built-in Alpine Tools (`22 → 27` Modules, `13` `INTERACTIVE`-Capable Tools):**
+  - **`sqlite3` (`hybrid` + `db_explorer` + `Quick`):** Added read-only `SqliteDbExplorer` (`-readonly -json`, `kotlinx.serialization.json` on `Dispatchers.Default`, `50 × 50 × 256` OOM bounds, strict double-quoted identifier escaping, SAF local database selection) reusing virtualized `dbExplorerItems`.
+  - **`psql` (`hybrid` + `db_explorer` + `Quick`):** Added read-only `PostgresDbExplorer` (`-w -X`, `PGOPTIONS=-c default_transaction_read_only=on`, `Dispatchers.Default` TSV parsing) with atomic `0600` symlink-safe `PgPassFileSidecar` (`PGPASSFILE` env isolation, `[redacted pgpass file]` previews, `NonCancellable` + PTY `onSessionCleanup` deletion), reusing `dbExplorerItems`, plus `nmap` port `5432`/PostgreSQL handoff.
+  - **`sftp` (`hybrid` + `file_explorer` + `Quick`):** Added `SftpFileExplorer` (`BatchMode=yes`, `SftpBatchFileSidecar` atomic `0600`, `SftpPathValidator` blocking `!` local shell escapes, wildcards, quotes, and `..` traversal, `250`-entry `ls -la` parsing on `Dispatchers.Default`, and bounded `25 MiB` SAF `Save to Device…` downloads via `SftpDownloadSidecar`), reusing virtualized `fileExplorerItems` (`skipShares = true` + password-auth interactive guidance), plus `nmap` port `22`/SSH → `SFTP` handoff alongside `SSH`.
+  - **`redis-cli` (`hybrid` + `Quick`):** Added `RedisClientPolicy` with allowlisted `REDISCLI_AUTH` environment isolation (never `-a`/`--pass` in argv, `[redacted REDISCLI_AUTH]` previews), safe subcommand tokenization, TLS/ACL/DB-index parameters, and `nmap` port `6379`/Redis handoff.
+  - **`socat` (`hybrid` + `Quick`):** Added structured `SocatCommandPolicy` (`tcp_connect`, `tcp_listen`, `tls_connect`, `udp_connect`, `tcp_forward`; TLS `verify=1` default) strictly blocking `EXEC:`, `SYSTEM:`, `SHELL:`, `exec=`, `system=`, and `shell=` directives; extended `TerminalReadinessEvaluator`, `InteractiveExecutionPolicy`, SPDX `WITH` exception validation (`blessing`, `PostgreSQL`, `GPL-2.0-only WITH OpenSSL-Exception`), offline guides, and synchronized `THIRD_PARTY_LICENSES.md` / `app/src/main/assets/licenses/third_party_licenses.md`.
+
 ## [0.2.6] - 2026-12-30
 
 ### Performance

@@ -50,18 +50,24 @@ import com.aucorp.pocketsec.core.explorer.MariaDbIdentifierValidator
 import com.aucorp.pocketsec.core.explorer.NmapHostResult
 import com.aucorp.pocketsec.core.explorer.NmapPortResult
 import com.aucorp.pocketsec.core.explorer.NmapScanSummary
+import com.aucorp.pocketsec.core.explorer.PgPassFileSidecar
 import com.aucorp.pocketsec.core.explorer.PortHandoffPlanner
 import com.aucorp.pocketsec.core.explorer.PortHandoffTarget
+import com.aucorp.pocketsec.core.explorer.PostgresExplorerStep
+import com.aucorp.pocketsec.core.explorer.PostgresIdentifierValidator
 import com.aucorp.pocketsec.core.explorer.RemoteFileEntry
 import com.aucorp.pocketsec.core.explorer.SearchSploitEntry
 import com.aucorp.pocketsec.core.explorer.SearchSploitExplorerResult
 import com.aucorp.pocketsec.core.explorer.SmbAuthFileSidecar
+import com.aucorp.pocketsec.core.explorer.SqliteExplorerStep
+import com.aucorp.pocketsec.core.explorer.SqliteIdentifierValidator
 import com.aucorp.pocketsec.core.explorer.SqlmapColumn
 import com.aucorp.pocketsec.core.explorer.SqlmapDumpTable
 import com.aucorp.pocketsec.core.explorer.SqlmapGuidedExplorerParser
 import com.aucorp.pocketsec.core.explorer.SqlmapGuidedParseResult
 import com.aucorp.pocketsec.core.explorer.SqlmapGuidedStep
 import com.aucorp.pocketsec.core.explorer.SqlmapGuidedValidator
+import com.aucorp.pocketsec.domain.RedisClientPolicy
 import com.aucorp.pocketsec.domain.model.ExplorerMode
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.ui.form.CommandPreview
@@ -211,12 +217,93 @@ object VisualExplorerUiPolicy {
         return true
     }
 
-    fun dbConnectionKey(values: Map<String, Any?>): String {
-        val host = (values["host"] as? String).orEmpty().trim()
-        val port = (values["port"] as? String).orEmpty().trim()
-        val user = (values["user"] as? String).orEmpty().trim()
-        val skipSsl = (values["skip_ssl"] as? Boolean == true).toString()
-        return "$host|$port|$user|$skipSsl"
+    fun canTriggerSqliteExplorerStep(
+        isRunning: Boolean,
+        step: SqliteExplorerStep,
+        database: String? = null,
+        table: String? = null,
+        isInstalled: Boolean = true,
+    ): Boolean {
+        if (!isInstalled || isRunning) return false
+        return when (step) {
+            SqliteExplorerStep.LIST_DATABASES -> true
+            SqliteExplorerStep.LIST_TABLES ->
+                database != null && SqliteIdentifierValidator.isValidIdentifier(database)
+            SqliteExplorerStep.LIST_COLUMNS,
+            SqliteExplorerStep.PREVIEW_TABLE,
+            -> database != null &&
+                table != null &&
+                SqliteIdentifierValidator.isValidIdentifier(database) &&
+                SqliteIdentifierValidator.isValidIdentifier(table)
+        }
+    }
+
+    fun canTriggerPostgresExplorerStep(
+        isRunning: Boolean,
+        step: PostgresExplorerStep,
+        database: String? = null,
+        table: String? = null,
+        isInstalled: Boolean = true,
+    ): Boolean {
+        if (!isInstalled || isRunning) return false
+        return when (step) {
+            PostgresExplorerStep.LIST_DATABASES -> true
+            PostgresExplorerStep.LIST_TABLES ->
+                database != null && PostgresIdentifierValidator.isValidDatabaseName(database)
+            PostgresExplorerStep.LIST_COLUMNS,
+            PostgresExplorerStep.PREVIEW_TABLE,
+            -> database != null &&
+                table != null &&
+                PostgresIdentifierValidator.isValidDatabaseName(database) &&
+                PostgresIdentifierValidator.isValidQualifiedTable(table)
+        }
+    }
+
+    fun shouldSkipSharesForFileExplorer(manifest: ToolManifest): Boolean {
+        return manifest.id == "sftp"
+    }
+
+    fun showsTransientPasswordCard(manifest: ToolManifest): Boolean {
+        return manifest.id == "mariadb" ||
+            manifest.id == "psql" ||
+            manifest.id == "smbclient" ||
+            manifest.id == "redis-cli"
+    }
+
+    fun dbConnectionKey(values: Map<String, Any?>, toolId: String = "mariadb"): String {
+        return when (toolId) {
+            "sqlite3" -> (values["db_file"] as? String).orEmpty().trim()
+            "psql" -> {
+                val host = (values["host"] as? String).orEmpty().trim()
+                val port = (values["port"] as? String).orEmpty().trim()
+                val user = (values["user"] as? String).orEmpty().trim()
+                val database = (values["database"] as? String).orEmpty().trim()
+                "$host|$port|$user|$database"
+            }
+            else -> {
+                val host = (values["host"] as? String).orEmpty().trim()
+                val port = (values["port"] as? String).orEmpty().trim()
+                val user = (values["user"] as? String).orEmpty().trim()
+                val skipSsl = (values["skip_ssl"] as? Boolean == true).toString()
+                "$host|$port|$user|$skipSsl"
+            }
+        }
+    }
+
+    fun fileConnectionKey(
+        toolId: String,
+        values: Map<String, Any?>,
+        domain: String = "",
+    ): String {
+        return if (toolId == "sftp") {
+            val host = (values["host"] as? String).orEmpty().trim()
+            val user = (values["user"] as? String).orEmpty().trim()
+            val port = (values["port"] as? String).orEmpty().trim()
+            val identityFile = (values["identity_file"] as? String).orEmpty().trim()
+            "$host|$user|$port|$identityFile"
+        } else {
+            smbConnectionKey(values, domain)
+        }
     }
 
     fun smbConnectionKey(values: Map<String, Any?>, domain: String): String {
@@ -241,8 +328,31 @@ object VisualExplorerUiPolicy {
         user: String = "",
     ): CommandPreview {
         if (basePreview !is CommandPreview.Ready) return basePreview
-        return when (manifest.explorerMode) {
-            ExplorerMode.DB_EXPLORER -> {
+        return when {
+            manifest.id == "redis-cli" -> {
+                if (!hasPassword) {
+                    basePreview
+                } else {
+                    CommandPreview.Ready(
+                        argv = basePreview.argv,
+                        displayCommand = RedisClientPolicy.formatDisplayCommand(
+                            argv = basePreview.argv,
+                            hasPassword = true,
+                        ),
+                    )
+                }
+            }
+            manifest.id == "psql" -> {
+                if (!hasPassword) {
+                    basePreview
+                } else {
+                    CommandPreview.Ready(
+                        argv = basePreview.argv,
+                        displayCommand = PgPassFileSidecar.formatPreview(basePreview.displayCommand),
+                    )
+                }
+            }
+            manifest.explorerMode == ExplorerMode.DB_EXPLORER && manifest.id == "mariadb" -> {
                 if (!hasPassword) {
                     basePreview
                 } else {
@@ -253,7 +363,7 @@ object VisualExplorerUiPolicy {
                     )
                 }
             }
-            ExplorerMode.FILE_EXPLORER -> {
+            manifest.explorerMode == ExplorerMode.FILE_EXPLORER && manifest.id == "smbclient" -> {
                 if (noPass || user.isBlank() || (!hasPassword && !hasDomain)) {
                     basePreview
                 } else {
