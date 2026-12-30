@@ -48,10 +48,14 @@ import androidx.compose.ui.unit.dp
 import com.aucorp.pocketsec.R
 import com.aucorp.pocketsec.core.bootstrap.BootstrapState
 import com.aucorp.pocketsec.domain.ModuleCategory
+import com.aucorp.pocketsec.domain.ModuleInstallProgress
 import com.aucorp.pocketsec.domain.model.ModuleType
+import com.aucorp.pocketsec.ui.components.BusyModuleProgressSlot
+import com.aucorp.pocketsec.ui.components.EmptyInstallProgressFlow
 import com.aucorp.pocketsec.ui.components.HighImpactBadge
 import com.aucorp.pocketsec.ui.components.InteractiveBadge
 import com.aucorp.pocketsec.ui.components.RootBadge
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Modular Store screen for bootstrapping Alpine and installing/removing tool modules.
@@ -75,6 +79,7 @@ fun StoreScreen(
     listState: LazyListState = rememberLazyListState(),
     categoryScrollState: ScrollState = rememberScrollState(),
     preFilteredItems: List<StoreModuleItem>? = null,
+    installProgressFlow: StateFlow<Map<String, ModuleInstallProgress>> = EmptyInstallProgressFlow,
 ) {
     val filteredItems = remember(items, selectedCategory, searchQuery, preFilteredItems) {
         preFilteredItems ?: StoreFilter.filter(
@@ -187,6 +192,7 @@ fun StoreScreen(
                     isBusy = isBusy,
                     isRootfsReady = isRootfsReady,
                     rootModeEnabled = rootModeEnabled,
+                    installProgressFlow = installProgressFlow,
                     onInstall = { onInstallModule(item.entry.id) },
                     onUninstall = { onUninstallModule(item.entry.id) },
                     onOpen = { onOpenTool(item.entry.id) },
@@ -254,6 +260,7 @@ private fun StoreModuleCard(
     isBusy: Boolean,
     isRootfsReady: Boolean,
     rootModeEnabled: Boolean,
+    installProgressFlow: StateFlow<Map<String, ModuleInstallProgress>>,
     onInstall: () -> Unit,
     onUninstall: () -> Unit,
     onOpen: () -> Unit,
@@ -339,15 +346,10 @@ private fun StoreModuleCard(
             }
 
             if (isBusy) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                Text(
-                    text = if (item.isInstalled) {
-                        stringResource(R.string.store_uninstalling)
-                    } else {
-                        stringResource(R.string.store_installing)
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                BusyModuleProgressSlot(
+                    moduleId = item.entry.id,
+                    isUninstalling = item.isInstalled,
+                    installProgressFlow = installProgressFlow,
                 )
             }
 

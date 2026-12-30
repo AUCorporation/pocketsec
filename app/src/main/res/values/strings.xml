@@ -49,8 +49,14 @@
     <string name="store_search_hint">Search tools…</string>
     <string name="store_empty_title">No matching modules</string>
     <string name="store_empty_body">Try another category filter or search term.</string>
-    <string name="store_installing">Installing…</string>
     <string name="store_uninstalling">Removing…</string>
+    <string name="install_phase_preparing">Preparing…</string>
+    <string name="install_phase_fetching_index">Fetching package index…</string>
+    <string name="install_phase_downloading">Downloading…</string>
+    <string name="install_phase_verifying">Verifying…</string>
+    <string name="install_phase_extracting">Extracting…</string>
+    <string name="install_phase_installing">Installing…</string>
+    <string name="install_phase_finalizing">Finalizing…</string>
     <string name="store_installed">Installed</string>
     <string name="store_requires_runtime_note">Install the Alpine runtime first to install and run tools.</string>
 

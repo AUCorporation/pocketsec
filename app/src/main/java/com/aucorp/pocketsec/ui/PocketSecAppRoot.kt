@@ -409,6 +409,8 @@ fun PocketSecAppRoot(container: AppContainer) {
                             }
                         },
                         isInstalled = detail.first.id in installedModuleIds,
+                        isBusy = detail.first.id in busyModuleIds,
+                        installProgressFlow = container.installProgressByModule,
                         isModuleInstalledCheck = { id ->
                             id in installedModuleIds && container.isModuleInstalled(id)
                         },
@@ -563,6 +565,7 @@ fun PocketSecAppRoot(container: AppContainer) {
                                 isRootfsReady = isRootfsReady,
                                 bootstrapState = bootstrapState,
                                 busyModuleIds = busyModuleIds,
+                                installProgressFlow = container.installProgressByModule,
                                 rootModeEnabled = settings.executionMode == ExecutionMode.ROOT,
                                 onSelectCategory = { selectedCategoryName = it?.name },
                                 onSearchQueryChange = { searchQuery = it },

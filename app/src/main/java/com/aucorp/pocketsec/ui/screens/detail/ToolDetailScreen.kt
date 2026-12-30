@@ -140,6 +140,7 @@ import com.aucorp.pocketsec.core.explorer.SqlmapGuidedStep
 import com.aucorp.pocketsec.data.files.WorkspaceFileRepository
 import com.aucorp.pocketsec.domain.CommandBuildException
 import com.aucorp.pocketsec.domain.InteractiveExecutionPolicy
+import com.aucorp.pocketsec.domain.ModuleInstallProgress
 import com.aucorp.pocketsec.domain.NucleiCommandPolicy
 import com.aucorp.pocketsec.domain.NucleiTemplateCategory
 import com.aucorp.pocketsec.domain.RedisClientPolicy
@@ -152,6 +153,8 @@ import com.aucorp.pocketsec.domain.model.OutputTipLevel
 import com.aucorp.pocketsec.domain.model.ResourceImpact
 import com.aucorp.pocketsec.domain.model.ToolExecutionMode
 import com.aucorp.pocketsec.domain.model.ToolManifest
+import com.aucorp.pocketsec.ui.components.BusyModuleProgressSlot
+import com.aucorp.pocketsec.ui.components.EmptyInstallProgressFlow
 import com.aucorp.pocketsec.ui.components.HighImpactBadge
 import com.aucorp.pocketsec.ui.components.InteractiveBadge
 import com.aucorp.pocketsec.ui.components.RootBadge
@@ -169,6 +172,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -211,6 +215,8 @@ fun ToolDetailScreen(
     onGoToStore: () -> Unit = onBack,
     nucleiTemplateCategories: List<NucleiTemplateCategory> = emptyList(),
     onInstallNucleiTemplates: () -> Unit = onGoToStore,
+    isBusy: Boolean = false,
+    installProgressFlow: StateFlow<Map<String, ModuleInstallProgress>> = EmptyInstallProgressFlow,
 ) {
     if (manifest.moduleType == ModuleType.RESOURCE) {
         BackHandler(onBack = onBack)
@@ -222,6 +228,8 @@ fun ToolDetailScreen(
             onBack = onBack,
             isInstalled = isInstalled,
             onGoToStore = onGoToStore,
+            isBusy = isBusy,
+            installProgressFlow = installProgressFlow,
             modifier = modifier,
         )
         return
@@ -2626,6 +2634,19 @@ fun ToolDetailScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        if (isBusy) {
+                            item(key = "module_busy_progress", contentType = "busy_progress") {
+                                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                                    BusyModuleProgressSlot(
+                                        moduleId = manifest.id,
+                                        isUninstalling = isInstalled,
+                                        installProgressFlow = installProgressFlow,
+                                        modifier = Modifier.padding(14.dp),
+                                    )
+                                }
+                            }
+                        }
+
                         if (!isInstalled) {
                             item(key = "not_installed_banner") {
                                 ModuleNotInstalledBannerCard(
@@ -3591,6 +3612,8 @@ private fun ResourcePackDetailScreen(
     modifier: Modifier = Modifier,
     isInstalled: Boolean = true,
     onGoToStore: () -> Unit = onBack,
+    isBusy: Boolean = false,
+    installProgressFlow: StateFlow<Map<String, ModuleInstallProgress>> = EmptyInstallProgressFlow,
 ) {
     val resources = LocalResources.current
     var selectedTabIndex by remember(manifest.id) { mutableIntStateOf(0) }
@@ -3686,6 +3709,19 @@ private fun ResourcePackDetailScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        if (isBusy) {
+                            item(key = "resource_busy_progress", contentType = "busy_progress") {
+                                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                                    BusyModuleProgressSlot(
+                                        moduleId = manifest.id,
+                                        isUninstalling = isInstalled,
+                                        installProgressFlow = installProgressFlow,
+                                        modifier = Modifier.padding(14.dp),
+                                    )
+                                }
+                            }
+                        }
+
                         if (!isInstalled) {
                             item(key = "resource_not_installed_banner") {
                                 ModuleNotInstalledBannerCard(
