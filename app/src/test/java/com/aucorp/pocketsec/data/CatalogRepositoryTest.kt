@@ -38,15 +38,15 @@ class CatalogRepositoryTest {
     }
 
     @Test
-    fun loadsAll22MvpManifestsGuidesAndBuildsEveryPresetSafely() {
+    fun loadsAll27ManifestsGuidesAndBuildsEveryPresetSafely(): Unit {
         val index = repository.loadIndex()
         assertEquals(1, index.schemaVersion)
-        assertEquals("Expected all 22 modules in index.json", 22, index.modules.size)
+        assertEquals("Expected all 27 modules in index.json", 27, index.modules.size)
 
         var totalPresetsValidated = 0
         var toolCount = 0
         var resourceCount = 0
-        val loadedById = LinkedHashMap<String, ToolManifest>(22)
+        val loadedById = LinkedHashMap<String, ToolManifest>(27)
         for (entry in index.modules) {
             val manifest = repository.loadManifest(entry.id)
             loadedById[manifest.id] = manifest
@@ -114,7 +114,7 @@ class CatalogRepositoryTest {
                     manifest.parameters.firstOrNull { it.id == paramId }?.requiresRoot == true
                 }
                 val mode = if (presetRequiresRoot) ExecutionMode.ROOT else ExecutionMode.PROOT
-                val overrides = buildRequiredOverrides(manifest, activePresetKeys)
+                val overrides = buildRequiredOverrides(manifest, activePresetKeys, preset.values)
 
                 val argv = SafeCommandBuilder.buildFromPreset(
                     manifest = manifest,
@@ -128,9 +128,9 @@ class CatalogRepositoryTest {
             }
         }
 
-        assertEquals("Expected 21 executable tools in catalog", 21, toolCount)
+        assertEquals("Expected 26 executable tools in catalog", 26, toolCount)
         assertEquals("Expected 1 non-executable resource pack in catalog", 1, resourceCount)
-        assertTrue("Expected >= 44 total presets validated across 21 tools", totalPresetsValidated >= 44)
+        assertTrue("Expected >= 55 total presets validated across 26 tools", totalPresetsValidated >= 55)
 
         // Verify legal.license_notes and module-level resource_impact deserialization on new modules.
         for (id in listOf("nikto", "aircrack-ng", "sslscan", "searchsploit")) {
@@ -168,11 +168,22 @@ class CatalogRepositoryTest {
             nikto.legal.licenseNotes?.contains("perl-net-ssleay") == true,
         )
 
-        // Verify execution_mode & explorer_mode across all 22 modules:
-        // - execution_mode: ssh = INTERACTIVE; netcat, radare2, mariadb & smbclient = HYBRID; all other 17 = STANDARD.
-        // - explorer_mode: searchsploit = CARDS; nmap = PORTS; sqlmap = GUIDED_DB; mariadb = DB_EXPLORER;
-        //   smbclient = FILE_EXPLORER; radare2 = BINARY_JSON; other 16 = NONE.
-        val hybridIds = setOf("netcat", "radare2", "mariadb", "smbclient")
+        // Verify execution_mode & explorer_mode across all 27 modules:
+        // - execution_mode: ssh = INTERACTIVE; netcat, radare2, mariadb, smbclient, sqlite3, psql,
+        //   sftp, redis-cli & socat = HYBRID; all other 17 = STANDARD.
+        // - explorer_mode: searchsploit = CARDS; nmap = PORTS; sqlmap = GUIDED_DB; mariadb/sqlite3/psql = DB_EXPLORER;
+        //   smbclient/sftp = FILE_EXPLORER; radare2 = BINARY_JSON; other 18 = NONE.
+        val hybridIds = setOf(
+            "netcat",
+            "radare2",
+            "mariadb",
+            "smbclient",
+            "sqlite3",
+            "psql",
+            "sftp",
+            "redis-cli",
+            "socat",
+        )
         val expectedExplorerModes = mapOf(
             "searchsploit" to ExplorerMode.CARDS,
             "nmap" to ExplorerMode.PORTS,
@@ -180,6 +191,9 @@ class CatalogRepositoryTest {
             "mariadb" to ExplorerMode.DB_EXPLORER,
             "smbclient" to ExplorerMode.FILE_EXPLORER,
             "radare2" to ExplorerMode.BINARY_JSON,
+            "sqlite3" to ExplorerMode.DB_EXPLORER,
+            "psql" to ExplorerMode.DB_EXPLORER,
+            "sftp" to ExplorerMode.FILE_EXPLORER,
         )
         val expectedInteractiveCapableIds = setOf(
             "ssh",
@@ -190,6 +204,11 @@ class CatalogRepositoryTest {
             "sqlmap",
             "mariadb",
             "smbclient",
+            "sqlite3",
+            "psql",
+            "sftp",
+            "redis-cli",
+            "socat",
         )
 
         for ((id, manifest) in loadedById) {
@@ -222,18 +241,18 @@ class CatalogRepositoryTest {
             )
         }
         assertEquals(
-            "Expected interactive-capable catalog modules to be strictly the 8 interactive/explorer tools",
+            "Expected interactive-capable catalog modules to be strictly the 13 interactive/explorer tools",
             expectedInteractiveCapableIds,
             loadedById.values.filter { it.isInteractiveCapable }.map { it.id }.toSet(),
         )
     }
 
     @Test
-    fun loadAllManifestsReturnsAll22WithValidLegalMetadata() {
+    fun loadAllManifestsReturnsAll27WithValidLegalMetadata(): Unit {
         val index = repository.loadIndex()
         val manifests = repository.loadAllManifests()
 
-        assertEquals(22, manifests.size)
+        assertEquals(27, manifests.size)
         assertEquals(index.modules.map { it.id }, manifests.map { it.id })
 
         for (manifest in manifests) {
@@ -584,6 +603,7 @@ class CatalogRepositoryTest {
     private fun buildRequiredOverrides(
         manifest: ToolManifest,
         presetKeys: Set<String>,
+        presetValues: Map<String, kotlinx.serialization.json.JsonPrimitive> = emptyMap(),
     ): Map<String, Any> {
         val overrides = LinkedHashMap<String, Any>()
         val activeKeys = HashSet<String>(presetKeys)
@@ -593,16 +613,17 @@ class CatalogRepositoryTest {
             if (!isRequired || param.id in activeKeys) continue
             if (param.conflictsWith.any { it in activeKeys }) continue
             val sampleValue: Any = when (param.id) {
-                "target", "host", "list_host" -> "10.10.10.10"
+                "target", "host", "list_host", "forward_host" -> "10.10.10.10"
                 "url" -> if (manifest.id == "sqlmap") {
                     "http://10.10.10.10/item.php?id=1&cat=2"
                 } else {
                     "http://10.10.10.10/FUZZ"
                 }
                 "wordlist" -> "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt"
-                "file_path", "hash_file", "capture_file", "read_file" -> "/work/sample.bin"
+                "file_path", "hash_file", "capture_file", "read_file", "db_file", "identity_file" -> "/work/sample.bin"
                 "directory" -> "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists"
                 "user" -> "admin"
+                "port", "forward_port" -> 8080
                 else -> when (InputValidator.inferFormat(param)) {
                     InputFormat.IP_OR_HOST -> "10.10.10.10"
                     InputFormat.HOST_OR_HOST_PORT -> "example.com:443"
@@ -621,6 +642,20 @@ class CatalogRepositoryTest {
             }
             overrides[param.id] = sampleValue
             activeKeys.add(param.id)
+        }
+        if (manifest.id == "socat") {
+            val mode = presetValues["mode"]?.content ?: overrides["mode"]?.toString() ?: "tcp_connect"
+            if ("mode" !in activeKeys) {
+                overrides["mode"] = mode
+                activeKeys.add("mode")
+            }
+            if (mode in setOf("tcp_connect", "tls_connect", "udp_connect") && "host" !in activeKeys) {
+                overrides["host"] = "10.10.10.10"
+            }
+            if (mode == "tcp_forward") {
+                if ("forward_host" !in activeKeys) overrides["forward_host"] = "10.10.10.5"
+                if ("forward_port" !in activeKeys) overrides["forward_port"] = 80
+            }
         }
         return overrides
     }

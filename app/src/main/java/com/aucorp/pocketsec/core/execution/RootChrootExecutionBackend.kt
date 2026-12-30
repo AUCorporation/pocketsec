@@ -87,8 +87,9 @@ class RootChrootExecutionBackend(
         val rootfsCanonical = resolveRootfsDir(config)
         ensureContainerRootHome(rootfsCanonical)
         val useChdirHelper = config.workingDirectory != "/" && hasChdirHelper(rootfsCanonical)
+        val extraEnv = ExecutionConfig.validateExtraEnvironment(config.extraEnvironment)
 
-        val argv = buildList(14 + command.size) {
+        val argv = buildList(14 + extraEnv.size + command.size) {
             add(suPath)
             add("0")
             add("env")
@@ -101,6 +102,9 @@ class RootChrootExecutionBackend(
             add("PATH=$DEFAULT_CONTAINER_PATH")
             add("LANG=C.UTF-8")
             add("PWD=${config.workingDirectory}")
+            for ((key, value) in extraEnv) {
+                add("$key=$value")
+            }
             add("chroot")
             add(rootfsCanonical.absolutePath)
             if (useChdirHelper) {

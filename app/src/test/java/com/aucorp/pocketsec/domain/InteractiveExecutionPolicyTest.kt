@@ -325,6 +325,64 @@ class InteractiveExecutionPolicyTest {
         assertTrue(on.suppressedParameterIds.isEmpty())
     }
 
+    @Test
+    fun v030HybridToolsSuppressOneShotParamsAndSupportInteractiveToggle(): Unit {
+        fun hybridTool(id: String): ToolManifest = ToolManifest(
+            id = id,
+            name = id,
+            moduleType = ModuleType.TOOL,
+            executionMode = ToolExecutionMode.HYBRID,
+            category = ModuleCategory.NETWORK,
+            binary = id,
+            installSource = InstallSource.ALPINE_APK,
+            estimatedSizeMb = 2.0,
+            guidePath = "guides/$id.md",
+            legal = ModuleLegal(
+                licenseSpdx = "MIT",
+                upstreamUrl = "https://example.org",
+                licenseUrl = "https://example.org/LICENSE",
+                distribution = LegalDistribution.RUNTIME_DOWNLOAD,
+            ),
+            parameters = emptyList(),
+        )
+
+        val sqliteOn = InteractiveExecutionPolicy.evaluate(hybridTool("sqlite3"), interactiveToggleEnabled = true)
+        assertTrue(sqliteOn.useInteractivePty)
+        assertEquals(setOf("sql_query"), sqliteOn.suppressedParameterIds)
+        assertEquals(
+            InteractiveExecutionPolicy.SQLITE_QUERY_SUPPRESSION_NOTE,
+            sqliteOn.suppressedParameterNotes["sql_query"],
+        )
+        assertFalse(InteractiveExecutionPolicy.evaluate(hybridTool("sqlite3"), interactiveToggleEnabled = false).useInteractivePty)
+
+        val psqlOn = InteractiveExecutionPolicy.evaluate(hybridTool("psql"), interactiveToggleEnabled = true)
+        assertTrue(psqlOn.useInteractivePty)
+        assertEquals(setOf("command"), psqlOn.suppressedParameterIds)
+        assertEquals(
+            InteractiveExecutionPolicy.PSQL_COMMAND_SUPPRESSION_NOTE,
+            psqlOn.suppressedParameterNotes["command"],
+        )
+
+        val redisOn = InteractiveExecutionPolicy.evaluate(hybridTool("redis-cli"), interactiveToggleEnabled = true)
+        assertTrue(redisOn.useInteractivePty)
+        assertEquals(setOf("command"), redisOn.suppressedParameterIds)
+        assertEquals(
+            InteractiveExecutionPolicy.REDIS_COMMAND_SUPPRESSION_NOTE,
+            redisOn.suppressedParameterNotes["command"],
+        )
+
+        for (id in listOf("sftp", "socat")) {
+            val tool = hybridTool(id)
+            val off = InteractiveExecutionPolicy.evaluate(tool, interactiveToggleEnabled = false)
+            assertTrue(off.canEnableInteractiveMode)
+            assertFalse(off.useInteractivePty)
+            val on = InteractiveExecutionPolicy.evaluate(tool, interactiveToggleEnabled = true)
+            assertTrue(on.canEnableInteractiveMode)
+            assertTrue(on.useInteractivePty)
+            assertTrue(on.suppressedParameterIds.isEmpty())
+        }
+    }
+
     private companion object {
         fun resolveAssetsDir(): File {
             val candidates = listOf(

@@ -141,6 +141,7 @@ class InteractiveToolSessionManager(
         displayCommand: String,
         workingDirectory: String = ExecutionConfig.DEFAULT_WORKING_DIRECTORY,
         onSessionCleanup: (suspend () -> Unit)? = null,
+        extraEnvironment: Map<String, String> = emptyMap(),
     ) {
         val cleanupInvoked = AtomicBoolean(false)
         val runCleanupOnce: suspend () -> Unit = {
@@ -149,9 +150,10 @@ class InteractiveToolSessionManager(
             }
         }
 
-        try {
+        val validatedExtraEnv = try {
             require(argv.isNotEmpty()) { "argv must not be empty." }
             ToolExecutionGuard.requireInstalled(manifest, installedChecker)
+            ExecutionConfig.validateExtraEnvironment(extraEnvironment)
         } catch (t: Throwable) {
             if (onSessionCleanup != null) {
                 if (scope.isActive) {
@@ -182,6 +184,7 @@ class InteractiveToolSessionManager(
                         displayCommand = displayCommand,
                         workingDirectory = workingDirectory,
                         onSessionCleanup = runCleanupOnce,
+                        extraEnvironment = validatedExtraEnv,
                     )
                     handedOffToSession = true
                 }
@@ -458,6 +461,7 @@ class InteractiveToolSessionManager(
         displayCommand: String,
         workingDirectory: String,
         onSessionCleanup: (suspend () -> Unit)? = null,
+        extraEnvironment: Map<String, String> = emptyMap(),
     ) {
         logStore.clear()
         clearHistory()
@@ -472,6 +476,7 @@ class InteractiveToolSessionManager(
             workingDirectory = workingDirectory,
             rootfsPath = rootfsDir.canonicalPath,
             interactivePty = true,
+            extraEnvironment = extraEnvironment,
         )
 
         val newSessionId = sessionCounter.incrementAndGet()
@@ -551,7 +556,7 @@ class InteractiveToolSessionManager(
                         }
                     }
 
-                    val quietReadyJob = if (session.toolId == "netcat") {
+                    val quietReadyJob = if (session.toolId == "netcat" || session.toolId == "socat") {
                         launch(ioDispatcher) {
                             delay(netcatQuietReadyDelayMs)
                             if (isActive && !session.stopRequested.get() && activeSession === session) {

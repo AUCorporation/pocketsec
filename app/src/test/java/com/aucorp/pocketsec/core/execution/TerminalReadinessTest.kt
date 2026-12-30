@@ -422,6 +422,179 @@ class TerminalReadinessTest {
     }
 
     @Test
+    fun evaluatorV030ToolsPromoteOnValidPromptsAndBlockFatalErrors(): Unit {
+        // 1. sqlite3
+        assertEquals(
+            TerminalReadiness.READY,
+            TerminalReadinessEvaluator.evaluateSnapshot(
+                toolId = "sqlite3",
+                isRunning = true,
+                isEchoDisabled = false,
+                lines = listOf("SQLite version 3.47.0", "sqlite> "),
+            ),
+        )
+        for (fatal in listOf(
+            "Error: unable to open database \"/work/missing.db\"",
+            "Error: file is not a database",
+        )) {
+            assertEquals(
+                TerminalReadiness.CONNECTING,
+                TerminalReadinessEvaluator.evaluateSnapshot(
+                    toolId = "sqlite3",
+                    isRunning = true,
+                    isEchoDisabled = false,
+                    lines = listOf(fatal),
+                ),
+            )
+        }
+
+        // 2. psql
+        for (ready in listOf(
+            "Password for user postgres: ",
+            "Type \"help\" for help.",
+            "postgres=# ",
+            "app_db=> ",
+        )) {
+            assertEquals(
+                "Expected psql line '$ready' to promote to READY",
+                TerminalReadiness.READY,
+                TerminalReadinessEvaluator.evaluateSnapshot(
+                    toolId = "psql",
+                    isRunning = true,
+                    isEchoDisabled = false,
+                    lines = listOf(ready),
+                ),
+            )
+        }
+        assertEquals(
+            TerminalReadiness.READY,
+            TerminalReadinessEvaluator.evaluateSnapshot(
+                toolId = "psql",
+                isRunning = true,
+                isEchoDisabled = true,
+                lines = emptyList(),
+            ),
+        )
+        for (fatal in listOf(
+            "psql: error: connection to server at \"10.10.10.10\", port 5432 failed: FATAL: password authentication failed for user \"postgres\"",
+            "psql: error: could not translate host name \"bad.lab\" to address",
+        )) {
+            assertEquals(
+                TerminalReadiness.CONNECTING,
+                TerminalReadinessEvaluator.evaluateSnapshot(
+                    toolId = "psql",
+                    isRunning = true,
+                    isEchoDisabled = false,
+                    lines = listOf(fatal),
+                ),
+            )
+        }
+
+        // 3. sftp
+        for (ready in listOf(
+            "Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
+            "demo@10.10.10.10's password: ",
+            "Connected to 10.10.10.10.",
+            "sftp> ",
+        )) {
+            assertEquals(
+                TerminalReadiness.READY,
+                TerminalReadinessEvaluator.evaluateSnapshot(
+                    toolId = "sftp",
+                    isRunning = true,
+                    isEchoDisabled = false,
+                    lines = listOf(ready),
+                ),
+            )
+        }
+        assertEquals(
+            TerminalReadiness.CONNECTING,
+            TerminalReadinessEvaluator.evaluateSnapshot(
+                toolId = "sftp",
+                isRunning = true,
+                isEchoDisabled = false,
+                lines = listOf("@@@@@@@@@@@@@@@@@@@@", "Host key verification failed."),
+            ),
+        )
+
+        // 4. redis-cli
+        assertEquals(
+            TerminalReadiness.READY,
+            TerminalReadinessEvaluator.evaluateSnapshot(
+                toolId = "redis-cli",
+                isRunning = true,
+                isEchoDisabled = false,
+                lines = listOf("10.10.10.10:6379> "),
+            ),
+        )
+        assertEquals(
+            TerminalReadiness.CONNECTING,
+            TerminalReadinessEvaluator.evaluateSnapshot(
+                toolId = "redis-cli",
+                isRunning = true,
+                isEchoDisabled = false,
+                lines = listOf("not connected> "),
+            ),
+        )
+        for (fatal in listOf(
+            "Could not connect to Redis at 10.10.10.10:6379: Connection refused",
+            "WRONGPASS invalid username-password pair",
+            "ERR invalid password",
+        )) {
+            assertEquals(
+                TerminalReadiness.CONNECTING,
+                TerminalReadinessEvaluator.evaluateSnapshot(
+                    toolId = "redis-cli",
+                    isRunning = true,
+                    isEchoDisabled = false,
+                    lines = listOf(fatal),
+                ),
+            )
+        }
+
+        // 5. socat (quiet stability + connect/listen ready; fatal on socat[...] E errors, not N/I notices)
+        assertEquals(
+            TerminalReadiness.CONNECTING,
+            TerminalReadinessEvaluator.evaluateSnapshot(
+                toolId = "socat",
+                isRunning = true,
+                isEchoDisabled = false,
+                lines = listOf("2026/01/01 12:00:00 socat[1234] N opening connection to AF=2 10.10.10.10:80"),
+                quietStabilityElapsed = false,
+            ),
+        )
+        assertEquals(
+            TerminalReadiness.READY,
+            TerminalReadinessEvaluator.evaluateSnapshot(
+                toolId = "socat",
+                isRunning = true,
+                isEchoDisabled = false,
+                lines = listOf("2026/01/01 12:00:00 socat[1234] N opening connection to AF=2 10.10.10.10:80"),
+                quietStabilityElapsed = true,
+            ),
+        )
+        assertEquals(
+            TerminalReadiness.READY,
+            TerminalReadinessEvaluator.evaluateSnapshot(
+                toolId = "socat",
+                isRunning = true,
+                isEchoDisabled = false,
+                lines = listOf("2026/01/01 12:00:00 socat[1234] N starting data transfer loop with FDs [0,1] and [5,5]"),
+            ),
+        )
+        assertEquals(
+            TerminalReadiness.CONNECTING,
+            TerminalReadinessEvaluator.evaluateSnapshot(
+                toolId = "socat",
+                isRunning = true,
+                isEchoDisabled = false,
+                lines = listOf("2026/01/01 12:00:00 socat[1234] E connect(5, AF=2 10.10.10.10:80, 16): Connection refused"),
+                quietStabilityElapsed = true,
+            ),
+        )
+    }
+
+    @Test
     fun managerInvokesOnSessionCleanupExactlyOnceOnExit(): Unit = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val rootfsDir = tempFolder.newFolder("rootfs-cleanup-hook")

@@ -219,3 +219,134 @@ class SmbAuthFileSidecar private constructor(
         }
     }
 }
+
+/**
+ * Zero-CLI-leak `0600` PostgreSQL `.pgpass` sidecar (`PGPASSFILE=/tmp/pocketsec-pgpass-<uuid>`)
+ * so PostgreSQL passwords never appear in argv, `/proc/<pid>/cmdline`, Live Command Preview, or logs.
+ */
+class PgPassFileSidecar private constructor(
+    val hostFile: File,
+    val guestFilePath: String,
+) : Closeable {
+
+    fun cleanup() {
+        ConfinedTmpSidecarHelper.deleteFileSafely(hostFile)
+    }
+
+    override fun close() {
+        cleanup()
+    }
+
+    companion object {
+        private const val GUEST_TMP_DIR: String = "/tmp"
+        private const val FILE_PREFIX: String = "pocketsec-pgpass-"
+
+        const val REDACTED_PGPASS_ENV: String = "PGPASSFILE=[redacted pgpass file]"
+
+        /**
+         * Escapes `\` and `:` per PostgreSQL libpq `.pgpass` specification.
+         */
+        fun escapePgPassField(value: String): String = buildString(value.length) {
+            for (ch in value) {
+                when (ch) {
+                    '\\' -> append("\\\\")
+                    ':' -> append("\\:")
+                    else -> append(ch)
+                }
+            }
+        }
+
+        fun formatPreview(baseCommand: String): String =
+            if (baseCommand.isBlank()) REDACTED_PGPASS_ENV else "$REDACTED_PGPASS_ENV $baseCommand"
+
+        fun create(
+            rootfsDir: File,
+            host: String,
+            port: Int? = null,
+            database: String? = null,
+            username: String,
+            password: String,
+        ): PgPassFileSidecar {
+            val trimmedHost = host.trim()
+            val trimmedUser = username.trim()
+            require(trimmedHost.isNotBlank()) { "PostgreSQL host must not be blank when creating a .pgpass file." }
+            require(trimmedUser.isNotBlank()) { "PostgreSQL username must not be blank when creating a .pgpass file." }
+            if (port != null) {
+                require(port in 1..65535) { "PostgreSQL port must be in 1..65535 (got $port)." }
+            }
+            ConfinedTmpSidecarHelper.requireNoControlChars(trimmedHost, "PostgreSQL host")
+            if (database != null) {
+                ConfinedTmpSidecarHelper.requireNoControlChars(database, "PostgreSQL database")
+            }
+            ConfinedTmpSidecarHelper.requireNoControlChars(trimmedUser, "PostgreSQL username")
+            ConfinedTmpSidecarHelper.requireNoControlChars(password, "PostgreSQL password")
+
+            val tmpDir = ConfinedTmpSidecarHelper.prepareTmpDir(rootfsDir, "PostgreSQL .pgpass sidecar")
+            val fileName = "$FILE_PREFIX${UUID.randomUUID()}"
+            val hostFile = File(tmpDir, fileName)
+            val guestPath = "$GUEST_TMP_DIR/$fileName"
+
+            val hostField = escapePgPassField(trimmedHost)
+            val portField = port?.toString() ?: "*"
+            val dbField = database?.trim()?.takeIf { it.isNotEmpty() }?.let(::escapePgPassField) ?: "*"
+            val userField = escapePgPassField(trimmedUser)
+            val passwordField = escapePgPassField(password)
+
+            val content = "$hostField:$portField:$dbField:$userField:$passwordField\n"
+            ConfinedTmpSidecarHelper.writePrivateFile0600(hostFile, content)
+            return PgPassFileSidecar(
+                hostFile = hostFile,
+                guestFilePath = guestPath,
+            )
+        }
+    }
+}
+
+/**
+ * Confined `0600` OpenSSH `sftp -b` batch file sidecar (`/tmp/pocketsec-sftp-<uuid>.batch`)
+ * with strict control-character validation and guaranteed cleanup.
+ */
+class SftpBatchFileSidecar private constructor(
+    val hostFile: File,
+    val guestFilePath: String,
+) : Closeable {
+
+    fun cleanup() {
+        ConfinedTmpSidecarHelper.deleteFileSafely(hostFile)
+    }
+
+    override fun close() {
+        cleanup()
+    }
+
+    companion object {
+        private const val GUEST_TMP_DIR: String = "/tmp"
+        private const val FILE_PREFIX: String = "pocketsec-sftp-"
+        private const val FILE_SUFFIX: String = ".batch"
+
+        const val REDACTED_BATCH_PATH: String = "[sftp batch file]"
+
+        fun create(
+            rootfsDir: File,
+            batchLines: List<String>,
+        ): SftpBatchFileSidecar {
+            require(batchLines.isNotEmpty()) { "SFTP batch file must contain at least one command line." }
+            for ((index, line) in batchLines.withIndex()) {
+                require(line.isNotBlank()) { "SFTP batch line $index must not be blank." }
+                ConfinedTmpSidecarHelper.requireNoControlChars(line, "SFTP batch line $index")
+            }
+
+            val tmpDir = ConfinedTmpSidecarHelper.prepareTmpDir(rootfsDir, "SFTP batch sidecar")
+            val fileName = "$FILE_PREFIX${UUID.randomUUID()}$FILE_SUFFIX"
+            val hostFile = File(tmpDir, fileName)
+            val guestPath = "$GUEST_TMP_DIR/$fileName"
+
+            val content = batchLines.joinToString(separator = "\n", postfix = "\n")
+            ConfinedTmpSidecarHelper.writePrivateFile0600(hostFile, content)
+            return SftpBatchFileSidecar(
+                hostFile = hostFile,
+                guestFilePath = guestPath,
+            )
+        }
+    }
+}

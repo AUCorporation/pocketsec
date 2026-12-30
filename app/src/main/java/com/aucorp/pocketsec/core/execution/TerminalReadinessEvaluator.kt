@@ -27,6 +27,9 @@ data class ReadinessAssessment(
 object TerminalReadinessEvaluator {
 
     private val RADARE2_PROMPT_REGEX = Regex("""\[0x[0-9a-fA-F]+\]>""")
+    private val REDIS_PROMPT_REGEX = Regex("""[^:\s]+:\d+(?:\[\d+\])?>""")
+    private val SOCAT_ERROR_REGEX = Regex("""socat\[\d+\]\s+e\s+""", RegexOption.IGNORE_CASE)
+    private val SOCAT_DIAGNOSTIC_REGEX = Regex("""socat\[\d+\]\s+[nidw]\s+""", RegexOption.IGNORE_CASE)
 
     private val FATAL_ERROR_SIGNATURES: List<String> = listOf(
         "connection refused",
@@ -73,6 +76,24 @@ object TerminalReadinessEvaluator {
         "nt_status_bad_network_name",
         "do_connect:",
         "tree connect failed",
+        "unable to open database",
+        "file is not a database",
+        "fatal:",
+        "psql: error:",
+        "connection to server",
+        "password authentication failed",
+        "could not translate host name",
+        "could not connect to redis",
+        "wrongpass",
+        "err invalid password",
+    )
+
+    private val QUIET_STABILITY_TOOL_IDS: Set<String> = setOf("netcat", "socat")
+
+    private val SOCAT_READY_SIGNATURES: List<String> = listOf(
+        "listening on",
+        "starting data transfer loop",
+        "successfully connected",
     )
 
     private val MARIADB_READY_SIGNATURES: List<String> = listOf(
@@ -128,6 +149,7 @@ object TerminalReadinessEvaluator {
     fun isFatalErrorLine(line: String): Boolean {
         val lower = line.trim().lowercase(Locale.ROOT)
         if (lower.isEmpty()) return false
+        if (SOCAT_ERROR_REGEX.containsMatchIn(lower)) return true
         return FATAL_ERROR_SIGNATURES.any { it in lower }
     }
 
@@ -146,7 +168,7 @@ object TerminalReadinessEvaluator {
         if (current.fatalErrorSeen) {
             return current
         }
-        if (isEchoDisabled && toolId != "netcat") {
+        if (isEchoDisabled && toolId !in QUIET_STABILITY_TOOL_IDS) {
             return current.copy(readiness = TerminalReadiness.READY)
         }
         return current
@@ -193,6 +215,11 @@ object TerminalReadinessEvaluator {
             "radare2" -> evaluateRadare2Line(current, trimmed, lower)
             "mariadb" -> evaluateMariaDbLine(current, lower, isEchoDisabled)
             "smbclient" -> evaluateSmbClientLine(current, lower, isEchoDisabled)
+            "sqlite3" -> evaluateSqliteLine(current, lower)
+            "psql" -> evaluatePsqlLine(current, trimmed, lower, isEchoDisabled)
+            "sftp" -> evaluateSftpLine(current, trimmed, lower, isEchoDisabled)
+            "redis-cli" -> evaluateRedisLine(current, trimmed, lower, isEchoDisabled)
+            "socat" -> evaluateSocatLine(current, lower)
             else -> evaluateGenericLine(current, isEchoDisabled)
         }
     }
@@ -205,7 +232,7 @@ object TerminalReadinessEvaluator {
         if (!isRunning) {
             return current.copy(readiness = TerminalReadiness.ENDED)
         }
-        if (toolId != "netcat") {
+        if (toolId !in QUIET_STABILITY_TOOL_IDS) {
             return current
         }
         if (current.readiness == TerminalReadiness.CONNECTING && !current.fatalErrorSeen) {
@@ -319,6 +346,88 @@ object TerminalReadinessEvaluator {
             return current.copy(readiness = TerminalReadiness.READY)
         }
         return current
+    }
+
+    private fun evaluateSqliteLine(
+        current: ReadinessAssessment,
+        lower: String,
+    ): ReadinessAssessment {
+        if (lower.startsWith("error:") || lower.startsWith("parse error")) {
+            return ReadinessAssessment(
+                readiness = TerminalReadiness.CONNECTING,
+                fatalErrorSeen = true,
+            )
+        }
+        if ("sqlite>" in lower || "sqlite version" in lower) {
+            return current.copy(readiness = TerminalReadiness.READY)
+        }
+        return current
+    }
+
+    private fun evaluatePsqlLine(
+        current: ReadinessAssessment,
+        trimmed: String,
+        lower: String,
+        isEchoDisabled: Boolean,
+    ): ReadinessAssessment {
+        if (isEchoDisabled ||
+            "password for user" in lower ||
+            "type \"help\" for help" in lower ||
+            trimmed.endsWith("=#") ||
+            trimmed.endsWith("=>")
+        ) {
+            return current.copy(readiness = TerminalReadiness.READY)
+        }
+        return current
+    }
+
+    private fun evaluateSftpLine(
+        current: ReadinessAssessment,
+        trimmed: String,
+        lower: String,
+        isEchoDisabled: Boolean,
+    ): ReadinessAssessment {
+        if (isEchoDisabled) {
+            return current.copy(readiness = TerminalReadiness.READY)
+        }
+        if (trimmed.length >= 3 && trimmed.all { it == '@' }) {
+            return current
+        }
+        if ("sftp>" in lower ||
+            "connected to " in lower ||
+            SSH_INTERACTIVE_PROMPT_SIGNATURES.any { it in lower }
+        ) {
+            return current.copy(readiness = TerminalReadiness.READY)
+        }
+        return current
+    }
+
+    private fun evaluateRedisLine(
+        current: ReadinessAssessment,
+        trimmed: String,
+        lower: String,
+        isEchoDisabled: Boolean,
+    ): ReadinessAssessment {
+        if ("not connected>" in lower) {
+            return current
+        }
+        if (isEchoDisabled || REDIS_PROMPT_REGEX.containsMatchIn(trimmed)) {
+            return current.copy(readiness = TerminalReadiness.READY)
+        }
+        return current
+    }
+
+    private fun evaluateSocatLine(
+        current: ReadinessAssessment,
+        lower: String,
+    ): ReadinessAssessment {
+        if (SOCAT_READY_SIGNATURES.any { it in lower }) {
+            return current.copy(readiness = TerminalReadiness.READY)
+        }
+        if (SOCAT_DIAGNOSTIC_REGEX.containsMatchIn(lower)) {
+            return current
+        }
+        return current.copy(readiness = TerminalReadiness.READY)
     }
 
     private fun evaluateGenericLine(

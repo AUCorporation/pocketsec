@@ -35,9 +35,9 @@ class FullCatalogInjectionMatrixTest {
     }
 
     @Test
-    fun rejectsInjectionPayloadsAcrossAllTextAndNumberParametersOfAll22Manifests() {
+    fun rejectsInjectionPayloadsAcrossAllTextAndNumberParametersOfAll27Manifests(): Unit {
         val index = repository.loadIndex()
-        assertEquals("Expected all 22 manifests in catalog/index.json", 22, index.modules.size)
+        assertEquals("Expected all 27 manifests in catalog/index.json", 27, index.modules.size)
 
         var totalCasesTested = 0
         var toolCount = 0
@@ -108,18 +108,18 @@ class FullCatalogInjectionMatrixTest {
             }
         }
 
-        assertEquals(21, toolCount)
+        assertEquals(26, toolCount)
         assertEquals(1, resourceCount)
         assertTrue(
-            "Expected exhaustive injection matrix >= 650 cases across 21 tools, ran $totalCasesTested",
-            totalCasesTested >= 650,
+            "Expected exhaustive injection matrix >= 800 cases across 26 tools, ran $totalCasesTested",
+            totalCasesTested >= 800,
         )
     }
 
     @Test
-    fun rejectsRootRequiredParametersInProotModeAcrossAll22Manifests() {
+    fun rejectsRootRequiredParametersInProotModeAcrossAll27Manifests(): Unit {
         val index = repository.loadIndex()
-        assertEquals(22, index.modules.size)
+        assertEquals(27, index.modules.size)
 
         var rootParamsChecked = 0
         val tcpdumpRootParamsChecked = mutableSetOf<String>()
@@ -206,6 +206,9 @@ class FullCatalogInjectionMatrixTest {
             if (param.conflictsWith.any { it in baseline }) continue
             baseline[param.id] = validSampleValue(manifest, param)
         }
+        if (manifest.id == "socat" && "host" !in baseline) {
+            baseline["host"] = "10.10.10.10"
+        }
         return baseline
     }
 
@@ -215,14 +218,14 @@ class FullCatalogInjectionMatrixTest {
             ParameterType.SELECT -> param.options.first()
             ParameterType.NUMBER -> 10
             ParameterType.TEXT -> when (param.id) {
-                "target", "host", "list_host" -> "10.10.10.10"
+                "target", "host", "list_host", "forward_host" -> "10.10.10.10"
                 "url" -> if (manifest.id == "sqlmap") {
                     "http://10.10.10.10/item.php?id=1&cat=2"
                 } else {
                     "http://10.10.10.10/FUZZ"
                 }
                 "wordlist" -> "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists/common.txt"
-                "file_path", "hash_file" -> "/work/sample.bin"
+                "file_path", "hash_file", "db_file", "identity_file" -> "/work/sample.bin"
                 "directory" -> "/usr/share/wordlists/ctf-mini-wordlists/dirb-2.22/wordlists"
                 "user" -> "admin"
                 else -> when (InputValidator.inferFormat(param)) {

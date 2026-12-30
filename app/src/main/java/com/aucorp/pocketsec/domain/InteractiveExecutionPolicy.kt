@@ -46,6 +46,24 @@ object InteractiveExecutionPolicy {
     const val SMBCLIENT_INTERACTIVE_NOTE: String =
         "Share listing (-L) is replaced with an interactive share session (//host/share) when Interactive Terminal Mode is enabled."
 
+    const val SQLITE_QUERY_CARD_SUPPRESSION_NOTE: String =
+        "One-shot SQL query is bypassed in Interactive Terminal Mode so sqlite3 opens an interactive prompt."
+
+    const val SQLITE_QUERY_SUPPRESSION_NOTE: String =
+        "Disabled in Interactive Terminal Mode so sqlite3 opens an interactive prompt"
+
+    const val PSQL_COMMAND_CARD_SUPPRESSION_NOTE: String =
+        "One-shot command (-c) is bypassed in Interactive Terminal Mode so psql opens an interactive session."
+
+    const val PSQL_COMMAND_SUPPRESSION_NOTE: String =
+        "Disabled in Interactive Terminal Mode so psql opens an interactive session"
+
+    const val REDIS_COMMAND_CARD_SUPPRESSION_NOTE: String =
+        "One-shot Redis command is bypassed in Interactive Terminal Mode so redis-cli opens an interactive prompt."
+
+    const val REDIS_COMMAND_SUPPRESSION_NOTE: String =
+        "Disabled in Interactive Terminal Mode so redis-cli opens an interactive prompt"
+
     /**
      * Evaluates the effective PTY execution decision for [manifest] given [formValues] and the
      * user's [interactiveToggleEnabled] preference.
@@ -158,6 +176,62 @@ object InteractiveExecutionPolicy {
                     )
                 }
             }
+
+            "sqlite3" -> {
+                if (interactiveToggleEnabled) {
+                    InteractiveModeDecision(
+                        useInteractivePty = true,
+                        canEnableInteractiveMode = true,
+                        suppressedParameterIds = setOf("sql_query"),
+                        suppressionNote = SQLITE_QUERY_CARD_SUPPRESSION_NOTE,
+                        suppressedParameterNotes = mapOf("sql_query" to SQLITE_QUERY_SUPPRESSION_NOTE),
+                    )
+                } else {
+                    InteractiveModeDecision(
+                        useInteractivePty = false,
+                        canEnableInteractiveMode = true,
+                    )
+                }
+            }
+
+            "psql" -> {
+                if (interactiveToggleEnabled) {
+                    InteractiveModeDecision(
+                        useInteractivePty = true,
+                        canEnableInteractiveMode = true,
+                        suppressedParameterIds = setOf("command"),
+                        suppressionNote = PSQL_COMMAND_CARD_SUPPRESSION_NOTE,
+                        suppressedParameterNotes = mapOf("command" to PSQL_COMMAND_SUPPRESSION_NOTE),
+                    )
+                } else {
+                    InteractiveModeDecision(
+                        useInteractivePty = false,
+                        canEnableInteractiveMode = true,
+                    )
+                }
+            }
+
+            "redis-cli" -> {
+                if (interactiveToggleEnabled) {
+                    InteractiveModeDecision(
+                        useInteractivePty = true,
+                        canEnableInteractiveMode = true,
+                        suppressedParameterIds = setOf("command"),
+                        suppressionNote = REDIS_COMMAND_CARD_SUPPRESSION_NOTE,
+                        suppressedParameterNotes = mapOf("command" to REDIS_COMMAND_SUPPRESSION_NOTE),
+                    )
+                } else {
+                    InteractiveModeDecision(
+                        useInteractivePty = false,
+                        canEnableInteractiveMode = true,
+                    )
+                }
+            }
+
+            "sftp", "socat" -> InteractiveModeDecision(
+                useInteractivePty = interactiveToggleEnabled,
+                canEnableInteractiveMode = true,
+            )
 
             else -> InteractiveModeDecision(
                 useInteractivePty = interactiveToggleEnabled,

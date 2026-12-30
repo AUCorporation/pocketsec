@@ -285,6 +285,7 @@ object SafeCommandBuilder {
         val flagArgs = mutableListOf<String>()
         val positionalArgs = mutableListOf<IndexedPositionalArg>()
         val validatedValues = HashMap<String, String>()
+        val activeToggleIds = HashSet<String>()
 
         for ((index, parameter) in manifest.parameters.withIndex()) {
             val activeValue = activeValues[parameter.id] ?: continue
@@ -295,7 +296,11 @@ object SafeCommandBuilder {
 
             when (parameter.type) {
                 ParameterType.TOGGLE -> {
+                    activeToggleIds.add(parameter.id)
                     if (flag == null) {
+                        if (manifest.id == "socat" && parameter.id in SocatCommandPolicy.POLICY_MANAGED_TOGGLE_IDS) {
+                            continue
+                        }
                         throw CommandBuildException.InvalidManifestException(
                             "Toggle parameter '${parameter.id}' must declare a non-null flag."
                         )
@@ -333,6 +338,28 @@ object SafeCommandBuilder {
 
                 ParameterType.TEXT, ParameterType.NUMBER -> {
                     val rawText = activeValue as String
+                    if (manifest.id == "redis-cli" && parameter.id == "command") {
+                        val tokens = try {
+                            RedisClientPolicy.tokenizeCommand(rawText)
+                        } catch (e: IllegalArgumentException) {
+                            throw CommandBuildException.InvalidInputException(
+                                parameter.id,
+                                e.message ?: "Invalid Redis command.",
+                            )
+                        }
+                        validatedValues[parameter.id] = tokens.joinToString(" ")
+                        for (token in tokens) {
+                            positionalArgs.add(
+                                IndexedPositionalArg(
+                                    position = parameter.position ?: Int.MAX_VALUE,
+                                    declarationIndex = index,
+                                    value = token,
+                                )
+                            )
+                        }
+                        continue
+                    }
+
                     val format = InputValidator.inferFormat(parameter)
                     val validated = when (val result = InputValidator.validate(rawText, format, allowLeadingDash = false)) {
                         is ValidationResult.Valid -> result.value
@@ -355,6 +382,14 @@ object SafeCommandBuilder {
                     }
                 }
             }
+        }
+
+        // Tool-specific semantic invariant: socat uses strictly structured network-only address specs.
+        if (manifest.id == "socat") {
+            return SocatCommandPolicy.buildArgv(
+                validatedValues = validatedValues,
+                activeToggles = activeToggleIds,
+            )
         }
 
         // Tool-specific semantic invariant: ffuf requires FUZZ in either Target URL or Custom HTTP Header.

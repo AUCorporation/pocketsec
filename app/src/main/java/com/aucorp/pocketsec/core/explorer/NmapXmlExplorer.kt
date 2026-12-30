@@ -570,7 +570,7 @@ object PortHandoffPlanner {
 
         val targets = ArrayList<PortHandoffTarget>()
 
-        // 1. SSH handoff
+        // 1. SSH & SFTP handoffs
         if (!isUdp && (port.port == 22 || "ssh" in serviceLower)) {
             addValidatedTarget(
                 targets = targets,
@@ -578,6 +578,15 @@ object PortHandoffPlanner {
                 label = "Open in SSH",
                 prefillValues = mapOf(
                     "target" to safeHost,
+                    "port" to portStr,
+                ),
+            )
+            addValidatedTarget(
+                targets = targets,
+                toolId = "sftp",
+                label = "SFTP",
+                prefillValues = mapOf(
+                    "host" to safeHost,
                     "port" to portStr,
                 ),
             )
@@ -641,6 +650,32 @@ object PortHandoffPlanner {
                 targets = targets,
                 toolId = "mariadb",
                 label = "MariaDB",
+                prefillValues = mapOf(
+                    "host" to safeHost,
+                    "port" to portStr,
+                ),
+            )
+        }
+
+        // 2b2. PostgreSQL (psql) handoff
+        if (!isUdp && (port.port == 5432 || "postgresql" in serviceLower || "postgres" in serviceLower)) {
+            addValidatedTarget(
+                targets = targets,
+                toolId = "psql",
+                label = "PostgreSQL (psql)",
+                prefillValues = mapOf(
+                    "host" to safeHost,
+                    "port" to portStr,
+                ),
+            )
+        }
+
+        // 2b3. Redis CLI handoff
+        if (!isUdp && (port.port == 6379 || "redis" in serviceLower)) {
+            addValidatedTarget(
+                targets = targets,
+                toolId = "redis-cli",
+                label = "Redis CLI",
                 prefillValues = mapOf(
                     "host" to safeHost,
                     "port" to portStr,

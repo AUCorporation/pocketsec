@@ -88,6 +88,10 @@ class ProotExecutionBackend(
         if (loader32.isFile) {
             env["PROOT_LOADER_32"] = loader32.absolutePath
         }
+        val extraEnv = ExecutionConfig.validateExtraEnvironment(config.extraEnvironment)
+        if (extraEnv.isNotEmpty()) {
+            env.putAll(extraEnv)
+        }
 
         val argv = buildList(11 + command.size) {
             add(proot.absolutePath)

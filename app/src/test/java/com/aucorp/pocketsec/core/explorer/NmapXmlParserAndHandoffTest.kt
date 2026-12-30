@@ -185,15 +185,17 @@ class NmapXmlParserAndHandoffTest {
         val ipv4Host = NmapHostResult(address = "10.10.10.10", hostname = "lab.htb", status = "up", ports = emptyList())
         val ipv6Host = NmapHostResult(address = "2001:db8::10", hostname = null, status = "up", ports = emptyList())
 
-        // 1. Open SSH port 22 with product/version -> ssh, netcat, searchsploit.
+        // 1. Open SSH port 22 with product/version -> ssh, sftp, netcat, searchsploit.
         val sshHandoffs = PortHandoffPlanner.planHandoffs(
             ipv4Host,
             NmapPortResult(22, "tcp", "open", "ssh", "OpenSSH", "8.9p1"),
         )
-        assertEquals(listOf("ssh", "netcat", "searchsploit"), sshHandoffs.map { it.toolId })
+        assertEquals(listOf("ssh", "sftp", "netcat", "searchsploit"), sshHandoffs.map { it.toolId })
         assertEquals(mapOf("target" to "10.10.10.10", "port" to "22"), sshHandoffs[0].prefillValues)
-        assertEquals(mapOf("target" to "10.10.10.10", "port" to "22"), sshHandoffs[1].prefillValues)
-        assertEquals(mapOf("query" to "OpenSSH 8.9p1"), sshHandoffs[2].prefillValues)
+        assertEquals("SFTP", sshHandoffs[1].label)
+        assertEquals(mapOf("host" to "10.10.10.10", "port" to "22"), sshHandoffs[1].prefillValues)
+        assertEquals(mapOf("target" to "10.10.10.10", "port" to "22"), sshHandoffs[2].prefillValues)
+        assertEquals(mapOf("query" to "OpenSSH 8.9p1"), sshHandoffs[3].prefillValues)
 
         // 2. Open HTTP port 80 -> nikto (force_ssl=false), ffuf (http://host/FUZZ), netcat.
         val httpHandoffs = PortHandoffPlanner.planHandoffs(
@@ -252,6 +254,24 @@ class NmapXmlParserAndHandoffTest {
             mapOf("list_host" to "10.10.10.10", "port" to "445"),
             smbHandoffs[0].prefillValues,
         )
+
+        // 4d. Open PostgreSQL port 5432 -> psql, netcat, searchsploit.
+        val pgHandoffs = PortHandoffPlanner.planHandoffs(
+            ipv4Host,
+            NmapPortResult(5432, "tcp", "open", "postgresql", "PostgreSQL", "16.2"),
+        )
+        assertEquals(listOf("psql", "netcat", "searchsploit"), pgHandoffs.map { it.toolId })
+        assertEquals("PostgreSQL (psql)", pgHandoffs[0].label)
+        assertEquals(mapOf("host" to "10.10.10.10", "port" to "5432"), pgHandoffs[0].prefillValues)
+
+        // 4e. Open Redis port 6379 -> redis-cli, netcat, searchsploit.
+        val redisHandoffs = PortHandoffPlanner.planHandoffs(
+            ipv4Host,
+            NmapPortResult(6379, "tcp", "open", "redis", "Redis", "7.2.4"),
+        )
+        assertEquals(listOf("redis-cli", "netcat", "searchsploit"), redisHandoffs.map { it.toolId })
+        assertEquals("Redis CLI", redisHandoffs[0].label)
+        assertEquals(mapOf("host" to "10.10.10.10", "port" to "6379"), redisHandoffs[0].prefillValues)
 
         // 5. Sanitization strips metacharacters and leading '-' from SearchSploit banner query.
         val maliciousBannerHandoffs = PortHandoffPlanner.planHandoffs(
