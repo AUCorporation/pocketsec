@@ -6,7 +6,7 @@ Nuclei (`nuclei`) is a fast, template-based vulnerability scanner for authorized
 ## Key Flags
 - **`-u <url>` (Target URL):** Single HTTP/HTTPS target URL (conflicts with `-l`).
 - **`-l <file>` (Target List):** File with one target URL per line, importable via **Pick File** (conflicts with `-u`).
-- **`-t <path>` (Template Path):** Subfolder inside `/usr/share/nuclei-templates` or a single custom `.yaml` template picked via Android SAF.
+- **`-t <path>` (Template Path):** Subfolder inside `/usr/share/nuclei-templates` or a single custom `.yaml` template picked via Android SAF. When **Nuclei Templates** is installed, category chips (`Technologies`, `Misconfig`, `Exposures`, `CVEs`, `SSL`, `DNS`, `Network`) appear directly below **Template Path or File (-t)** for one-tap selection, and an **Install Templates** Store shortcut appears when it is not installed.
 - **`-severity <list>` (Severity):** Comma-separated filter such as `medium,high,critical`.
 - **`-tags <list>` (Tags):** Comma-separated template tags such as `cve,misconfig,exposure`.
 - **`-c` / `-bs` / `-rl` (Mobile Limits):** Concurrency (`10`), bulk host size (`10`), and rate limit (`30` req/s) keep memory and battery usage safe on 3–4 GB RAM phones.
