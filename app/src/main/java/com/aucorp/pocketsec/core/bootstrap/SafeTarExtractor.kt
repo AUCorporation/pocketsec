@@ -4,6 +4,7 @@ import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import java.io.BufferedInputStream
 import java.io.File
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
@@ -49,7 +50,22 @@ object SafeTarExtractor {
     private const val NON_OWNER_EXEC_MASK = 0b000_001_001 // 0011 octal
 
     /**
-     * Extracts [archiveFile] (`.tar.gz`) safely into [destinationDir].
+     * Wraps [input] in a lightweight single-pass byte-counting [FilterInputStream] that invokes
+     * [onBytesRead] with cumulative raw bytes consumed and [totalBytes].
+     */
+    fun wrapCountingInputStream(
+        input: InputStream,
+        totalBytes: Long,
+        onBytesRead: (bytesRead: Long, totalBytes: Long) -> Unit,
+    ): InputStream = CountingInputStream(
+        input = input,
+        totalBytes = totalBytes.coerceAtLeast(0L),
+        onBytesRead = onBytesRead,
+    )
+
+    /**
+     * Extracts [archiveFile] (`.tar.gz`) safely into [destinationDir], reporting compressed
+     * archive bytes read via [onProgress].
      */
     fun extractTarGz(
         archiveFile: File,
@@ -57,15 +73,63 @@ object SafeTarExtractor {
         maxEntries: Int = DEFAULT_MAX_ENTRIES,
         maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
         allowAbsoluteSymlinks: Boolean = true,
+        onProgress: (bytesRead: Long, totalBytes: Long) -> Unit = { _, _ -> },
     ): ExtractionStats {
-        return archiveFile.inputStream().use { input ->
+        val archiveBytes = archiveFile.length().coerceAtLeast(0L)
+        val stats = archiveFile.inputStream().use { rawInput ->
+            val countingInput = wrapCountingInputStream(
+                input = rawInput,
+                totalBytes = archiveBytes,
+                onBytesRead = onProgress,
+            )
             extractTarGz(
-                inputStream = input,
+                inputStream = countingInput,
                 destinationDir = destinationDir,
                 maxEntries = maxEntries,
                 maxTotalBytes = maxTotalBytes,
                 allowAbsoluteSymlinks = allowAbsoluteSymlinks,
             )
+        }
+        if (archiveBytes > 0L) {
+            onProgress(archiveBytes, archiveBytes)
+        }
+        return stats
+    }
+
+    private class CountingInputStream(
+        input: InputStream,
+        private val totalBytes: Long,
+        private val onBytesRead: (bytesRead: Long, totalBytes: Long) -> Unit,
+    ) : FilterInputStream(input) {
+        private var bytesRead: Long = 0L
+
+        override fun read(): Int {
+            val value = `in`.read()
+            if (value != -1) {
+                bytesRead += 1L
+                onBytesRead(bytesRead, totalBytes)
+            }
+            return value
+        }
+
+        // Note: FilterInputStream.read(ByteArray) delegates to read(b, 0, b.size),
+        // so overriding only this overload prevents double-counting.
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val count = `in`.read(b, off, len)
+            if (count > 0) {
+                bytesRead += count.toLong()
+                onBytesRead(bytesRead, totalBytes)
+            }
+            return count
+        }
+
+        override fun skip(n: Long): Long {
+            val skipped = `in`.skip(n)
+            if (skipped > 0L) {
+                bytesRead += skipped
+                onBytesRead(bytesRead, totalBytes)
+            }
+            return skipped
         }
     }
 

@@ -34,6 +34,8 @@ import com.aucorp.pocketsec.data.packages.StorageBreakdown
 import com.aucorp.pocketsec.data.packages.StorageUsageCalculator
 import com.aucorp.pocketsec.data.settings.SettingsRepository
 import com.aucorp.pocketsec.data.settings.SharedPreferencesSettingsRepository
+import com.aucorp.pocketsec.domain.ModuleInstallPhase
+import com.aucorp.pocketsec.domain.ModuleInstallProgress
 import com.aucorp.pocketsec.domain.NucleiTemplateCatalog
 import com.aucorp.pocketsec.domain.NucleiTemplateCategory
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
@@ -52,6 +54,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -258,6 +261,11 @@ class AppContainer(appContext: Context) {
 
     private val _busyModuleIds = MutableStateFlow<Set<String>>(emptySet())
     val busyModuleIds: StateFlow<Set<String>> = _busyModuleIds.asStateFlow()
+
+    private val _installProgressByModule =
+        MutableStateFlow<Map<String, ModuleInstallProgress>>(emptyMap())
+    val installProgressByModule: StateFlow<Map<String, ModuleInstallProgress>> =
+        _installProgressByModule.asStateFlow()
 
     private val _savedLogs = MutableStateFlow<List<SavedLogInfo>>(emptyList())
     val savedLogs: StateFlow<List<SavedLogInfo>> = _savedLogs.asStateFlow()
@@ -610,11 +618,19 @@ class AppContainer(appContext: Context) {
      */
     fun installModule(manifest: ToolManifest) {
         if (!markModuleBusy(manifest.id)) return
+        _installProgressByModule.update {
+            it + (manifest.id to ModuleInstallProgress(phase = ModuleInstallPhase.PREPARING))
+        }
 
         appScope.launch {
             try {
                 runtimeOperationMutex.withLock {
-                    modulePackageManager.install(manifest)
+                    modulePackageManager.install(
+                        manifest = manifest,
+                        onProgress = { progress ->
+                            _installProgressByModule.update { it + (manifest.id to progress) }
+                        },
+                    )
                     val installedIds = installedModulesStore.getAll().keys
                     _installedModuleIds.value = installedIds
                     installedSnapshotLoaded = true
@@ -639,6 +655,7 @@ class AppContainer(appContext: Context) {
                     )
                 )
             } finally {
+                _installProgressByModule.update { it - manifest.id }
                 clearModuleBusy(manifest.id)
             }
         }

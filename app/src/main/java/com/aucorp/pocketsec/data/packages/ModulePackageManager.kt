@@ -3,6 +3,7 @@ package com.aucorp.pocketsec.data.packages
 import com.aucorp.pocketsec.core.ExecutionConfig
 import com.aucorp.pocketsec.core.ExecutionMode
 import com.aucorp.pocketsec.core.bootstrap.AlpineBootstrapManager
+import com.aucorp.pocketsec.core.bootstrap.DownloadProgress
 import com.aucorp.pocketsec.core.bootstrap.HttpsDownloader
 import com.aucorp.pocketsec.core.bootstrap.SafeTarExtractor
 import com.aucorp.pocketsec.core.bootstrap.Sha256Verifier
@@ -10,6 +11,10 @@ import com.aucorp.pocketsec.core.bootstrap.TarSecurityException
 import com.aucorp.pocketsec.core.execution.ExecutionBackend
 import com.aucorp.pocketsec.core.execution.ExecutionEvent
 import com.aucorp.pocketsec.core.execution.RingBufferLogStore
+import com.aucorp.pocketsec.domain.ApkInstallProgressParser
+import com.aucorp.pocketsec.domain.InstallProgressThrottler
+import com.aucorp.pocketsec.domain.ModuleInstallPhase
+import com.aucorp.pocketsec.domain.ModuleInstallProgress
 import com.aucorp.pocketsec.domain.model.ArchiveFormat
 import com.aucorp.pocketsec.domain.model.ArtifactSpec
 import com.aucorp.pocketsec.domain.model.InstallSource
@@ -52,11 +57,13 @@ class ModulePackageManager(
 ) {
 
     /**
-     * Installs [manifest] and persists its [InstalledModuleRecord] on success.
+     * Installs [manifest] and persists its [InstalledModuleRecord] on success,
+     * emitting throttled real progress updates via [onProgress].
      */
     suspend fun install(
         manifest: ToolManifest,
         executionMode: ExecutionMode = executionBackend.mode,
+        onProgress: (ModuleInstallProgress) -> Unit = {},
     ): InstalledModuleRecord {
         validateModuleId(manifest.id)
         if (manifest.installSource != InstallSource.WORDLIST_PACK && manifest.moduleType != ModuleType.RESOURCE) {
@@ -65,12 +72,15 @@ class ModulePackageManager(
             manifest.binary?.let(::validateBinaryName)
         }
 
+        val throttler = InstallProgressThrottler(onEmit = onProgress)
+        throttler.emit(ModuleInstallProgress(phase = ModuleInstallPhase.PREPARING, fraction = null))
+
         val installedPaths = when (manifest.installSource) {
-            InstallSource.ALPINE_APK -> installAlpineApk(manifest, executionMode)
-            InstallSource.STATIC_BINARY -> installStaticBinary(manifest, executionMode)
-            InstallSource.PYTHON_PIP -> installPythonPip(manifest, executionMode)
-            InstallSource.PYTHON_DATASET -> installPythonDataset(manifest, executionMode)
-            InstallSource.WORDLIST_PACK -> installWordlistPack(manifest)
+            InstallSource.ALPINE_APK -> installAlpineApk(manifest, executionMode, throttler)
+            InstallSource.STATIC_BINARY -> installStaticBinary(manifest, executionMode, throttler)
+            InstallSource.PYTHON_PIP -> installPythonPip(manifest, executionMode, throttler)
+            InstallSource.PYTHON_DATASET -> installPythonDataset(manifest, executionMode, throttler)
+            InstallSource.WORDLIST_PACK -> installWordlistPack(manifest, throttler)
         }
 
         val record = InstalledModuleRecord(
@@ -80,6 +90,12 @@ class ModulePackageManager(
             installedAtEpochMs = clock(),
         )
         installedStore.put(record)
+        throttler.emit(
+            ModuleInstallProgress(
+                phase = ModuleInstallPhase.FINALIZING,
+                fraction = if (manifest.installSource == InstallSource.PYTHON_PIP) null else 1.0f,
+            )
+        )
         return record
     }
 
@@ -300,10 +316,18 @@ class ModulePackageManager(
     private suspend fun installAlpineApk(
         manifest: ToolManifest,
         executionMode: ExecutionMode,
+        throttler: InstallProgressThrottler,
     ): List<String> {
         val command = buildApkInstallCommand(manifest.packages)
         try {
-            runInRootfsChecked(command, executionMode, "apk install for '${manifest.id}'")
+            runInRootfsChecked(
+                command = command,
+                executionMode = executionMode,
+                operationDescription = "apk install for '${manifest.id}'",
+                onOutputLine = { line ->
+                    ApkInstallProgressParser.parseApkLine(line)?.let(throttler::emit)
+                },
+            )
             return StorageUsageCalculator.discoverModuleFilePaths(rootfsDir, manifest)
                 .ifEmpty { manifest.binary?.let(::discoverInstalledBinaryPaths).orEmpty() }
         } finally {
@@ -415,11 +439,19 @@ class ModulePackageManager(
     private suspend fun installPythonPip(
         manifest: ToolManifest,
         executionMode: ExecutionMode,
+        throttler: InstallProgressThrottler,
     ): List<String> {
         try {
-            ensureSharedPythonLayer(executionMode)
+            ensureSharedPythonLayer(executionMode, throttler)
             val command = buildPipInstallCommand(manifest.packages)
-            runInRootfsChecked(command, executionMode, "pip install for '${manifest.id}'")
+            runInRootfsChecked(
+                command = command,
+                executionMode = executionMode,
+                operationDescription = "pip install for '${manifest.id}'",
+                onOutputLine = { line ->
+                    ApkInstallProgressParser.parsePipLine(line)?.let(throttler::emit)
+                },
+            )
             return StorageUsageCalculator.discoverModuleFilePaths(rootfsDir, manifest)
                 .ifEmpty { manifest.binary?.let(::discoverInstalledBinaryPaths).orEmpty() }
         } finally {
@@ -447,14 +479,25 @@ class ModulePackageManager(
         }
     }
 
-    private suspend fun ensureSharedPythonLayer(executionMode: ExecutionMode) {
+    private suspend fun ensureSharedPythonLayer(
+        executionMode: ExecutionMode,
+        throttler: InstallProgressThrottler,
+    ) {
         val pythonReadyMarker = File(rootfsDir, PYTHON_LAYER_MARKER)
         val pythonBin = File(rootfsDir, "usr/bin/python3")
         if (pythonReadyMarker.isFile && pythonBin.isFile) {
             return
         }
+        throttler.emit(ModuleInstallProgress(phase = ModuleInstallPhase.INSTALLING_PACKAGES, fraction = null))
         val command = buildApkInstallCommand(SHARED_PYTHON_PACKAGES)
-        runInRootfsChecked(command, executionMode, "install shared Python 3 runtime")
+        runInRootfsChecked(
+            command = command,
+            executionMode = executionMode,
+            operationDescription = "install shared Python 3 runtime",
+            onOutputLine = { line ->
+                ApkInstallProgressParser.parseApkLine(line)?.let(throttler::emit)
+            },
+        )
         if (rootfsDir.isDirectory) {
             pythonReadyMarker.writeText("ready\n", Charsets.UTF_8)
         }
@@ -463,6 +506,7 @@ class ModulePackageManager(
     private suspend fun installStaticBinary(
         manifest: ToolManifest,
         executionMode: ExecutionMode,
+        throttler: InstallProgressThrottler,
     ): List<String> {
         val binaryName = requireValidBinaryName(manifest)
         val artifact = resolveArtifactForAbi(manifest)
@@ -483,8 +527,21 @@ class ModulePackageManager(
             }
             if (missingPackages.isNotEmpty()) {
                 try {
+                    throttler.emit(
+                        ModuleInstallProgress(
+                            phase = ModuleInstallPhase.INSTALLING_PACKAGES,
+                            fraction = null,
+                        )
+                    )
                     val command = buildApkInstallCommand(missingPackages)
-                    runInRootfsChecked(command, executionMode, "install runtime packages for '${manifest.id}'")
+                    runInRootfsChecked(
+                        command = command,
+                        executionMode = executionMode,
+                        operationDescription = "install runtime packages for '${manifest.id}'",
+                        onOutputLine = { line ->
+                            ApkInstallProgressParser.parseApkLine(line)?.let(throttler::emit)
+                        },
+                    )
                 } finally {
                     cleanupRuntimeCaches()
                 }
@@ -501,6 +558,13 @@ class ModulePackageManager(
                 destinationFile = downloadedFile,
                 expectedSha256 = artifact.sha256,
                 maxBytes = DEFAULT_STATIC_BINARY_MAX_BYTES,
+                onProgress = { dp -> emitDownloadProgress(throttler, dp, maxFraction = 0.80f) },
+            )
+            throttler.emit(
+                ModuleInstallProgress(
+                    phase = ModuleInstallPhase.VERIFYING,
+                    fraction = 0.82f,
+                )
             )
             // Defense-in-depth SHA-256 verification before archive extraction.
             Sha256Verifier.verifyOrThrow(
@@ -510,20 +574,49 @@ class ModulePackageManager(
             )
 
             val sourceBinary = when (artifact.archiveFormat) {
-                ArchiveFormat.RAW -> downloadedFile
+                ArchiveFormat.RAW -> {
+                    throttler.emit(
+                        ModuleInstallProgress(
+                            phase = ModuleInstallPhase.EXTRACTING,
+                            fraction = 0.95f,
+                        )
+                    )
+                    downloadedFile
+                }
                 ArchiveFormat.TAR_GZ -> {
                     extractDir.mkdirs()
                     extractor.extractTarGz(
                         archiveFile = downloadedFile,
                         destinationDir = extractDir,
                         allowAbsoluteSymlinks = false,
+                        onProgress = { read, total ->
+                            emitExtractionProgress(
+                                throttler = throttler,
+                                bytesRead = read,
+                                totalBytes = total,
+                                minFraction = 0.85f,
+                                maxFraction = 0.99f,
+                            )
+                        },
                     )
                     resolveConfinedEntryFile(extractDir, artifact.entryPath ?: binaryName)
                 }
 
                 ArchiveFormat.ZIP -> {
                     extractDir.mkdirs()
-                    extractZipSafely(downloadedFile, extractDir)
+                    extractZipSafely(
+                        zipFile = downloadedFile,
+                        destinationDir = extractDir,
+                        onProgress = { read, total ->
+                            emitExtractionProgress(
+                                throttler = throttler,
+                                bytesRead = read,
+                                totalBytes = total,
+                                minFraction = 0.85f,
+                                maxFraction = 0.99f,
+                            )
+                        },
+                    )
                     resolveConfinedEntryFile(extractDir, artifact.entryPath ?: binaryName)
                 }
             }
@@ -677,6 +770,7 @@ class ModulePackageManager(
     private suspend fun installPythonDataset(
         manifest: ToolManifest,
         executionMode: ExecutionMode,
+        throttler: InstallProgressThrottler,
     ): List<String> {
         val binaryName = requireValidBinaryName(manifest)
         val datasetArtifact = manifest.artifacts?.noarch
@@ -691,8 +785,21 @@ class ModulePackageManager(
         ) != null
         if (!pythonPresent && manifest.packages.isNotEmpty()) {
             try {
+                throttler.emit(
+                    ModuleInstallProgress(
+                        phase = ModuleInstallPhase.INSTALLING_PACKAGES,
+                        fraction = null,
+                    )
+                )
                 val command = buildApkInstallCommand(manifest.packages)
-                runInRootfsChecked(command, executionMode, "install runtime packages for '${manifest.id}'")
+                runInRootfsChecked(
+                    command = command,
+                    executionMode = executionMode,
+                    operationDescription = "install runtime packages for '${manifest.id}'",
+                    onOutputLine = { line ->
+                        ApkInstallProgressParser.parseApkLine(line)?.let(throttler::emit)
+                    },
+                )
             } finally {
                 cleanupRuntimeCaches()
             }
@@ -708,6 +815,13 @@ class ModulePackageManager(
                 destinationFile = downloadedDataset,
                 expectedSha256 = datasetArtifact.sha256,
                 maxBytes = DEFAULT_DATASET_MAX_BYTES,
+                onProgress = { dp -> emitDownloadProgress(throttler, dp, maxFraction = 0.80f) },
+            )
+            throttler.emit(
+                ModuleInstallProgress(
+                    phase = ModuleInstallPhase.VERIFYING,
+                    fraction = 0.82f,
+                )
             )
             Sha256Verifier.verifyOrThrow(
                 file = downloadedDataset,
@@ -715,6 +829,12 @@ class ModulePackageManager(
                 deleteOnFailure = true,
             )
 
+            throttler.emit(
+                ModuleInstallProgress(
+                    phase = ModuleInstallPhase.EXTRACTING,
+                    fraction = 0.92f,
+                )
+            )
             val dataDir = resolveConfinedRootfsDir("$POCKETSEC_DATA_REL_DIR/${manifest.id}")
             if (!dataDir.exists() && !dataDir.mkdirs()) {
                 throw PackageOperationException("Failed to create ${dataDir.path}.")
@@ -836,7 +956,10 @@ class ModulePackageManager(
         return resolveConfinedFile(wordlistsRoot, manifest.id)
     }
 
-    private suspend fun installWordlistPack(manifest: ToolManifest): List<String> {
+    private suspend fun installWordlistPack(
+        manifest: ToolManifest,
+        throttler: InstallProgressThrottler,
+    ): List<String> {
         val artifact = resolveArtifactForAbi(manifest)
         val workDir = createTempWorkDir("wordlist-${manifest.id}")
         val downloadedFile = File(workDir, "${manifest.id}.pack")
@@ -855,6 +978,19 @@ class ModulePackageManager(
                 destinationFile = downloadedFile,
                 expectedSha256 = artifact.sha256,
                 maxBytes = DEFAULT_WORDLIST_MAX_BYTES,
+                onProgress = { dp -> emitDownloadProgress(throttler, dp, maxFraction = 0.80f) },
+            )
+            throttler.emit(
+                ModuleInstallProgress(
+                    phase = ModuleInstallPhase.VERIFYING,
+                    fraction = 0.82f,
+                )
+            )
+            // Defense-in-depth SHA-256 verification before archive extraction.
+            Sha256Verifier.verifyOrThrow(
+                file = downloadedFile,
+                expectedSha256 = artifact.sha256,
+                deleteOnFailure = true,
             )
 
             if (!stagingDir.mkdirs()) {
@@ -865,9 +1001,36 @@ class ModulePackageManager(
                     archiveFile = downloadedFile,
                     destinationDir = stagingDir,
                     allowAbsoluteSymlinks = false,
+                    onProgress = { read, total ->
+                        emitExtractionProgress(
+                            throttler = throttler,
+                            bytesRead = read,
+                            totalBytes = total,
+                            minFraction = 0.85f,
+                            maxFraction = 0.98f,
+                        )
+                    },
                 )
-                ArchiveFormat.ZIP -> extractZipSafely(downloadedFile, stagingDir)
+                ArchiveFormat.ZIP -> extractZipSafely(
+                    zipFile = downloadedFile,
+                    destinationDir = stagingDir,
+                    onProgress = { read, total ->
+                        emitExtractionProgress(
+                            throttler = throttler,
+                            bytesRead = read,
+                            totalBytes = total,
+                            minFraction = 0.85f,
+                            maxFraction = 0.98f,
+                        )
+                    },
+                )
                 ArchiveFormat.RAW -> {
+                    throttler.emit(
+                        ModuleInstallProgress(
+                            phase = ModuleInstallPhase.EXTRACTING,
+                            fraction = 0.95f,
+                        )
+                    )
                     val fileName = sanitizeSingleFileName(artifact.entryPath ?: "${manifest.id}.txt")
                     val dest = File(stagingDir, fileName)
                     Files.copy(
@@ -1030,6 +1193,7 @@ class ModulePackageManager(
         command: List<String>,
         executionMode: ExecutionMode,
         operationDescription: String,
+        onOutputLine: (String) -> Unit = {},
     ) {
         val config = ExecutionConfig(
             mode = executionMode,
@@ -1039,8 +1203,9 @@ class ModulePackageManager(
         val logStore = RingBufferLogStore(maxLines = 200)
         var exitCode = -1
         executionBackend.execute(command, config, logStore).collect { event ->
-            if (event is ExecutionEvent.Exited) {
-                exitCode = event.exitCode
+            when (event) {
+                is ExecutionEvent.Output -> onOutputLine(event.line.text)
+                is ExecutionEvent.Exited -> exitCode = event.exitCode
             }
         }
         if (exitCode != 0) {
@@ -1196,71 +1361,129 @@ class ModulePackageManager(
         return name
     }
 
+    private fun emitDownloadProgress(
+        throttler: InstallProgressThrottler,
+        dp: DownloadProgress,
+        maxFraction: Float = 0.80f,
+    ) {
+        val total = dp.totalBytes
+        val done = dp.bytesDownloaded.coerceAtLeast(0L)
+        val fraction = if (total != null && total > 0L) {
+            (done.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f) * maxFraction
+        } else {
+            null
+        }
+        throttler.emit(
+            ModuleInstallProgress(
+                phase = ModuleInstallPhase.DOWNLOADING,
+                fraction = fraction,
+                bytesDone = done,
+                bytesTotal = total?.takeIf { it > 0L },
+            )
+        )
+    }
+
+    private fun emitExtractionProgress(
+        throttler: InstallProgressThrottler,
+        bytesRead: Long,
+        totalBytes: Long,
+        minFraction: Float,
+        maxFraction: Float,
+    ) {
+        val done = bytesRead.coerceAtLeast(0L)
+        val fraction = if (totalBytes > 0L) {
+            val ratio = (done.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f)
+            minFraction + ratio * (maxFraction - minFraction)
+        } else {
+            null
+        }
+        throttler.emit(
+            ModuleInstallProgress(
+                phase = ModuleInstallPhase.EXTRACTING,
+                fraction = fraction,
+                bytesDone = done,
+                bytesTotal = totalBytes.takeIf { it > 0L },
+            )
+        )
+    }
+
     private fun extractZipSafely(
         zipFile: File,
         destinationDir: File,
         maxEntries: Int = SafeTarExtractor.DEFAULT_MAX_ENTRIES,
         maxTotalBytes: Long = SafeTarExtractor.DEFAULT_MAX_TOTAL_BYTES,
+        onProgress: (bytesRead: Long, totalBytes: Long) -> Unit = { _, _ -> },
     ) {
         val canonicalDestRoot = destinationDir.toPath().toRealPath()
         var entries = 0
         var totalBytes = 0L
         val buffer = ByteArray(8192)
+        val archiveBytes = zipFile.length().coerceAtLeast(0L)
 
-        ZipInputStream(BufferedInputStream(zipFile.inputStream(), 8192)).use { zipIn ->
-            while (true) {
-                val entry = zipIn.nextEntry ?: break
-                entries += 1
-                if (entries > maxEntries) {
-                    throw TarSecurityException("ZIP archive exceeds maximum entry count ($maxEntries).")
-                }
-
-                val name = entry.name
-                if (name.startsWith("/") || name.contains('\u0000') || name.contains('\\')) {
-                    throw TarSecurityException("Unsafe ZIP entry name: '$name'")
-                }
-                val clean = name.removePrefix("./").trimEnd('/')
-                if (clean.isEmpty() || clean == ".") {
-                    zipIn.closeEntry()
-                    continue
-                }
-                if (clean.split('/').any { it == ".." || it == "." || it.isEmpty() }) {
-                    throw TarSecurityException("ZIP entry attempts path traversal: '$name'")
-                }
-
-                val destPath = canonicalDestRoot.resolve(clean).normalize()
-                if (!destPath.startsWith(canonicalDestRoot)) {
-                    throw TarSecurityException("ZIP entry escapes destination root: '$name'")
-                }
-                ensureNoSymlinkAncestors(canonicalDestRoot, destPath)
-
-                if (entry.isDirectory) {
-                    Files.createDirectories(destPath)
-                } else {
-                    destPath.parent?.let { Files.createDirectories(it) }
-                    if (Files.isSymbolicLink(destPath)) {
-                        throw TarSecurityException("Refusing to overwrite symlink during ZIP extraction: $destPath")
+        zipFile.inputStream().use { rawInput ->
+            val countingInput = SafeTarExtractor.wrapCountingInputStream(
+                input = rawInput,
+                totalBytes = archiveBytes,
+                onBytesRead = onProgress,
+            )
+            ZipInputStream(BufferedInputStream(countingInput, 8192)).use { zipIn ->
+                while (true) {
+                    val entry = zipIn.nextEntry ?: break
+                    entries += 1
+                    if (entries > maxEntries) {
+                        throw TarSecurityException("ZIP archive exceeds maximum entry count ($maxEntries).")
                     }
-                    val outFile = destPath.toFile()
-                    outFile.outputStream().use { out ->
-                        while (true) {
-                            val read = zipIn.read(buffer)
-                            if (read == -1) break
-                            if (read > 0) {
-                                totalBytes += read
-                                if (totalBytes > maxTotalBytes) {
-                                    throw TarSecurityException(
-                                        "ZIP extraction exceeded maximum allowed size ($maxTotalBytes bytes)."
-                                    )
-                                }
-                                out.write(buffer, 0, read)
-                            }
+
+                    val name = entry.name
+                    if (name.startsWith("/") || name.contains('\u0000') || name.contains('\\')) {
+                        throw TarSecurityException("Unsafe ZIP entry name: '$name'")
+                    }
+                    val clean = name.removePrefix("./").trimEnd('/')
+                    if (clean.isEmpty() || clean == ".") {
+                        zipIn.closeEntry()
+                        continue
+                    }
+                    if (clean.split('/').any { it == ".." || it == "." || it.isEmpty() }) {
+                        throw TarSecurityException("ZIP entry attempts path traversal: '$name'")
+                    }
+
+                    val destPath = canonicalDestRoot.resolve(clean).normalize()
+                    if (!destPath.startsWith(canonicalDestRoot)) {
+                        throw TarSecurityException("ZIP entry escapes destination root: '$name'")
+                    }
+                    ensureNoSymlinkAncestors(canonicalDestRoot, destPath)
+
+                    if (entry.isDirectory) {
+                        Files.createDirectories(destPath)
+                    } else {
+                        destPath.parent?.let { Files.createDirectories(it) }
+                        if (Files.isSymbolicLink(destPath)) {
+                            throw TarSecurityException("Refusing to overwrite symlink during ZIP extraction: $destPath")
                         }
-                        out.flush()
+                        val outFile = destPath.toFile()
+                        outFile.outputStream().use { out ->
+                            while (true) {
+                                val read = zipIn.read(buffer)
+                                if (read == -1) break
+                                if (read > 0) {
+                                    totalBytes += read
+                                    if (totalBytes > maxTotalBytes) {
+                                        throw TarSecurityException(
+                                            "ZIP extraction exceeded maximum allowed size ($maxTotalBytes bytes)."
+                                        )
+                                    }
+                                    out.write(buffer, 0, read)
+                                }
+                            }
+                            out.flush()
+                        }
                     }
+                    zipIn.closeEntry()
                 }
-                zipIn.closeEntry()
             }
+        }
+        if (archiveBytes > 0L) {
+            onProgress(archiveBytes, archiveBytes)
         }
     }
 
