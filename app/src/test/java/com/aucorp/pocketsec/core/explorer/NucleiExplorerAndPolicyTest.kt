@@ -6,6 +6,8 @@ import com.aucorp.pocketsec.core.execution.StreamType
 import com.aucorp.pocketsec.domain.CommandBuildException
 import com.aucorp.pocketsec.domain.ModuleCategory
 import com.aucorp.pocketsec.domain.NucleiCommandPolicy
+import com.aucorp.pocketsec.domain.NucleiTemplateCatalog
+import com.aucorp.pocketsec.domain.NucleiTemplateCategory
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
 import com.aucorp.pocketsec.domain.model.ExplorerMode
 import com.aucorp.pocketsec.domain.model.InputFormat
@@ -16,6 +18,8 @@ import com.aucorp.pocketsec.domain.model.ParameterType
 import com.aucorp.pocketsec.domain.model.ToolExecutionMode
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.model.ToolParameter
+import java.io.File
+import java.nio.file.Files
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -23,9 +27,14 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class NucleiExplorerAndPolicyTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     private val nucleiManifest = ToolManifest(
         id = "nuclei",
@@ -243,5 +252,157 @@ class NucleiExplorerAndPolicyTest {
         assertTrue(capped.truncated)
         assertEquals(NucleiJsonlParser.MAX_FINDINGS, capped.findings.size)
         assertEquals(1, capped.invalidLinesSkipped)
+    }
+
+    @Test
+    fun templateCatalogDiscoversPopulatedCuratedCategoriesInOrderAndSkipsEmpty(): Unit = runTest {
+        val rootfs = tempFolder.newFolder("rootfs-curated")
+        val templatesRoot = File(rootfs, NucleiTemplateCatalog.ROOT_RELATIVE_DIR)
+
+        // Create subset of curated directories out of order; leave http/cves empty.
+        File(templatesRoot, "network").apply { mkdirs(); File(this, "banner.yaml").writeText("id: banner\n") }
+        File(templatesRoot, "http/exposures").apply { mkdirs(); File(this, "env.yaml").writeText("id: env\n") }
+        File(templatesRoot, "http/technologies").apply { mkdirs(); File(this, "tech.yaml").writeText("id: tech\n") }
+        File(templatesRoot, "ssl").apply { mkdirs(); File(this, "tls.yaml").writeText("id: tls\n") }
+        File(templatesRoot, "http/cves").mkdirs() // Empty dir must be skipped.
+
+        val discovered = NucleiTemplateCatalog.discoverInstalledCategories(rootfs)
+        assertEquals(
+            listOf("technologies", "exposures", "ssl", "network"),
+            discovered.map(NucleiTemplateCategory::id),
+        )
+        assertEquals(
+            listOf(
+                "/usr/share/nuclei-templates/http/technologies",
+                "/usr/share/nuclei-templates/http/exposures",
+                "/usr/share/nuclei-templates/ssl",
+                "/usr/share/nuclei-templates/network",
+            ),
+            discovered.map(NucleiTemplateCategory::guestPath),
+        )
+
+        // Async wrapper on injected dispatcher must return identical categories.
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val discoveredAsync = NucleiTemplateCatalog.discoverInstalledCategoriesAsync(
+            rootfsDir = rootfs,
+            ioDispatcher = dispatcher,
+        )
+        assertEquals(discovered, discoveredAsync)
+    }
+
+    @Test
+    fun templateCatalogReturnsEmptyWhenTemplatesDirMissing(): Unit {
+        val rootfs = tempFolder.newFolder("rootfs-missing")
+        assertTrue(NucleiTemplateCatalog.discoverInstalledCategories(rootfs).isEmpty())
+    }
+
+    @Test
+    fun templateCatalogRejectsSymlinkEscapesOnRootAndChildSegments(): Unit {
+        val outsideDir = tempFolder.newFolder("outside-templates").apply {
+            File(this, "http/technologies").apply { mkdirs(); File(this, "t.yaml").writeText("id: t\n") }
+            File(this, "leak.yaml").writeText("id: leak\n")
+        }
+
+        // Case 1: usr/share/nuclei-templates itself is a symlink escaping rootfs.
+        val rootfsRootEscape = tempFolder.newFolder("rootfs-root-symlink")
+        val shareDir = File(rootfsRootEscape, "usr/share").apply { mkdirs() }
+        Files.createSymbolicLink(File(shareDir, "nuclei-templates").toPath(), outsideDir.toPath())
+        assertTrue(NucleiTemplateCatalog.discoverInstalledCategories(rootfsRootEscape).isEmpty())
+
+        // Case 2: Child directories (http/exposures and ssl) are symlinks escaping templates root.
+        val rootfsChildEscape = tempFolder.newFolder("rootfs-child-symlink")
+        val templatesRoot = File(rootfsChildEscape, NucleiTemplateCatalog.ROOT_RELATIVE_DIR).apply { mkdirs() }
+        val httpDir = File(templatesRoot, "http").apply { mkdirs() }
+        Files.createSymbolicLink(File(httpDir, "exposures").toPath(), outsideDir.toPath())
+        Files.createSymbolicLink(File(templatesRoot, "ssl").toPath(), outsideDir.toPath())
+        File(templatesRoot, "dns").apply { mkdirs(); File(this, "dns.yaml").writeText("id: dns\n") }
+
+        val discovered = NucleiTemplateCatalog.discoverInstalledCategories(rootfsChildEscape)
+        assertEquals(listOf("dns"), discovered.map(NucleiTemplateCategory::id))
+    }
+
+    @Test
+    fun templateCatalogSafeFallbackCapsSkipsDisallowedAndHandlesRootFilesOnly(): Unit {
+        val outsideDir = tempFolder.newFolder("outside-fallback").apply {
+            File(this, "secret.yaml").writeText("id: secret\n")
+        }
+
+        // Fallback directory scan: no curated categories exist.
+        val rootfsFallback = tempFolder.newFolder("rootfs-fallback")
+        val templatesRoot = File(rootfsFallback, NucleiTemplateCatalog.ROOT_RELATIVE_DIR).apply { mkdirs() }
+
+        // Disallowed, hidden, empty, and symlink directories must all be skipped.
+        for (skipDir in listOf(".github", "code", "headless", "javascript", "file", "helpers", "profiles")) {
+            File(templatesRoot, skipDir).apply { mkdirs(); File(this, "a.yaml").writeText("id: a\n") }
+        }
+        File(templatesRoot, "empty-cat").mkdirs()
+        Files.createSymbolicLink(File(templatesRoot, "linked-cat").toPath(), outsideDir.toPath())
+
+        // Create 15 valid non-empty directories to verify alphabetical sort + cap at 12.
+        for (i in 1..15) {
+            val name = "cat-${i.toString().padStart(2, '0')}"
+            File(templatesRoot, name).apply { mkdirs(); File(this, "check.yaml").writeText("id: check\n") }
+        }
+
+        val fallbackCategories = NucleiTemplateCatalog.discoverInstalledCategories(rootfsFallback)
+        assertEquals(NucleiTemplateCatalog.MAX_FALLBACK_CATEGORIES, fallbackCategories.size)
+        assertEquals(
+            (1..12).map { "cat-${it.toString().padStart(2, '0')}" },
+            fallbackCategories.map(NucleiTemplateCategory::id),
+        )
+        assertEquals("Cat 01", fallbackCategories.first().label)
+        assertEquals("/usr/share/nuclei-templates/cat-01", fallbackCategories.first().guestPath)
+
+        // Root-file-only fallback: only regular template files directly under templates root.
+        val rootfsRootOnly = tempFolder.newFolder("rootfs-root-only")
+        val rootOnlyTemplates = File(rootfsRootOnly, NucleiTemplateCatalog.ROOT_RELATIVE_DIR).apply { mkdirs() }
+        File(rootOnlyTemplates, "custom-root.yaml").writeText("id: custom-root\n")
+
+        val rootOnlyCategories = NucleiTemplateCatalog.discoverInstalledCategories(rootfsRootOnly)
+        assertEquals(
+            listOf(
+                NucleiTemplateCategory(
+                    id = "all",
+                    label = "All Templates",
+                    relativePath = "",
+                    guestPath = NucleiCommandPolicy.DEFAULT_TEMPLATES_DIR,
+                ),
+            ),
+            rootOnlyCategories,
+        )
+    }
+
+    @Test
+    fun allSevenCuratedCategoryPathsAlignWithNucleiCommandPolicy(): Unit {
+        assertEquals(7, NucleiTemplateCatalog.CURATED_CATEGORIES.size)
+        for (category in NucleiTemplateCatalog.CURATED_CATEGORIES) {
+            assertEquals(category.guestPath, NucleiCommandPolicy.validateTemplatePath(category.guestPath))
+
+            val argv = NucleiCommandPolicy.buildArgv(
+                manifest = nucleiManifest,
+                values = mapOf(
+                    "target_url" to "https://target.lab",
+                    "template_path" to category.guestPath,
+                ),
+                executionMode = ExecutionMode.PROOT,
+                templatesInstalled = true,
+            )
+            assertTrue("Expected '${category.guestPath}' in argv", category.guestPath in argv)
+
+            assertThrows(
+                "Expected rejection of '${category.guestPath}' when templates pack is uninstalled",
+                CommandBuildException.InvalidInputException::class.java,
+            ) {
+                NucleiCommandPolicy.buildArgv(
+                    manifest = nucleiManifest,
+                    values = mapOf(
+                        "target_url" to "https://target.lab",
+                        "template_path" to category.guestPath,
+                    ),
+                    executionMode = ExecutionMode.PROOT,
+                    templatesInstalled = false,
+                )
+            }
+        }
     }
 }

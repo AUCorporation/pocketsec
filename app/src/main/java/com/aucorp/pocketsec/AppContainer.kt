@@ -34,6 +34,8 @@ import com.aucorp.pocketsec.data.packages.StorageBreakdown
 import com.aucorp.pocketsec.data.packages.StorageUsageCalculator
 import com.aucorp.pocketsec.data.settings.SettingsRepository
 import com.aucorp.pocketsec.data.settings.SharedPreferencesSettingsRepository
+import com.aucorp.pocketsec.domain.NucleiTemplateCatalog
+import com.aucorp.pocketsec.domain.NucleiTemplateCategory
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import kotlinx.coroutines.CancellationException
@@ -250,6 +252,10 @@ class AppContainer(appContext: Context) {
     private val _installedModuleIds = MutableStateFlow<Set<String>>(emptySet())
     val installedModuleIds: StateFlow<Set<String>> = _installedModuleIds.asStateFlow()
 
+    private val _nucleiTemplateCategories = MutableStateFlow<List<NucleiTemplateCategory>>(emptyList())
+    val nucleiTemplateCategories: StateFlow<List<NucleiTemplateCategory>> =
+        _nucleiTemplateCategories.asStateFlow()
+
     private val _busyModuleIds = MutableStateFlow<Set<String>>(emptySet())
     val busyModuleIds: StateFlow<Set<String>> = _busyModuleIds.asStateFlow()
 
@@ -287,6 +293,7 @@ class AppContainer(appContext: Context) {
             if (refreshed != null) {
                 _installedModuleIds.value = refreshed
                 installedSnapshotLoaded = true
+                refreshNucleiTemplateCategoriesLocked(refreshed)
             }
             runCatching { workspaceFileRepository.refreshWordlists() }
             refreshLogsAndStorageSnapshotLocked()
@@ -351,6 +358,7 @@ class AppContainer(appContext: Context) {
                     val installed = installedModulesStore.getAll()
                     _installedModuleIds.value = installed.keys
                     installedSnapshotLoaded = true
+                    refreshNucleiTemplateCategoriesLocked(installed.keys)
                     _savedLogs.value = outputArchiver.listArchivesAsync()
                     _storageBreakdown.value = StorageUsageCalculator.calculateBreakdownAsync(
                         rootfsDir = rootfsDir,
@@ -477,6 +485,7 @@ class AppContainer(appContext: Context) {
                         _isRootfsReady.value = false
                         _installedModuleIds.value = emptySet()
                         installedSnapshotLoaded = true
+                        _nucleiTemplateCategories.value = emptyList()
                         _bootstrapState.value = BootstrapState.Idle
                         workspaceFileRepository.refreshWordlists()
                         refreshLogsAndStorageSnapshotLocked()
@@ -606,8 +615,10 @@ class AppContainer(appContext: Context) {
             try {
                 runtimeOperationMutex.withLock {
                     modulePackageManager.install(manifest)
-                    _installedModuleIds.value = installedModulesStore.getAll().keys
+                    val installedIds = installedModulesStore.getAll().keys
+                    _installedModuleIds.value = installedIds
                     installedSnapshotLoaded = true
+                    refreshNucleiTemplateCategoriesLocked(installedIds)
                     workspaceFileRepository.refreshWordlists()
                     refreshLogsAndStorageSnapshotLocked()
                     _operationMessages.tryEmit(
@@ -650,8 +661,10 @@ class AppContainer(appContext: Context) {
                         manifest = manifest,
                         installedManifestsById = loadManifestsById(),
                     )
-                    _installedModuleIds.value = installedModulesStore.getAll().keys
+                    val installedIds = installedModulesStore.getAll().keys
+                    _installedModuleIds.value = installedIds
                     installedSnapshotLoaded = true
+                    refreshNucleiTemplateCategoriesLocked(installedIds)
                     workspaceFileRepository.refreshWordlists()
                     refreshLogsAndStorageSnapshotLocked()
                     _operationMessages.tryEmit(
@@ -664,8 +677,10 @@ class AppContainer(appContext: Context) {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
-                _installedModuleIds.value = runCatching { installedModulesStore.getAll().keys }
+                val refreshedIds = runCatching { installedModulesStore.getAll().keys }
                     .getOrDefault(_installedModuleIds.value)
+                _installedModuleIds.value = refreshedIds
+                refreshNucleiTemplateCategoriesLocked(refreshedIds)
                 refreshLogsAndStorageSnapshotLocked()
                 _operationMessages.tryEmit(
                     RuntimeOperationEvent(
@@ -689,6 +704,15 @@ class AppContainer(appContext: Context) {
             cachedManifestsById = loaded
         }
         return loaded
+    }
+
+    private fun refreshNucleiTemplateCategoriesLocked(installedIds: Set<String>) {
+        _nucleiTemplateCategories.value = if (NUCLEI_TEMPLATES_MODULE_ID in installedIds) {
+            runCatching { NucleiTemplateCatalog.discoverInstalledCategories(rootfsDir) }
+                .getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
     }
 
     private fun refreshLogsAndStorageSnapshotLocked() {
@@ -725,6 +749,8 @@ class AppContainer(appContext: Context) {
     }
 
     companion object {
+        private const val NUCLEI_TEMPLATES_MODULE_ID = "nuclei-templates"
+
         /**
          * Auto-downgrades stale persisted [ExecutionMode.ROOT] back to [ExecutionMode.PROOT]
          * when no `su` binary is present on the device. Returns true if downgraded.
