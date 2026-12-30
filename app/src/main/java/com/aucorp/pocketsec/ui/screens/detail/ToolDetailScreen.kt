@@ -473,9 +473,7 @@ fun ToolDetailScreen(
     val isFileExplorer = manifest.explorerMode == ExplorerMode.FILE_EXPLORER
     val isBinaryJsonExplorer = manifest.explorerMode == ExplorerMode.BINARY_JSON
     val isNucleiJsonlExplorer = manifest.explorerMode == ExplorerMode.NUCLEI_JSONL
-    val isNucleiTemplatesInstalled = remember(manifest.id, isInstalled) {
-        if (isNucleiJsonlExplorer) isModuleInstalledCheck("nuclei-templates") else false
-    }
+    val isNucleiTemplatesInstalled = if (isNucleiJsonlExplorer) isModuleInstalledCheck("nuclei-templates") else false
     val isMariaDb = manifest.id == "mariadb"
     val isSqlite = manifest.id == "sqlite3"
     val isPostgres = manifest.id == "psql"

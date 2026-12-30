@@ -626,26 +626,9 @@ class ModulePackageManager(
         binaryShared: Boolean,
     ) {
         val binaryName = requireValidBinaryName(manifest)
-        if (!binaryShared) {
-            val binDir = resolveConfinedRootfsDir(LOCAL_BIN_REL_DIR)
-            if (binDir.isDirectory) {
-                val targetBinary = resolveConfinedFile(binDir, binaryName)
-                deleteConfinedFileOrSymlink(targetBinary)
-            }
-        }
-        val licenseDir = resolveConfinedRootfsDir("$POCKETSEC_LICENSES_REL_DIR/${manifest.id}")
-        AlpineBootstrapManager.deletePathSafely(licenseDir)
-        val protectedRelativePaths = if (binaryShared) {
-            setOf("$LOCAL_BIN_REL_DIR/$binaryName")
-        } else {
-            emptySet()
-        }
-        cleanupRecordedConfinedFiles(
-            record = existingRecord,
-            deleteDirectories = false,
-            protectedRelativePaths = protectedRelativePaths,
-        )
 
+        // Remove exclusive APK runtime dependencies FIRST so a failed `apk del` never leaves
+        // the binary/license half-deleted while preserving the installed record.
         if (manifest.packages.isNotEmpty()) {
             val exclusivePackages = computeExclusiveApkPackages(
                 manifest = manifest,
@@ -669,6 +652,26 @@ class ModulePackageManager(
                 }
             }
         }
+
+        if (!binaryShared) {
+            val binDir = resolveConfinedRootfsDir(LOCAL_BIN_REL_DIR)
+            if (binDir.isDirectory) {
+                val targetBinary = resolveConfinedFile(binDir, binaryName)
+                deleteConfinedFileOrSymlink(targetBinary)
+            }
+        }
+        val licenseDir = resolveConfinedRootfsDir("$POCKETSEC_LICENSES_REL_DIR/${manifest.id}")
+        AlpineBootstrapManager.deletePathSafely(licenseDir)
+        val protectedRelativePaths = if (binaryShared) {
+            setOf("$LOCAL_BIN_REL_DIR/$binaryName")
+        } else {
+            emptySet()
+        }
+        cleanupRecordedConfinedFiles(
+            record = existingRecord,
+            deleteDirectories = false,
+            protectedRelativePaths = protectedRelativePaths,
+        )
     }
 
     private suspend fun installPythonDataset(
@@ -1393,7 +1396,9 @@ class ModulePackageManager(
                 if (otherId == manifest.id) continue
                 val otherManifest = manifestsById[otherId] ?: continue
                 sharedByOtherInstalled.addAll(otherManifest.packages)
-                if (otherManifest.installSource == InstallSource.PYTHON_PIP) {
+                if (otherManifest.installSource == InstallSource.PYTHON_PIP ||
+                    otherManifest.installSource == InstallSource.PYTHON_DATASET
+                ) {
                     sharedByOtherInstalled.addAll(SHARED_PYTHON_PACKAGES)
                 }
             }

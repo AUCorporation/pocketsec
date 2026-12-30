@@ -1848,18 +1848,75 @@ class ModulePackageManagerTest {
         assertTrue("python3 must NOT be removed while sqlmap is installed", pythonBin.isFile)
         assertTrue("apk del must not run when python3 is shared with sqlmap", backend.executedCommands.isEmpty())
 
-        // 3. Reinstall when python3 is already present skips apk add; uninstalling when exclusive removes python3.
+        // 3. PYTHON_DATASET module without explicit packages still protects shared python3.
+        val datasetNoPkgManifest = ToolManifest(
+            id = "searchsploit-like",
+            name = "Dataset",
+            category = ModuleCategory.WEB,
+            binary = "ds-tool",
+            installSource = InstallSource.PYTHON_DATASET,
+            packages = emptyList(),
+            estimatedSizeMb = 2.0,
+            guidePath = "guides/ds.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+        assertTrue(
+            "PYTHON_DATASET must implicitly protect python3 even with empty packages list",
+            ModulePackageManager.computeExclusiveApkPackages(
+                manifest = penelopeManifest,
+                installedModuleIds = setOf("penelope", "searchsploit-like"),
+                manifestsById = mapOf("penelope" to penelopeManifest, "searchsploit-like" to datasetNoPkgManifest),
+            ).isEmpty(),
+        )
+
+        // 4. Reinstall when python3 is already present skips apk add; if apk del fails during uninstall,
+        // /usr/local/bin/penelope, license, and persisted record MUST all remain intact!
         store.remove("sqlmap")
         backend.executedCommands.clear()
         manager.install(penelopeManifest)
         assertTrue("apk add must be skipped when python3 is already installed", backend.executedCommands.isEmpty())
 
+        val failingBackend = object : ExecutionBackend {
+            override val mode: ExecutionMode = ExecutionMode.PROOT
+            override fun isAvailable(): Boolean = true
+            override fun buildInvocation(command: List<String>, config: ExecutionConfig): ProcessInvocation =
+                ProcessInvocation(command)
+            override fun execute(command: List<String>, config: ExecutionConfig, logStore: RingBufferLogStore?): Flow<ExecutionEvent> =
+                flowOf(ExecutionEvent.Exited(1))
+            override fun cancelAll() = Unit
+        }
+        val failingManager = ModulePackageManager(
+            rootfsDir = rootfsDir,
+            cacheDir = cacheDir,
+            executionBackend = failingBackend,
+            downloader = downloader,
+            installedStore = store,
+            deviceAbi = "arm64-v8a",
+        )
+        var uninstallFailure: PackageOperationException? = null
+        try {
+            failingManager.uninstall(
+                manifest = penelopeManifest,
+                installedManifestsById = mapOf("penelope" to penelopeManifest),
+            )
+        } catch (e: PackageOperationException) {
+            uninstallFailure = e
+        }
+        assertTrue("Expected PackageOperationException when apk del fails", uninstallFailure != null)
+        assertTrue("Binary must remain intact when apk del fails", File(rootfsDir, "usr/local/bin/penelope").isFile)
+        assertTrue("License must remain intact when apk del fails", File(rootfsDir, "usr/local/share/pocketsec/licenses/penelope/LICENSE").isFile)
+        assertTrue("Persisted install record must remain intact when apk del fails", store.isInstalled("penelope"))
+
+        // 5. Successful exclusive uninstall removes python3 and binary cleanly.
         manager.uninstall(
             manifest = penelopeManifest,
             installedManifestsById = mapOf("penelope" to penelopeManifest),
         )
         assertTrue(backend.executedCommands.any { it == listOf("apk", "del", "--no-network", "--", "python3") })
         assertFalse("Exclusive python3 should be removed on uninstall", pythonBin.exists())
+        assertFalse(File(rootfsDir, "usr/local/bin/penelope").exists())
+        assertFalse(store.isInstalled("penelope"))
     }
 
     @Test

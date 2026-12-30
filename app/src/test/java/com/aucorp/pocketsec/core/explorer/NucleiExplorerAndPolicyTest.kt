@@ -123,6 +123,30 @@ class NucleiExplorerAndPolicyTest {
             )
         }
 
+        // Preset targeting /usr/share/nuclei-templates/... must be rejected when templatesInstalled=false
+        // and accepted when templatesInstalled=true.
+        assertThrows(CommandBuildException.InvalidInputException::class.java) {
+            NucleiCommandPolicy.buildArgv(
+                manifest = nucleiManifest,
+                values = mapOf(
+                    "target_url" to "https://target.lab",
+                    "template_path" to "/usr/share/nuclei-templates/http/exposures",
+                ),
+                executionMode = ExecutionMode.PROOT,
+                templatesInstalled = false,
+            )
+        }
+        val presetWithPack = NucleiCommandPolicy.buildArgv(
+            manifest = nucleiManifest,
+            values = mapOf(
+                "target_url" to "https://target.lab",
+                "template_path" to "/usr/share/nuclei-templates/http/exposures",
+            ),
+            executionMode = ExecutionMode.PROOT,
+            templatesInstalled = true,
+        )
+        assertTrue("/usr/share/nuclei-templates/http/exposures" in presetWithPack)
+
         // Unsafe template paths rejected.
         for (badPath in listOf(
             "/etc/passwd",

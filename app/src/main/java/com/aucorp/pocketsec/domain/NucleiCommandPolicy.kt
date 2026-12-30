@@ -220,6 +220,17 @@ object NucleiCommandPolicy {
         }
     }
 
+    /**
+     * Returns true when [rawTemplatePath] is omitted or references [DEFAULT_TEMPLATES_DIR]
+     * (meaning the optional `nuclei-templates` resource pack must be installed).
+     */
+    fun requiresTemplatesPack(rawTemplatePath: String?): Boolean {
+        val normalized = rawTemplatePath?.trim()?.trimEnd('/').orEmpty()
+        return normalized.isEmpty() ||
+            normalized == DEFAULT_TEMPLATES_DIR ||
+            normalized.startsWith("$DEFAULT_TEMPLATES_DIR/")
+    }
+
     fun buildArgv(
         manifest: ToolManifest,
         values: Map<String, Any?>,
@@ -229,11 +240,8 @@ object NucleiCommandPolicy {
         require(manifest.id == "nuclei") {
             "NucleiCommandPolicy only supports the 'nuclei' manifest (got '${manifest.id}')."
         }
-        // Delegate base manifest/conflict/required/format validation through SafeCommandBuilder?
-        // When invoked directly by callers/UI with templatesInstalled=false, validate cleanly here
-        // via SafeCommandBuilder if templatesInstalled=true, or pre-check template requirement first.
         val rawTemplate = values["template_path"]?.toString()?.trim().orEmpty()
-        if (rawTemplate.isEmpty() && !templatesInstalled) {
+        if (!templatesInstalled && requiresTemplatesPack(rawTemplate)) {
             throw CommandBuildException.InvalidInputException(
                 parameterId = "template_path",
                 reason = "Select a custom .yaml template or install Nuclei Templates from Store before running.",
@@ -262,16 +270,14 @@ object NucleiCommandPolicy {
             throw CommandBuildException.ConflictingParametersException("target_url", "target_list")
         }
 
-        val effectiveTemplate = validatedValues["template_path"]?.trim()?.takeIf { it.isNotEmpty() }
-            ?.let(::validateTemplatePath)
-            ?: if (templatesInstalled) {
-                DEFAULT_TEMPLATES_DIR
-            } else {
-                throw CommandBuildException.InvalidInputException(
-                    parameterId = "template_path",
-                    reason = "Select a custom .yaml template or install Nuclei Templates from Store before running.",
-                )
-            }
+        val rawTemplate = validatedValues["template_path"]?.trim()?.takeIf { it.isNotEmpty() }
+        if (!templatesInstalled && requiresTemplatesPack(rawTemplate)) {
+            throw CommandBuildException.InvalidInputException(
+                parameterId = "template_path",
+                reason = "Select a custom .yaml template or install Nuclei Templates from Store before running.",
+            )
+        }
+        val effectiveTemplate = rawTemplate?.let(::validateTemplatePath) ?: DEFAULT_TEMPLATES_DIR
 
         val severity = validatedValues["severity"]?.trim()?.takeIf { it.isNotEmpty() }
             ?.let(::validateSeverity)
