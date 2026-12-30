@@ -32,7 +32,7 @@ class VisualExplorerUiPolicyTest {
     private val reducer = ToolFormStateReducer()
 
     @Test
-    fun interactiveBadgeMatchesExactThirteenCapableTools(): Unit {
+    fun interactiveBadgeMatchesExactFifteenCapableTools(): Unit {
         val manifests = repository.loadAllManifests()
         val badgedIds = manifests
             .filter { InteractiveSessionUiPolicy.shouldShowInteractiveBadge(it) }
@@ -54,6 +54,8 @@ class VisualExplorerUiPolicyTest {
                 "sftp",
                 "redis-cli",
                 "socat",
+                "penelope",
+                "nuclei",
             ),
             badgedIds,
         )
@@ -545,14 +547,22 @@ class VisualExplorerUiPolicyTest {
                 VisualExplorerUiPolicy.fileConnectionKey("sftp", mapOf("host" to "10.0.0.2", "user" to "a"))
         )
 
-        // Nmap handoff resolution for psql, redis-cli, and sftp
+        // Nmap handoff resolution for psql, redis-cli, sftp, and nuclei
         val psqlTarget = PortHandoffTarget("psql", "Open in PostgreSQL", mapOf("host" to "10.0.0.9", "port" to "5432"))
         val redisTarget = PortHandoffTarget("redis-cli", "Open in Redis CLI", mapOf("host" to "10.0.0.9", "port" to "6379"))
         val sftpTarget = PortHandoffTarget("sftp", "Browse with SFTP", mapOf("host" to "10.0.0.9", "port" to "22"))
+        val nucleiTarget = PortHandoffTarget("nuclei", "Scan with Nuclei", mapOf("target_url" to "https://10.0.0.9:443"))
         assertTrue(VisualExplorerUiPolicy.resolveHandoffTarget(psqlTarget, setOf("psql")) is HandoffResolution.OpenTool)
         assertTrue(VisualExplorerUiPolicy.resolveHandoffTarget(redisTarget, setOf("redis-cli")) is HandoffResolution.OpenTool)
         assertTrue(
             VisualExplorerUiPolicy.resolveHandoffTarget(sftpTarget, setOf("nmap"), mapOf("sftp" to "SFTP Client"))
+                is HandoffResolution.NotInstalled
+        )
+        assertTrue(
+            VisualExplorerUiPolicy.resolveHandoffTarget(nucleiTarget, setOf("nuclei")) is HandoffResolution.OpenTool
+        )
+        assertTrue(
+            VisualExplorerUiPolicy.resolveHandoffTarget(nucleiTarget, setOf("nmap"), mapOf("nuclei" to "Nuclei"))
                 is HandoffResolution.NotInstalled
         )
     }

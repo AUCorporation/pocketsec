@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aucorp.pocketsec.R
 import com.aucorp.pocketsec.core.ExecutionMode
+import com.aucorp.pocketsec.core.execution.InteractiveControlKey
 import com.aucorp.pocketsec.core.execution.InteractiveSessionUiState
 import com.aucorp.pocketsec.core.execution.InteractiveToolSessionManager
 import com.aucorp.pocketsec.core.execution.TerminalReadiness
@@ -232,6 +233,17 @@ object InteractiveSessionUiPolicy {
         manualMaskEnabled: Boolean,
     ): Boolean {
         return isEchoDisabled || manualMaskEnabled
+    }
+
+    fun shouldShowF12ControlKey(toolId: String?): Boolean {
+        return toolId == "penelope"
+    }
+
+    fun isF12ControlKeyEnabled(
+        isRunning: Boolean,
+        effectiveMasked: Boolean,
+    ): Boolean {
+        return isRunning && !effectiveMasked
     }
 }
 
@@ -657,11 +669,23 @@ fun InteractiveToolSessionScreen(
             }
 
             // Single-row quick-key strip
+            val showF12Key = InteractiveSessionUiPolicy.shouldShowF12ControlKey(state.toolId)
             InteractiveControlKeyStrip(
                 hasQuickCommands = hasQuickCommands,
                 quickDrawerExpanded = quickDrawerExpanded,
+                showF12Key = showF12Key,
+                f12Enabled = InteractiveSessionUiPolicy.isF12ControlKeyEnabled(
+                    isRunning = state.isRunning,
+                    effectiveMasked = effectiveMasked,
+                ),
                 isRunning = state.isRunning,
                 onToggleQuickDrawer = { quickDrawerExpanded = !quickDrawerExpanded },
+                onF12 = {
+                    sessionManager.sendControlKey(
+                        InteractiveControlKey.F12,
+                        masked = effectiveMasked,
+                    )
+                },
                 onCtrlC = { sessionManager.sendControlC() },
                 onCtrlD = { sessionManager.sendControlD() },
                 onTab = { sessionManager.sendTab() },
@@ -835,8 +859,11 @@ private fun InteractiveQuickCommandDrawer(
 private fun InteractiveControlKeyStrip(
     hasQuickCommands: Boolean,
     quickDrawerExpanded: Boolean,
+    showF12Key: Boolean,
+    f12Enabled: Boolean,
     isRunning: Boolean,
     onToggleQuickDrawer: () -> Unit,
+    onF12: () -> Unit,
     onCtrlC: () -> Unit,
     onCtrlD: () -> Unit,
     onTab: () -> Unit,
@@ -863,6 +890,13 @@ private fun InteractiveControlKeyStrip(
                         style = MaterialTheme.typography.labelSmall,
                     )
                 },
+            )
+        }
+        if (showF12Key) {
+            InteractiveQuickKeyChip(
+                label = stringResource(R.string.interactive_key_f12),
+                enabled = f12Enabled,
+                onClick = onF12,
             )
         }
         InteractiveQuickKeyChip(

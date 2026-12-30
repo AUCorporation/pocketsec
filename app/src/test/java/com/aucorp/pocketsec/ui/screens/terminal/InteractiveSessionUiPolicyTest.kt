@@ -48,9 +48,10 @@ class InteractiveSessionUiPolicyTest {
         val interactiveIds = manifests
             .filter { InteractiveSessionUiPolicy.shouldLaunchInteractiveSession(it) }
             .map { it.id }
-        assertEquals(listOf("ssh"), interactiveIds)
+            .toSet()
+        assertEquals(setOf("ssh", "penelope"), interactiveIds)
 
-        for (manifest in manifests.filter { it.id != "ssh" }) {
+        for (manifest in manifests.filter { it.id !in setOf("ssh", "penelope") }) {
             assertFalse(
                 "Expected ${manifest.id} to stay in STANDARD mode",
                 InteractiveSessionUiPolicy.shouldLaunchInteractiveSession(manifest),
@@ -82,6 +83,8 @@ class InteractiveSessionUiPolicyTest {
                 "sftp",
                 "redis-cli",
                 "socat",
+                "penelope",
+                "nuclei",
             ),
             badgedIds,
         )
@@ -339,6 +342,20 @@ class InteractiveSessionUiPolicyTest {
         assertTrue(InteractiveSessionUiPolicy.isSecretInputMasked(isEchoDisabled = true, manualMaskEnabled = false))
         assertTrue(InteractiveSessionUiPolicy.isSecretInputMasked(isEchoDisabled = false, manualMaskEnabled = true))
         assertTrue(InteractiveSessionUiPolicy.isSecretInputMasked(isEchoDisabled = true, manualMaskEnabled = true))
+    }
+
+    @Test
+    fun f12ControlKeyShownStrictlyForPenelopeAndGatedByState(): Unit {
+        assertTrue(InteractiveSessionUiPolicy.shouldShowF12ControlKey("penelope"))
+        assertFalse(InteractiveSessionUiPolicy.shouldShowF12ControlKey("ssh"))
+        assertFalse(InteractiveSessionUiPolicy.shouldShowF12ControlKey("netcat"))
+        assertFalse(InteractiveSessionUiPolicy.shouldShowF12ControlKey("socat"))
+        assertFalse(InteractiveSessionUiPolicy.shouldShowF12ControlKey(null))
+
+        assertTrue(InteractiveSessionUiPolicy.isF12ControlKeyEnabled(isRunning = true, effectiveMasked = false))
+        assertFalse(InteractiveSessionUiPolicy.isF12ControlKeyEnabled(isRunning = false, effectiveMasked = false))
+        assertFalse(InteractiveSessionUiPolicy.isF12ControlKeyEnabled(isRunning = true, effectiveMasked = true))
+        assertFalse(InteractiveSessionUiPolicy.isF12ControlKeyEnabled(isRunning = false, effectiveMasked = true))
     }
 
     @Test

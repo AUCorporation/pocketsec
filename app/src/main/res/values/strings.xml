@@ -343,4 +343,26 @@
     <string name="explorer_sftp_list_files">List Files</string>
     <string name="explorer_sftp_empty_dir">Tap List Files to browse the remote SFTP directory.</string>
     <string name="explorer_sftp_auth_interactive_hint">Password authentication may be required. Enable Interactive Terminal Mode to log in interactively.</string>
+
+    <!-- v0.3.0 Phase 2 (Nuclei JSONL Explorer, Nuclei Templates & Penelope F12) -->
+    <string name="interactive_key_f12">F12</string>
+    <string name="explorer_nuclei_empty">No Nuclei JSONL findings parsed yet. Run a scan or inspect Raw Output.</string>
+    <string name="explorer_nuclei_no_matches">No findings match the current severity or search filter.</string>
+    <string name="explorer_nuclei_filter_hint">Filter by template, URL, host, or tag…</string>
+    <string name="explorer_nuclei_total_count">Total %1$d</string>
+    <string name="explorer_nuclei_truncated">Showing first %1$d findings (capped for mobile memory).</string>
+    <string name="explorer_nuclei_templates_missing">Nuclei Templates pack is not installed. Pick a custom .yaml template file or install Nuclei Templates from Store.</string>
+    <string name="explorer_nuclei_open_store">Open Store</string>
+    <string name="explorer_nuclei_copy_url">Copy URL</string>
+    <string name="explorer_nuclei_copy_curl">Copy curl</string>
+    <string name="explorer_nuclei_sev_critical">Critical</string>
+    <string name="explorer_nuclei_sev_high">High</string>
+    <string name="explorer_nuclei_sev_medium">Medium</string>
+    <string name="explorer_nuclei_sev_low">Low</string>
+    <string name="explorer_nuclei_sev_info">Info</string>
+    <string name="explorer_nuclei_sev_unknown">Unknown</string>
+    <string name="resource_tab_overview">Overview</string>
+    <string name="resource_install_path_label">Install Path</string>
+    <string name="resource_status_installed">Installed and ready for offline scans.</string>
+    <string name="resource_status_not_installed">Not installed yet. Install this pack from Store to extract it into the Alpine rootfs.</string>
 </resources>

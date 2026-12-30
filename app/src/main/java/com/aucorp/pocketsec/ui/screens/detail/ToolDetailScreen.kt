@@ -103,6 +103,8 @@ import com.aucorp.pocketsec.core.explorer.MariaDbCredentialSidecar
 import com.aucorp.pocketsec.core.explorer.MariaDbExplorerStep
 import com.aucorp.pocketsec.core.explorer.NmapScanSummary
 import com.aucorp.pocketsec.core.explorer.NmapXmlSidecar
+import com.aucorp.pocketsec.core.explorer.NucleiJsonlParser
+import com.aucorp.pocketsec.core.explorer.NucleiParseSummary
 import com.aucorp.pocketsec.core.explorer.PgPassFileSidecar
 import com.aucorp.pocketsec.core.explorer.PortHandoffTarget
 import com.aucorp.pocketsec.core.explorer.PostgresActionBuilder
@@ -136,6 +138,7 @@ import com.aucorp.pocketsec.core.explorer.SqlmapGuidedStep
 import com.aucorp.pocketsec.data.files.WorkspaceFileRepository
 import com.aucorp.pocketsec.domain.CommandBuildException
 import com.aucorp.pocketsec.domain.InteractiveExecutionPolicy
+import com.aucorp.pocketsec.domain.NucleiCommandPolicy
 import com.aucorp.pocketsec.domain.RedisClientPolicy
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
 import com.aucorp.pocketsec.domain.model.ExplorerMode
@@ -448,6 +451,8 @@ fun ToolDetailScreen(
         mutableStateOf(SearchSploitExplorerResult(entries = emptyList(), totalReported = null, truncated = false))
     }
     var searchSploitFilterState by remember(manifest.id) { mutableStateOf(SearchSploitFilterState()) }
+    var nucleiParseSummary by remember(manifest.id) { mutableStateOf(NucleiParseSummary()) }
+    var nucleiFilterState by remember(manifest.id) { mutableStateOf(NucleiExplorerFilterState()) }
     var r2SearchQuery by remember(manifest.id, radare2ExplorerState.activeTab, radare2ExplorerState.targetBinaryPath) {
         mutableStateOf("")
     }
@@ -467,6 +472,10 @@ fun ToolDetailScreen(
     val isDbExplorer = manifest.explorerMode == ExplorerMode.DB_EXPLORER
     val isFileExplorer = manifest.explorerMode == ExplorerMode.FILE_EXPLORER
     val isBinaryJsonExplorer = manifest.explorerMode == ExplorerMode.BINARY_JSON
+    val isNucleiJsonlExplorer = manifest.explorerMode == ExplorerMode.NUCLEI_JSONL
+    val isNucleiTemplatesInstalled = remember(manifest.id, isInstalled) {
+        if (isNucleiJsonlExplorer) isModuleInstalledCheck("nuclei-templates") else false
+    }
     val isMariaDb = manifest.id == "mariadb"
     val isSqlite = manifest.id == "sqlite3"
     val isPostgres = manifest.id == "psql"
@@ -1972,13 +1981,22 @@ fun ToolDetailScreen(
             interactiveToggleEnabled = interactiveToggleEnabled,
         )
         val validatedArgv = try {
-            // Re-validate strictly through SafeCommandBuilder on every Run click.
-            SafeCommandBuilder.buildForInteractiveMode(
-                manifest = manifest,
-                values = formState.values,
-                executionMode = executionMode,
-                interactiveToggleEnabled = interactiveToggleEnabled,
-            )
+            // Re-validate strictly through SafeCommandBuilder (or NucleiCommandPolicy for offline templates) on every Run click.
+            if (isNucleiJsonlExplorer) {
+                NucleiCommandPolicy.buildArgv(
+                    manifest = manifest,
+                    values = formState.values,
+                    executionMode = executionMode,
+                    templatesInstalled = isNucleiTemplatesInstalled,
+                )
+            } else {
+                SafeCommandBuilder.buildForInteractiveMode(
+                    manifest = manifest,
+                    values = formState.values,
+                    executionMode = executionMode,
+                    interactiveToggleEnabled = interactiveToggleEnabled,
+                )
+            }
         } catch (exception: CommandBuildException) {
             scope.launch {
                 snackbarHostState.showSnackbar(
@@ -2457,7 +2475,7 @@ fun ToolDetailScreen(
         outputLines
     }
 
-    // Parse SearchSploit output strictly off Dispatchers.Main.
+    // Parse SearchSploit and Nuclei JSONL output strictly off Dispatchers.Main.
     LaunchedEffect(manifest.id, manifest.explorerMode, activeOutputLines) {
         if (manifest.explorerMode == ExplorerMode.CARDS) {
             searchSploitResult = if (activeOutputLines.isEmpty()) {
@@ -2465,7 +2483,20 @@ fun ToolDetailScreen(
             } else {
                 SearchSploitExplorerParser.parseLogLinesAsync(activeOutputLines)
             }
+        } else if (manifest.explorerMode == ExplorerMode.NUCLEI_JSONL) {
+            nucleiParseSummary = if (activeOutputLines.isEmpty()) {
+                NucleiParseSummary()
+            } else {
+                NucleiJsonlParser.parseLogLinesAsync(activeOutputLines)
+            }
         }
+    }
+
+    val nucleiSeverityCounts = remember(nucleiParseSummary.findings) {
+        NucleiJsonlExplorerUiPolicy.countBySeverity(nucleiParseSummary.findings)
+    }
+    val filteredNucleiFindings = remember(nucleiParseSummary.findings, nucleiFilterState) {
+        NucleiJsonlExplorerUiPolicy.filterFindings(nucleiParseSummary.findings, nucleiFilterState)
     }
 
     val searchSploitAvailableTypes = remember(searchSploitResult.entries) {
@@ -3221,6 +3252,28 @@ fun ToolDetailScreen(
                                         onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
                                     )
                                 }
+                                ExplorerMode.NUCLEI_JSONL -> {
+                                    nucleiJsonlExplorerItems(
+                                        summary = nucleiParseSummary,
+                                        filteredFindings = filteredNucleiFindings,
+                                        severityCounts = nucleiSeverityCounts,
+                                        filterState = nucleiFilterState,
+                                        isTemplatesInstalled = isNucleiTemplatesInstalled,
+                                        onFilterStateChange = { nucleiFilterState = it },
+                                        onCopyText = { value ->
+                                            scope.launch {
+                                                clipboard.setClipEntry(
+                                                    ClipEntry(ClipData.newPlainText("PocketSec", value))
+                                                )
+                                                snackbarHostState.showSnackbar(
+                                                    resources.getString(R.string.explorer_copied_snackbar, value.take(64))
+                                                )
+                                            }
+                                        },
+                                        onGoToStore = onGoToStore,
+                                        onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
+                                    )
+                                }
                                 ExplorerMode.NONE -> Unit
                             }
                         } else if (activeOutputLines.isEmpty()) {
@@ -3547,11 +3600,18 @@ private fun ResourcePackDetailScreen(
                 .consumeWindowInsets(innerPadding)
                 .imePadding(),
         ) {
+            val isCustomResourceDir = manifest.resourceTargetDir != null
             PrimaryTabRow(selectedTabIndex = selectedTabIndex) {
                 Tab(
                     selected = selectedTabIndex == 0,
                     onClick = { selectedTabIndex = 0 },
-                    text = { Text(text = stringResource(R.string.resource_tab_wordlists)) },
+                    text = {
+                        Text(
+                            text = stringResource(
+                                if (isCustomResourceDir) R.string.resource_tab_overview else R.string.resource_tab_wordlists
+                            )
+                        )
+                    },
                 )
                 Tab(
                     selected = selectedTabIndex == 1,
@@ -3576,48 +3636,91 @@ private fun ResourcePackDetailScreen(
                             }
                         }
 
-                        item(key = "resource_hint") {
-                            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.resource_wordlists_hint),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    if (packWordlists.isNotEmpty()) {
+                        if (isCustomResourceDir) {
+                            val targetDir = manifest.resourceTargetDir.orEmpty().let {
+                                if (it.startsWith("/")) it else "/$it"
+                            }
+                            item(key = "resource_dir_summary", contentType = "resource_summary") {
+                                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.resource_install_path_label),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Text(
+                                            text = targetDir,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontFamily = FontFamily.Monospace,
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
                                         Text(
                                             text = stringResource(
-                                                R.string.resource_wordlists_count,
-                                                packWordlists.size,
+                                                if (isInstalled) {
+                                                    R.string.resource_status_installed
+                                                } else {
+                                                    R.string.resource_status_not_installed
+                                                }
                                             ),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (isInstalled) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
                                         )
                                     }
                                 }
                             }
-                        }
-
-                        if (packWordlists.isEmpty()) {
-                            item(key = "resource_empty", contentType = "resource_empty") {
-                                Text(
-                                    text = stringResource(R.string.resource_wordlists_empty),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 8.dp),
-                                )
-                            }
                         } else {
-                            items(
-                                items = packWordlists,
-                                key = { it.containerPath },
-                                contentType = { "resource_wordlist_row" },
-                            ) { wordlist ->
+                            item(key = "resource_hint") {
+                                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.resource_wordlists_hint),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        if (packWordlists.isNotEmpty()) {
+                                            Text(
+                                                text = stringResource(
+                                                    R.string.resource_wordlists_count,
+                                                    packWordlists.size,
+                                                ),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (packWordlists.isEmpty()) {
+                                item(key = "resource_empty", contentType = "resource_empty") {
+                                    Text(
+                                        text = stringResource(R.string.resource_wordlists_empty),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 8.dp),
+                                    )
+                                }
+                            } else {
+                                items(
+                                    items = packWordlists,
+                                    key = { it.containerPath },
+                                    contentType = { "resource_wordlist_row" },
+                                ) { wordlist ->
                                 OutlinedCard(modifier = Modifier.fillMaxWidth()) {
                                     Row(
                                         modifier = Modifier
