@@ -75,22 +75,27 @@ object PenelopeCommandPolicy {
     }
 
     /**
-     * Rejects any forbidden penelope flag (exact token or `flag=value` prefix).
+     * Rejects any forbidden penelope flag (preserving case-sensitivity for allowed uppercase short
+     * flags `-S`, `-C`, `-U`, `-O` while blocking lowercase `-s`, `-c`, `-e`, `-j`, `-dd`, `-cu`,
+     * case variants of forbidden long/non-allowed flags, and any unsupported flag or `flag=value`).
      */
     fun rejectForbiddenFlags(tokens: List<String>) {
         for (token in tokens) {
-            val normalized = token.substringBefore('=').trim()
-            val lower = normalized.lowercase(Locale.ROOT)
-            if (normalized in FORBIDDEN_FLAGS || lower in FORBIDDEN_FLAGS) {
+            val trimmed = token.trim()
+            if (!trimmed.startsWith("-")) continue
+
+            val flagPart = trimmed.substringBefore('=').trim()
+            val lowerFlag = flagPart.lowercase(Locale.ROOT)
+            if (flagPart in FORBIDDEN_FLAGS || (flagPart !in ALLOWED_FLAGS && lowerFlag in FORBIDDEN_FLAGS)) {
                 throw CommandBuildException.InvalidInputException(
                     parameterId = "penelope",
-                    reason = "Penelope flag '$normalized' is disallowed for safety.",
+                    reason = "Penelope flag '$flagPart' is disallowed for safety.",
                 )
             }
-            if (normalized.startsWith("-") && normalized !in ALLOWED_FLAGS) {
+            if (trimmed !in ALLOWED_FLAGS) {
                 throw CommandBuildException.InvalidInputException(
                     parameterId = "penelope",
-                    reason = "Unsupported Penelope flag '$normalized'.",
+                    reason = "Unsupported Penelope flag '$trimmed'.",
                 )
             }
         }

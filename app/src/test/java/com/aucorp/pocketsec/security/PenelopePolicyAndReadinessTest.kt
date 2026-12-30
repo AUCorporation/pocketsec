@@ -87,12 +87,14 @@ class PenelopePolicyAndReadinessTest {
                 "port" to "4444",
                 "interface" to "0.0.0.0",
                 "single_session" to true,
+                "no_attach" to true,
+                "no_upgrade" to true,
                 "oscp_safe" to true,
                 "show_payloads" to true,
             ),
             executionMode = ExecutionMode.PROOT,
         )
-        assertEquals(listOf("penelope", "-p", "4444", "-i", "0.0.0.0", "-S", "-O", "-a"), argv)
+        assertEquals(listOf("penelope", "-p", "4444", "-i", "0.0.0.0", "-S", "-C", "-U", "-O", "-a"), argv)
 
         for (badPort in listOf("0", "70000", "-1", "abc")) {
             assertThrows(CommandBuildException.InvalidInputException::class.java) {
@@ -105,8 +107,9 @@ class PenelopePolicyAndReadinessTest {
         }
 
         for (forbidden in listOf(
-            "-s", "--serve", "-e", "--exec", "-c", "--connect",
-            "-j", "--jump", "-dd", "--dev-mode", "-cu", "--check-urls", "--config",
+            "-s", "--serve", "--SERVE", "-e", "--exec", "--EXEC=id", "-c", "--connect", "--CONNECT",
+            "-j", "--jump", "-dd", "-DD", "--dev-mode", "-cu", "-CU", "--check-urls", "--config",
+            "-S=1", "-C=1", "-x",
         )) {
             assertThrows("Expected rejection for '$forbidden'", CommandBuildException.InvalidInputException::class.java) {
                 PenelopeCommandPolicy.rejectForbiddenFlags(listOf(forbidden))
