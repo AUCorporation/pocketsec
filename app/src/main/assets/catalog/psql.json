@@ -1,0 +1,152 @@
+{
+  "id": "psql",
+  "name": "PostgreSQL (psql)",
+  "description": "Official PostgreSQL interactive terminal client for querying authorized database services.",
+  "category": "database",
+  "binary": "psql",
+  "execution_mode": "hybrid",
+  "explorer_mode": "db_explorer",
+  "install_source": "alpine_apk",
+  "packages": [
+    "postgresql17-client"
+  ],
+  "estimated_size_mb": 5.0,
+  "requires_root_any": false,
+  "guide_path": "guides/psql.md",
+  "legal": {
+    "license_spdx": "PostgreSQL",
+    "upstream_url": "https://www.postgresql.org/",
+    "license_url": "https://www.postgresql.org/about/licence/",
+    "distribution": "runtime_download",
+    "attribution": "PostgreSQL client (postgresql17-client) is licensed under the PostgreSQL License; downloaded from Alpine Linux at runtime."
+  },
+  "parameters": [
+    {
+      "id": "host",
+      "label": "Database Host",
+      "flag": "-h",
+      "type": "text",
+      "input_format": "ip_or_host",
+      "required": true,
+      "placeholder": "10.10.10.10",
+      "description": "IP address or hostname of the PostgreSQL server."
+    },
+    {
+      "id": "port",
+      "label": "Port",
+      "flag": "-p",
+      "type": "number",
+      "input_format": "integer",
+      "required": false,
+      "placeholder": "5432",
+      "description": "TCP port of the PostgreSQL server (default 5432)."
+    },
+    {
+      "id": "user",
+      "label": "Username",
+      "flag": "-U",
+      "type": "text",
+      "input_format": "generic",
+      "required": true,
+      "placeholder": "postgres",
+      "description": "PostgreSQL role/username for authentication."
+    },
+    {
+      "id": "database",
+      "label": "Database Name",
+      "flag": "-d",
+      "type": "text",
+      "input_format": "generic",
+      "required": false,
+      "placeholder": "postgres",
+      "description": "Optional database name to connect to upon login."
+    },
+    {
+      "id": "command",
+      "label": "One-Shot SQL Command (-c)",
+      "flag": "-c",
+      "type": "text",
+      "input_format": "generic",
+      "required": false,
+      "placeholder": "SELECT version()",
+      "description": "Optional single SQL statement to execute in standard mode (bypassed in Interactive Terminal Mode)."
+    }
+  ],
+  "presets": [
+    {
+      "id": "postgres_default",
+      "title": "Standard Port 5432",
+      "description": "Connect as postgres to the default database on port 5432.",
+      "values": {
+        "user": "postgres",
+        "port": 5432,
+        "database": "postgres"
+      }
+    },
+    {
+      "id": "version_check",
+      "title": "Check Server Version",
+      "description": "Query PostgreSQL server version on port 5432.",
+      "values": {
+        "user": "postgres",
+        "port": 5432,
+        "database": "postgres",
+        "command": "SELECT version()"
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "FATAL:",
+      "meaning": "Server rejected the connection, role, or database; inspect the error message right after it.",
+      "level": "warning"
+    },
+    {
+      "token": "password authentication failed",
+      "meaning": "The username or password was rejected by the PostgreSQL server.",
+      "level": "warning"
+    },
+    {
+      "token": "could not connect to server",
+      "meaning": "The host is unreachable or port 5432 is closed or firewalled.",
+      "level": "warning"
+    },
+    {
+      "token": "PostgreSQL",
+      "meaning": "Server banner or version string returned by the database engine.",
+      "level": "highlight"
+    }
+  ],
+  "interactive_quick_commands": [
+    {
+      "label": "\\l",
+      "command": "\\l",
+      "auto_send": true
+    },
+    {
+      "label": "\\dt",
+      "command": "\\dt",
+      "auto_send": true
+    },
+    {
+      "label": "\\d <table>",
+      "command": "\\d ",
+      "auto_send": false
+    },
+    {
+      "label": "\\dn",
+      "command": "\\dn",
+      "auto_send": true
+    },
+    {
+      "label": "\\conninfo",
+      "command": "\\conninfo",
+      "auto_send": true
+    },
+    {
+      "label": "\\q",
+      "command": "\\q",
+      "auto_send": true
+    }
+  ]
+}

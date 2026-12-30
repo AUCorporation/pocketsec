@@ -67,7 +67,12 @@ ALLOWED_SPDX_LICENSES = frozenset({
     "Zlib",
     "Unlicense",
     "CC0-1.0",
+    "blessing",
+    "PostgreSQL",
     "LicenseRef-NPSL-0.95",
+})
+ALLOWED_SPDX_EXCEPTIONS = frozenset({
+    "OpenSSL-Exception",
 })
 REQUIRED_GUIDE_PATTERNS = (
     ("Overview", re.compile(r"^#{1,3}\s+.*overview", re.IGNORECASE | re.MULTILINE)),
@@ -154,11 +159,19 @@ def validate_legal_block(rel_manifest: Path, legal: object, errors: list[str]) -
         if has_forbidden_legal_placeholder(spdx):
             errors.append(f"{rel_manifest}: legal.license_spdx contains forbidden placeholder/value '{spdx}'")
         tokens = re.split(r"\s+(?:OR|AND)\s+", spdx.strip())
-        invalid_tokens = [tok for tok in tokens if tok not in ALLOWED_SPDX_LICENSES]
+        invalid_tokens = []
+        for tok in tokens:
+            if " WITH " in tok:
+                parts = tok.split(" WITH ")
+                if len(parts) != 2 or parts[0].strip() not in ALLOWED_SPDX_LICENSES or parts[1].strip() not in ALLOWED_SPDX_EXCEPTIONS:
+                    invalid_tokens.append(tok)
+            elif tok not in ALLOWED_SPDX_LICENSES:
+                invalid_tokens.append(tok)
         if not tokens or invalid_tokens:
             errors.append(
                 f"{rel_manifest}: legal.license_spdx '{spdx}' contains unapproved or non-OSS license token(s): "
-                f"{invalid_tokens}. Allowed tokens: {sorted(ALLOWED_SPDX_LICENSES)}"
+                f"{invalid_tokens}. Allowed licenses: {sorted(ALLOWED_SPDX_LICENSES)}; "
+                f"allowed exceptions: {sorted(ALLOWED_SPDX_EXCEPTIONS)}"
             )
 
     for url_field in ("upstream_url", "license_url"):

@@ -1,0 +1,188 @@
+{
+  "id": "redis-cli",
+  "name": "Redis CLI",
+  "description": "Command-line client for inspecting Redis servers, keyspaces, and ACLs on authorized labs.",
+  "category": "database",
+  "binary": "redis-cli",
+  "execution_mode": "hybrid",
+  "explorer_mode": "none",
+  "install_source": "alpine_apk",
+  "packages": [
+    "redis"
+  ],
+  "estimated_size_mb": 4.0,
+  "requires_root_any": false,
+  "guide_path": "guides/redis-cli.md",
+  "legal": {
+    "license_spdx": "BSD-3-Clause",
+    "upstream_url": "https://redis.io/",
+    "license_url": "https://github.com/redis/redis/blob/7.2/COPYING",
+    "distribution": "runtime_download",
+    "attribution": "Alpine Linux 3.21 packages Redis 7.2 under BSD-3-Clause; downloaded from Alpine Linux at runtime."
+  },
+  "parameters": [
+    {
+      "id": "host",
+      "label": "Redis Host",
+      "flag": "-h",
+      "type": "text",
+      "input_format": "ip_or_host",
+      "required": true,
+      "placeholder": "10.10.10.10",
+      "description": "IP address or hostname of the Redis server."
+    },
+    {
+      "id": "port",
+      "label": "Port",
+      "flag": "-p",
+      "type": "number",
+      "input_format": "integer",
+      "required": false,
+      "placeholder": "6379",
+      "description": "TCP port of the Redis server (default 6379)."
+    },
+    {
+      "id": "user",
+      "label": "ACL Username",
+      "flag": "--user",
+      "type": "text",
+      "input_format": "generic",
+      "required": false,
+      "placeholder": "default",
+      "description": "Optional Redis 6+ ACL username."
+    },
+    {
+      "id": "db_index",
+      "label": "Database Index (-n)",
+      "flag": "-n",
+      "type": "number",
+      "input_format": "integer",
+      "required": false,
+      "placeholder": "0",
+      "description": "Optional logical Redis database number (default 0)."
+    },
+    {
+      "id": "tls",
+      "label": "Use TLS (--tls)",
+      "flag": "--tls",
+      "type": "toggle",
+      "requires_root": false,
+      "description": "Connects using TLS encryption."
+    },
+    {
+      "id": "insecure",
+      "label": "Skip TLS Verify (--insecure)",
+      "flag": "--insecure",
+      "type": "toggle",
+      "requires_root": false,
+      "requires_params": [
+        "tls"
+      ],
+      "description": "Disables server certificate verification when TLS is enabled (for self-signed labs)."
+    },
+    {
+      "id": "command",
+      "label": "One-Shot Redis Command",
+      "position": 1,
+      "type": "text",
+      "input_format": "generic",
+      "required": false,
+      "placeholder": "INFO server",
+      "description": "Optional Redis command to run and exit (e.g., PING or INFO server)."
+    }
+  ],
+  "presets": [
+    {
+      "id": "server_info",
+      "title": "Server Info",
+      "description": "Check Redis version, OS, and runtime details on port 6379.",
+      "values": {
+        "port": 6379,
+        "command": "INFO server"
+      }
+    },
+    {
+      "id": "keyspace_check",
+      "title": "Keyspace Summary",
+      "description": "List logical databases and key counts on port 6379.",
+      "values": {
+        "port": 6379,
+        "command": "INFO keyspace"
+      }
+    },
+    {
+      "id": "tls_ping",
+      "title": "TLS Ping",
+      "description": "Verify connectivity to a TLS-enabled Redis endpoint.",
+      "values": {
+        "port": 6379,
+        "tls": true,
+        "command": "PING"
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "PONG",
+      "meaning": "The Redis server responded successfully to PING.",
+      "level": "highlight"
+    },
+    {
+      "token": "NOAUTH",
+      "meaning": "Authentication is required; supply a password (sent via REDISCLI_AUTH).",
+      "level": "warning"
+    },
+    {
+      "token": "WRONGPASS",
+      "meaning": "The provided ACL username or password was rejected.",
+      "level": "warning"
+    },
+    {
+      "token": "Could not connect to Redis",
+      "meaning": "The host is unreachable or port 6379 is closed/firewalled.",
+      "level": "warning"
+    },
+    {
+      "token": "redis_version",
+      "meaning": "Reports the exact Redis version—useful for checking known lab vulnerabilities.",
+      "level": "highlight"
+    }
+  ],
+  "interactive_quick_commands": [
+    {
+      "label": "PING",
+      "command": "PING",
+      "auto_send": true
+    },
+    {
+      "label": "INFO server",
+      "command": "INFO server",
+      "auto_send": true
+    },
+    {
+      "label": "INFO keyspace",
+      "command": "INFO keyspace",
+      "auto_send": true
+    },
+    {
+      "label": "DBSIZE",
+      "command": "DBSIZE",
+      "auto_send": true
+    },
+    {
+      "label": "KEYS *",
+      "command": "KEYS *",
+      "auto_send": true
+    },
+    {
+      "label": "ACL WHOAMI",
+      "command": "ACL WHOAMI",
+      "auto_send": true
+    },
+    {
+      "label": "QUIT",
+      "command": "QUIT",
+      "auto_send": true
+    }
+  ]
+}

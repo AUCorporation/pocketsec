@@ -1,0 +1,186 @@
+{
+  "id": "socat",
+  "name": "socat",
+  "description": "Multipurpose network relay for safe TCP, UDP, and TLS connections, listeners, and port forwarding.",
+  "category": "network",
+  "binary": "socat",
+  "execution_mode": "hybrid",
+  "explorer_mode": "none",
+  "install_source": "alpine_apk",
+  "packages": [
+    "socat"
+  ],
+  "estimated_size_mb": 1.0,
+  "requires_root_any": false,
+  "guide_path": "guides/socat.md",
+  "legal": {
+    "license_spdx": "GPL-2.0-only WITH OpenSSL-Exception",
+    "upstream_url": "https://repo.or.cz/socat.git",
+    "license_url": "https://repo.or.cz/socat.git/blob/HEAD:/COPYING",
+    "distribution": "runtime_download",
+    "attribution": "socat is licensed under GPL-2.0-only with OpenSSL exception; downloaded from Alpine Linux at runtime."
+  },
+  "parameters": [
+    {
+      "id": "mode",
+      "label": "Relay Mode",
+      "type": "select",
+      "required": true,
+      "default_value": "tcp_connect",
+      "options": [
+        "tcp_connect",
+        "tcp_listen",
+        "tls_connect",
+        "udp_connect",
+        "tcp_forward"
+      ],
+      "requires_root": false,
+      "description": "Structured network-only socat mode (EXEC/SYSTEM/SHELL directives are strictly blocked)."
+    },
+    {
+      "id": "host",
+      "label": "Target Host or IP",
+      "type": "text",
+      "input_format": "ip_or_host",
+      "required": false,
+      "placeholder": "10.10.10.10",
+      "description": "Remote host IP or hostname (required for tcp_connect, tls_connect, and udp_connect)."
+    },
+    {
+      "id": "port",
+      "label": "Target / Listen Port",
+      "type": "number",
+      "input_format": "integer",
+      "required": true,
+      "placeholder": "8080",
+      "description": "Remote port to connect to, or local port to bind in listen/forward mode."
+    },
+    {
+      "id": "forward_host",
+      "label": "Forward Target Host",
+      "type": "text",
+      "input_format": "ip_or_host",
+      "required": false,
+      "placeholder": "127.0.0.1",
+      "description": "Destination host when using tcp_forward mode."
+    },
+    {
+      "id": "forward_port",
+      "label": "Forward Target Port",
+      "type": "number",
+      "input_format": "integer",
+      "required": false,
+      "placeholder": "80",
+      "description": "Destination port when using tcp_forward mode."
+    },
+    {
+      "id": "reuseaddr",
+      "label": "Reuse Address (reuseaddr)",
+      "type": "toggle",
+      "default_value": true,
+      "requires_root": false,
+      "description": "Allows quick rebinding of the local listening port after closing a session."
+    },
+    {
+      "id": "tls_no_verify",
+      "label": "Skip TLS Verify (verify=0)",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "description": "Skips certificate verification in tls_connect mode for self-signed lab servers."
+    },
+    {
+      "id": "verbose",
+      "label": "Debug Logging (-d)",
+      "flag": "-d",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "description": "Prints connection and relay diagnostics."
+    }
+  ],
+  "presets": [
+    {
+      "id": "tcp_listener_4444",
+      "title": "TCP Listener (4444)",
+      "description": "Open a local TCP listener on port 4444 with reuseaddr and debug logging.",
+      "values": {
+        "mode": "tcp_listen",
+        "port": 4444,
+        "reuseaddr": true,
+        "verbose": true
+      }
+    },
+    {
+      "id": "tls_connect_443",
+      "title": "TLS Connect (443)",
+      "description": "Connect interactively over TLS to port 443 with certificate verification enabled.",
+      "values": {
+        "mode": "tls_connect",
+        "port": 443,
+        "tls_no_verify": false
+      }
+    },
+    {
+      "id": "tcp_port_forward",
+      "title": "TCP Port Forward (8080 -> 80)",
+      "description": "Forward local TCP port 8080 to 127.0.0.1:80.",
+      "values": {
+        "mode": "tcp_forward",
+        "port": 8080,
+        "forward_host": "127.0.0.1",
+        "forward_port": 80,
+        "reuseaddr": true
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "listening on",
+      "meaning": "socat bound the local port and is waiting for incoming connections.",
+      "level": "info"
+    },
+    {
+      "token": "Connection refused",
+      "meaning": "The target host responded, but no service is listening on that port.",
+      "level": "warning"
+    },
+    {
+      "token": "Address already in use",
+      "meaning": "Another process is bound to that port; pick a different port or enable reuseaddr.",
+      "level": "warning"
+    },
+    {
+      "token": "SSL_connect",
+      "meaning": "A TLS handshake error occurred; try Skip TLS Verify only on trusted self-signed labs.",
+      "level": "warning"
+    }
+  ],
+  "interactive_quick_commands": [
+    {
+      "label": "id",
+      "command": "id",
+      "auto_send": true
+    },
+    {
+      "label": "uname -a",
+      "command": "uname -a",
+      "auto_send": true
+    },
+    {
+      "label": "pwd",
+      "command": "pwd",
+      "auto_send": true
+    },
+    {
+      "label": "ls -la",
+      "command": "ls -la",
+      "auto_send": true
+    },
+    {
+      "label": "export TERM=xterm",
+      "command": "export TERM=xterm",
+      "auto_send": true
+    }
+  ]
+}

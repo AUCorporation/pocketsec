@@ -1,0 +1,157 @@
+{
+  "id": "sqlite3",
+  "name": "SQLite3",
+  "description": "Command-line SQLite database inspector for analyzing local .db and .sqlite files.",
+  "category": "database",
+  "binary": "sqlite3",
+  "execution_mode": "hybrid",
+  "explorer_mode": "db_explorer",
+  "install_source": "alpine_apk",
+  "packages": [
+    "sqlite"
+  ],
+  "estimated_size_mb": 2.0,
+  "requires_root_any": false,
+  "guide_path": "guides/sqlite3.md",
+  "legal": {
+    "license_spdx": "blessing",
+    "upstream_url": "https://www.sqlite.org/",
+    "license_url": "https://www.sqlite.org/copyright.html",
+    "distribution": "runtime_download",
+    "attribution": "SQLite is dedicated to the public domain by its authors under the SQLite blessing; downloaded from Alpine Linux at runtime."
+  },
+  "parameters": [
+    {
+      "id": "db_file",
+      "label": "SQLite Database File",
+      "position": 1,
+      "type": "text",
+      "input_format": "file_path",
+      "required": true,
+      "file_picker": {
+        "mode": "ephemeral",
+        "mime_types": [
+          "application/octet-stream",
+          "application/x-sqlite3",
+          "application/vnd.sqlite3",
+          "*/*"
+        ]
+      },
+      "placeholder": "/work/.ephemeral/app.db",
+      "description": "Path to the local SQLite database file (use Pick File to import a temporary copy)."
+    },
+    {
+      "id": "readonly",
+      "label": "Read-Only Mode (-readonly)",
+      "flag": "-readonly",
+      "type": "toggle",
+      "default_value": true,
+      "requires_root": false,
+      "description": "Opens the database read-only so accidental writes cannot modify the file."
+    },
+    {
+      "id": "column_mode",
+      "label": "Column Output (-column)",
+      "flag": "-column",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "description": "Formats query results in aligned columns."
+    },
+    {
+      "id": "show_headers",
+      "label": "Show Column Headers (-header)",
+      "flag": "-header",
+      "type": "toggle",
+      "default_value": false,
+      "requires_root": false,
+      "description": "Prints column names above query result rows."
+    },
+    {
+      "id": "sql_query",
+      "label": "One-Shot Query or Dot Command",
+      "position": 2,
+      "type": "text",
+      "input_format": "generic",
+      "required": false,
+      "placeholder": ".tables",
+      "description": "Optional SQL statement or SQLite dot command (e.g., .tables or .schema) to run and exit."
+    }
+  ],
+  "presets": [
+    {
+      "id": "readonly_tables",
+      "title": "List Tables (Read-Only)",
+      "description": "Safely open the database read-only and list all table names.",
+      "values": {
+        "readonly": true,
+        "sql_query": ".tables"
+      }
+    },
+    {
+      "id": "readonly_schema",
+      "title": "Inspect Schema (Read-Only)",
+      "description": "Print full CREATE TABLE statements in column mode with headers.",
+      "values": {
+        "readonly": true,
+        "column_mode": true,
+        "show_headers": true,
+        "sql_query": ".schema"
+      }
+    }
+  ],
+  "output_tips": [
+    {
+      "token": "CREATE TABLE",
+      "meaning": "Shows table definitions, column names, and primary/foreign key constraints.",
+      "level": "highlight"
+    },
+    {
+      "token": "attempt to write a readonly database",
+      "meaning": "Read-Only Mode (-readonly) blocked a write attempt to protect your imported file.",
+      "level": "info"
+    },
+    {
+      "token": "file is not a database",
+      "meaning": "The selected file is not a valid SQLite database or may be encrypted.",
+      "level": "warning"
+    },
+    {
+      "token": "Error: in prepare",
+      "meaning": "A SQL syntax or table-name error occurred; check table names with .tables first.",
+      "level": "warning"
+    }
+  ],
+  "interactive_quick_commands": [
+    {
+      "label": ".tables",
+      "command": ".tables",
+      "auto_send": true
+    },
+    {
+      "label": ".schema",
+      "command": ".schema",
+      "auto_send": true
+    },
+    {
+      "label": ".headers on",
+      "command": ".headers on",
+      "auto_send": true
+    },
+    {
+      "label": ".mode column",
+      "command": ".mode column",
+      "auto_send": true
+    },
+    {
+      "label": ".databases",
+      "command": ".databases",
+      "auto_send": true
+    },
+    {
+      "label": ".quit",
+      "command": ".quit",
+      "auto_send": true
+    }
+  ]
+}

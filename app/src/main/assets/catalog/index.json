@@ -199,6 +199,51 @@
       "estimated_size_mb": 11.0,
       "requires_root_any": false,
       "manifest_path": "catalog/searchsploit.json"
+    },
+    {
+      "id": "sqlite3",
+      "name": "SQLite3",
+      "category": "database",
+      "description": "Command-line SQLite database inspector for analyzing local .db and .sqlite files.",
+      "estimated_size_mb": 2.0,
+      "requires_root_any": false,
+      "manifest_path": "catalog/sqlite3.json"
+    },
+    {
+      "id": "psql",
+      "name": "PostgreSQL (psql)",
+      "category": "database",
+      "description": "Official PostgreSQL interactive terminal client for querying authorized database services.",
+      "estimated_size_mb": 5.0,
+      "requires_root_any": false,
+      "manifest_path": "catalog/psql.json"
+    },
+    {
+      "id": "sftp",
+      "name": "SFTP Client",
+      "category": "network",
+      "description": "OpenSSH SFTP client for browsing and transferring files over SSH on authorized lab hosts.",
+      "estimated_size_mb": 5.5,
+      "requires_root_any": false,
+      "manifest_path": "catalog/sftp.json"
+    },
+    {
+      "id": "redis-cli",
+      "name": "Redis CLI",
+      "category": "database",
+      "description": "Command-line client for inspecting Redis servers, keyspaces, and ACLs on authorized labs.",
+      "estimated_size_mb": 4.0,
+      "requires_root_any": false,
+      "manifest_path": "catalog/redis-cli.json"
+    },
+    {
+      "id": "socat",
+      "name": "socat",
+      "category": "network",
+      "description": "Multipurpose network relay for safe TCP, UDP, and TLS connections, listeners, and port forwarding.",
+      "estimated_size_mb": 1.0,
+      "requires_root_any": false,
+      "manifest_path": "catalog/socat.json"
     }
   ]
 }
