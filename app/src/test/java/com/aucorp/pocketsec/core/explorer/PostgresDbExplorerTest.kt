@@ -122,6 +122,25 @@ class PostgresDbExplorerTest {
     fun actionBuilderEnforcesInstalledGuardAndValidatesQualifiedIdentifiers(): Unit {
         val base = mapOf<String, Any?>("host" to "10.10.10.10", "user" to "postgres")
 
+        // LIST_DATABASES preserves form `-d postgres` when configured, and omits `-d` when blank.
+        val listWithFormDb = PostgresActionBuilder.buildInvocation(
+            manifest = psqlManifest,
+            baseValues = base + ("database" to "postgres"),
+            executionMode = ExecutionMode.PROOT,
+            step = PostgresExplorerStep.LIST_DATABASES,
+        )
+        val dIdx = listWithFormDb.argv.indexOf("-d")
+        assertTrue("Expected form -d database to be preserved during LIST_DATABASES", dIdx >= 0)
+        assertEquals("postgres", listWithFormDb.argv[dIdx + 1])
+
+        val listWithoutFormDb = PostgresActionBuilder.buildInvocation(
+            manifest = psqlManifest,
+            baseValues = base,
+            executionMode = ExecutionMode.PROOT,
+            step = PostgresExplorerStep.LIST_DATABASES,
+        )
+        assertFalse("Expected -d to be omitted when form database is blank", "-d" in listWithoutFormDb.argv)
+
         val colsInv = PostgresActionBuilder.buildInvocation(
             manifest = psqlManifest,
             baseValues = base,

@@ -2352,6 +2352,12 @@ fun ToolDetailScreen(
             return
         }
 
+        if (isSftp) {
+            lastRunWasInteractive = false
+            triggerSftpBrowse(pathSegments = fileExplorerState.currentPath)
+            return
+        }
+
         if (isSmbClient) {
             if (runningJob?.isActive == true) return
             val capturedConnectionKey = currentSmbConnectionKey

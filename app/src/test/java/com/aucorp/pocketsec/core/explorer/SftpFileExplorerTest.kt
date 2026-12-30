@@ -142,6 +142,14 @@ class SftpFileExplorerTest {
             assertFalse(display.contains(batchSidecar.guestFilePath))
             assertTrue(display.contains(SftpBatchFileSidecar.REDACTED_BATCH_PATH))
 
+            // IPv6 host must be bracketed so OpenSSH sftp does not parse ':' as host:path.
+            val ipv6Cmd = SftpActionBuilder.buildListDirectoryCommand(
+                manifest = sftpManifest,
+                baseValues = mapOf("host" to "2001:db8::10", "port" to "22"),
+                batchSidecar = batchSidecar,
+            )
+            assertEquals("[2001:db8::10]", ipv6Cmd.last())
+
             // Bounded copy enforces 25 MiB cap (tested with smaller custom maxBytes).
             dlSidecar.hostFile.writeBytes(ByteArray(128) { 7 })
             val out = ByteArrayOutputStream()

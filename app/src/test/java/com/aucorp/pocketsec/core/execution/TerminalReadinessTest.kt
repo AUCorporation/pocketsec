@@ -592,6 +592,31 @@ class TerminalReadinessTest {
                 quietStabilityElapsed = true,
             ),
         )
+        assertEquals(
+            "socat F-level fatal errors must never promote to READY",
+            TerminalReadiness.CONNECTING,
+            TerminalReadinessEvaluator.evaluateSnapshot(
+                toolId = "socat",
+                isRunning = true,
+                isEchoDisabled = false,
+                lines = listOf("2026/01/01 12:00:00 socat[1234] F SSL_connect(): certificate verify failed"),
+                quietStabilityElapsed = true,
+            ),
+        )
+
+        // Benign banners mentioning "Connection to server" must NOT falsely block READY on SSH/netcat/socat.
+        for (toolId in listOf("ssh", "netcat", "socat")) {
+            assertEquals(
+                "Benign banner on '$toolId' must promote to READY",
+                TerminalReadiness.READY,
+                TerminalReadinessEvaluator.evaluateSnapshot(
+                    toolId = toolId,
+                    isRunning = true,
+                    isEchoDisabled = false,
+                    lines = listOf("Welcome! Connection to server established."),
+                ),
+            )
+        }
     }
 
     @Test

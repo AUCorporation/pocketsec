@@ -274,7 +274,7 @@ object SftpActionBuilder {
         if (verbose) {
             args.add("-v")
         }
-        args.add(safeHost)
+        args.add(if (safeHost.contains(':')) "[$safeHost]" else safeHost)
         return args.toList()
     }
 

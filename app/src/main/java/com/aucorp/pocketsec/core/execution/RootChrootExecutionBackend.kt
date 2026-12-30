@@ -2,6 +2,7 @@ package com.aucorp.pocketsec.core.execution
 
 import com.aucorp.pocketsec.core.ExecutionConfig
 import com.aucorp.pocketsec.core.ExecutionMode
+import com.aucorp.pocketsec.core.explorer.RedisAuthEnvSidecar
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -15,6 +16,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.attribute.PosixFilePermissions
 
 /**
  * Thrown when [RootChrootExecutionBackend] is invoked while Root Mode is disabled or not requested.
@@ -88,8 +90,11 @@ class RootChrootExecutionBackend(
         ensureContainerRootHome(rootfsCanonical)
         val useChdirHelper = config.workingDirectory != "/" && hasChdirHelper(rootfsCanonical)
         val extraEnv = ExecutionConfig.validateExtraEnvironment(config.extraEnvironment)
+        // Only pass non-secret keys via `env -i` argv; secret credentials like REDISCLI_AUTH
+        // are staged via a 0600 temp file + confined helper inside withPreparedSession().
+        val nonSecretEnv = extraEnv.filterKeys { it in NON_SECRET_CHROOT_ENV_KEYS }
 
-        val argv = buildList(14 + extraEnv.size + command.size) {
+        val argv = buildList(14 + nonSecretEnv.size + command.size) {
             add(suPath)
             add("0")
             add("env")
@@ -102,7 +107,7 @@ class RootChrootExecutionBackend(
             add("PATH=$DEFAULT_CONTAINER_PATH")
             add("LANG=C.UTF-8")
             add("PWD=${config.workingDirectory}")
-            for ((key, value) in extraEnv) {
+            for ((key, value) in nonSecretEnv) {
                 add("$key=$value")
             }
             add("chroot")
@@ -122,23 +127,49 @@ class RootChrootExecutionBackend(
         config: ExecutionConfig,
         block: suspend (ProcessInvocation) -> T,
     ): T {
-        val invocation = buildInvocation(command, config)
+        requireRootGate(config)
         val suPath = requireSuBinaryPath()
         val rootfsCanonical = resolveRootfsDir(config)
+        val extraEnv = ExecutionConfig.validateExtraEnvironment(config.extraEnvironment)
+        val redisAuthSecret = extraEnv[REDIS_AUTH_ENV_KEY]
 
-        val devMount = resolveConfinedMountDir(rootfsCanonical, "dev")
-        val devPtsMount = if (File("/dev/pts").isDirectory) {
-            resolveConfinedMountDir(rootfsCanonical, "dev/pts")
-        } else {
-            null
-        }
-        val procMount = resolveConfinedMountDir(rootfsCanonical, "proc")
-
-        acquireBindMounts(suPath, rootfsCanonical.absolutePath, devMount, devPtsMount, procMount)
+        var redisAuthSidecar: RedisAuthEnvSidecar? = null
         return try {
-            block(invocation)
+            val effectiveCommand: List<String>
+            val effectiveConfig: ExecutionConfig
+            if (redisAuthSecret != null) {
+                ensureRedisAuthHelper(rootfsCanonical)
+                val staged = RedisAuthEnvSidecar.create(rootfsCanonical, redisAuthSecret)
+                redisAuthSidecar = staged
+                effectiveCommand = listOf(REDIS_AUTH_HELPER_CONTAINER_PATH, staged.guestFilePath) + command
+                effectiveConfig = config.copy(extraEnvironment = extraEnv - REDIS_AUTH_ENV_KEY)
+            } else {
+                effectiveCommand = command
+                effectiveConfig = config
+            }
+
+            val invocation = buildInvocation(effectiveCommand, effectiveConfig)
+
+            val devMount = resolveConfinedMountDir(rootfsCanonical, "dev")
+            val devPtsMount = if (File("/dev/pts").isDirectory) {
+                resolveConfinedMountDir(rootfsCanonical, "dev/pts")
+            } else {
+                null
+            }
+            val procMount = resolveConfinedMountDir(rootfsCanonical, "proc")
+
+            acquireBindMounts(suPath, rootfsCanonical.absolutePath, devMount, devPtsMount, procMount)
+            try {
+                block(invocation)
+            } finally {
+                releaseBindMounts(suPath, rootfsCanonical.absolutePath, devMount, devPtsMount, procMount)
+            }
         } finally {
-            releaseBindMounts(suPath, rootfsCanonical.absolutePath, devMount, devPtsMount, procMount)
+            if (redisAuthSidecar != null) {
+                withContext(NonCancellable + dispatcher) {
+                    redisAuthSidecar.cleanup()
+                }
+            }
         }
     }
 
@@ -163,6 +194,66 @@ class RootChrootExecutionBackend(
         val helperPath = helper.toPath()
         return !Files.isSymbolicLink(helperPath) &&
             Files.isRegularFile(helperPath, LinkOption.NOFOLLOW_LINKS)
+    }
+
+    /**
+     * Ensures the static, confined, owner-only `0700` helper `/usr/local/bin/pocketsec-redis-auth`
+     * exists inside [rootfsCanonical] without following any symbolic link.
+     */
+    private fun ensureRedisAuthHelper(rootfsCanonical: File) {
+        val expectedPrefix = rootfsCanonical.path + File.separator
+        var currentDir = rootfsCanonical
+        for (segment in listOf("usr", "local", "bin")) {
+            val next = File(currentDir, segment)
+            val nextPath = next.toPath()
+            if (Files.isSymbolicLink(nextPath)) {
+                throw SecurityException("Refusing to traverse symbolic link while staging Redis auth helper: ${next.path}")
+            }
+            if (!next.exists()) {
+                next.mkdir()
+            }
+            if (Files.isSymbolicLink(nextPath) || !next.isDirectory) {
+                throw IOException("Failed to prepare directory for Redis auth helper: ${next.path}")
+            }
+            val canonicalNext = next.canonicalFile
+            if (!canonicalNext.path.startsWith(expectedPrefix)) {
+                throw SecurityException("Redis auth helper directory '${canonicalNext.path}' escapes rootfs.")
+            }
+            currentDir = canonicalNext
+        }
+
+        val helperFile = File(currentDir, REDIS_AUTH_HELPER_FILE_NAME)
+        val helperPath = helperFile.toPath()
+        if (Files.isSymbolicLink(helperPath)) {
+            throw SecurityException("Refusing to overwrite symbolic link at ${helperFile.path}")
+        }
+        val canonicalHelper = helperFile.canonicalFile
+        if (!canonicalHelper.path.startsWith(expectedPrefix)) {
+            throw SecurityException("Redis auth helper path '${canonicalHelper.path}' escapes rootfs.")
+        }
+
+        val desiredBytes = REDIS_AUTH_HELPER_SCRIPT.toByteArray(Charsets.UTF_8)
+        val needsWrite = !Files.isRegularFile(helperPath, LinkOption.NOFOLLOW_LINKS) ||
+            !runCatching { Files.readAllBytes(helperPath).contentEquals(desiredBytes) }.getOrDefault(false)
+
+        if (needsWrite) {
+            Files.deleteIfExists(helperPath)
+            val createdAtomically = runCatching {
+                val attrs = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
+                Files.createFile(helperPath, attrs)
+            }.isSuccess
+            if (!createdAtomically) {
+                Files.createFile(helperPath)
+            }
+            Files.write(helperPath, desiredBytes)
+        }
+
+        helperFile.setReadable(false, false)
+        helperFile.setReadable(true, true)
+        helperFile.setWritable(false, false)
+        helperFile.setWritable(true, true)
+        helperFile.setExecutable(false, false)
+        helperFile.setExecutable(true, true)
     }
 
     private fun requireRootGate(config: ExecutionConfig) {
@@ -373,5 +464,12 @@ class RootChrootExecutionBackend(
             "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
         const val CHDIR_HELPER_RELATIVE_PATH: String = "usr/local/bin/pocketsec-chdir"
         const val CHDIR_HELPER_CONTAINER_PATH: String = "/usr/local/bin/pocketsec-chdir"
+        const val REDIS_AUTH_HELPER_RELATIVE_PATH: String = "usr/local/bin/pocketsec-redis-auth"
+        const val REDIS_AUTH_HELPER_CONTAINER_PATH: String = "/usr/local/bin/pocketsec-redis-auth"
+        private const val REDIS_AUTH_HELPER_FILE_NAME: String = "pocketsec-redis-auth"
+        private const val REDIS_AUTH_ENV_KEY: String = "REDISCLI_AUTH"
+        private val NON_SECRET_CHROOT_ENV_KEYS: Set<String> = setOf("PGPASSFILE", "PGOPTIONS")
+        private const val REDIS_AUTH_HELPER_SCRIPT: String =
+            "#!/bin/sh\nIFS= read -r REDISCLI_AUTH < \"\$1\"\nexport REDISCLI_AUTH\nrm -f -- \"\$1\"\nshift\nexec \"\$@\"\n"
     }
 }

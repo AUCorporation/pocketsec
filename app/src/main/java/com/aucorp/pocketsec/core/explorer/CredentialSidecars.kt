@@ -350,3 +350,44 @@ class SftpBatchFileSidecar private constructor(
         }
     }
 }
+
+/**
+ * Zero-CLI-leak `0600` temporary secret file sidecar (`/tmp/pocketsec-redis-auth-<uuid>`) used by
+ * `RootChrootExecutionBackend` so `REDISCLI_AUTH` is loaded from a private file inside the chroot
+ * and deleted immediately on exec without ever appearing in `su` / `env` `argv`.
+ */
+class RedisAuthEnvSidecar private constructor(
+    val hostFile: File,
+    val guestFilePath: String,
+) : Closeable {
+
+    fun cleanup() {
+        ConfinedTmpSidecarHelper.deleteFileSafely(hostFile)
+    }
+
+    override fun close() {
+        cleanup()
+    }
+
+    companion object {
+        private const val GUEST_TMP_DIR: String = "/tmp"
+        private const val FILE_PREFIX: String = "pocketsec-redis-auth-"
+
+        fun create(
+            rootfsDir: File,
+            password: String,
+        ): RedisAuthEnvSidecar {
+            ConfinedTmpSidecarHelper.requireNoControlChars(password, "Redis auth password")
+            val tmpDir = ConfinedTmpSidecarHelper.prepareTmpDir(rootfsDir, "Redis auth env sidecar")
+            val fileName = "$FILE_PREFIX${UUID.randomUUID()}"
+            val hostFile = File(tmpDir, fileName)
+            val guestPath = "$GUEST_TMP_DIR/$fileName"
+
+            ConfinedTmpSidecarHelper.writePrivateFile0600(hostFile, "$password\n")
+            return RedisAuthEnvSidecar(
+                hostFile = hostFile,
+                guestFilePath = guestPath,
+            )
+        }
+    }
+}

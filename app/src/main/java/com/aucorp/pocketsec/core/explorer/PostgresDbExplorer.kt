@@ -148,7 +148,7 @@ object PostgresActionBuilder {
         val filteredValues = LinkedHashMap<String, Any?>(baseValues.size + 1)
         for ((key, value) in baseValues) {
             if (key == "command") continue
-            if (key == "database" && (step == PostgresExplorerStep.LIST_DATABASES || !database.isNullOrBlank())) {
+            if (key == "database" && !database.isNullOrBlank()) {
                 continue
             }
             filteredValues[key] = value

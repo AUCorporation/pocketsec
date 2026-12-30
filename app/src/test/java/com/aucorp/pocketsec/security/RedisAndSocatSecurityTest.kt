@@ -17,6 +17,7 @@ import com.aucorp.pocketsec.domain.model.ParameterType
 import com.aucorp.pocketsec.domain.model.ToolExecutionMode
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.model.ToolParameter
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -286,5 +287,80 @@ class RedisAndSocatSecurityTest {
             ExecutionConfig(extraEnvironment = mapOf("REDISCLI_AUTH" to "secret\nLD_PRELOAD=/evil.so"))
         }
         assertFalse(badValEx.message.orEmpty().contains("secret"))
+    }
+
+    @Test
+    fun rootBackendNeverLeaksRedisAuthInArgvAndCleansUpTempSidecarEvenOnFailure(): Unit = runTest {
+        val rootfsDir = tempFolder.newFolder("rootfs-redis-root")
+        val fakeSu = tempFolder.newFile("fake-su-redis").apply {
+            writeText("#!/bin/sh\n")
+            setExecutable(true, true)
+        }
+        val secretPassword = "UltraSecretRedisPassword!99"
+
+        val rootBackend = RootChrootExecutionBackend(
+            isRootModeEnabled = { true },
+            suBinaryPath = { fakeSu.absolutePath },
+            defaultRootfsDir = rootfsDir,
+            privilegedCommandRunner = { 0 to emptyList() },
+        )
+
+        val config = ExecutionConfig(
+            mode = ExecutionMode.ROOT,
+            workingDirectory = "/work",
+            rootfsPath = rootfsDir.absolutePath,
+            extraEnvironment = mapOf(
+                "REDISCLI_AUTH" to secretPassword,
+                "PGOPTIONS" to "-c default_transaction_read_only=on",
+            ),
+        )
+
+        // Direct buildInvocation() must NEVER include REDISCLI_AUTH plaintext in argv.
+        val directInv = rootBackend.buildInvocation(listOf("redis-cli", "-h", "10.10.10.10"), config)
+        assertFalse("Direct buildInvocation must never leak REDISCLI_AUTH in argv", directInv.command.any { secretPassword in it })
+        assertFalse("Direct buildInvocation must not emit REDISCLI_AUTH= token", directInv.command.any { it.startsWith("REDISCLI_AUTH=") })
+        assertTrue("Non-secret PGOPTIONS must remain in env -i argv", "PGOPTIONS=-c default_transaction_read_only=on" in directInv.command)
+
+        // withPreparedSession() stages a 0600 file + 0700 helper, never puts secret in argv,
+        // and deletes the staged secret file even when the session block throws an exception.
+        var stagedGuestPath: String? = null
+        var stagedHostFile: File? = null
+        val thrown = runCatching {
+            rootBackend.withPreparedSession(
+                command = listOf("redis-cli", "-h", "10.10.10.10", "PING"),
+                config = config,
+            ) { inv ->
+                assertFalse("withPreparedSession argv must never contain plaintext secret", inv.command.any { secretPassword in it })
+                assertFalse("withPreparedSession argv must never emit REDISCLI_AUTH=", inv.command.any { it.startsWith("REDISCLI_AUTH=") })
+
+                val helperIdx = inv.command.indexOf(RootChrootExecutionBackend.REDIS_AUTH_HELPER_CONTAINER_PATH)
+                assertTrue("Expected pocketsec-redis-auth helper in chroot argv", helperIdx >= 0)
+                val guestPath = inv.command[helperIdx + 1]
+                assertTrue(guestPath.startsWith("/tmp/pocketsec-redis-auth-"))
+                stagedGuestPath = guestPath
+
+                val hostFile = File(rootfsDir.canonicalFile, guestPath.removePrefix("/"))
+                stagedHostFile = hostFile
+                assertTrue("Staged 0600 Redis secret file must exist during session", hostFile.isFile)
+                assertEquals("$secretPassword\n", hostFile.readText(Charsets.UTF_8))
+
+                val helperHostFile = File(rootfsDir.canonicalFile, RootChrootExecutionBackend.REDIS_AUTH_HELPER_RELATIVE_PATH)
+                assertTrue("Helper script must exist and be executable", helperHostFile.isFile && helperHostFile.canExecute())
+
+                assertEquals(
+                    listOf("redis-cli", "-h", "10.10.10.10", "PING"),
+                    inv.command.subList(helperIdx + 2, inv.command.size),
+                )
+
+                throw IllegalStateException("Simulated execution failure")
+            }
+        }
+
+        assertTrue(thrown.isFailure)
+        assertTrue(stagedGuestPath != null)
+        assertFalse(
+            "Staged 0600 Redis secret file MUST be deleted in finally even on failure",
+            stagedHostFile!!.exists(),
+        )
     }
 }

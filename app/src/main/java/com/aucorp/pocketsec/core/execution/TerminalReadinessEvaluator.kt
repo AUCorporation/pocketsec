@@ -28,7 +28,7 @@ object TerminalReadinessEvaluator {
 
     private val RADARE2_PROMPT_REGEX = Regex("""\[0x[0-9a-fA-F]+\]>""")
     private val REDIS_PROMPT_REGEX = Regex("""[^:\s]+:\d+(?:\[\d+\])?>""")
-    private val SOCAT_ERROR_REGEX = Regex("""socat\[\d+\]\s+e\s+""", RegexOption.IGNORE_CASE)
+    private val SOCAT_ERROR_REGEX = Regex("""socat\[\d+\]\s+[ef]\s+""", RegexOption.IGNORE_CASE)
     private val SOCAT_DIAGNOSTIC_REGEX = Regex("""socat\[\d+\]\s+[nidw]\s+""", RegexOption.IGNORE_CASE)
 
     private val FATAL_ERROR_SIGNATURES: List<String> = listOf(
@@ -80,7 +80,8 @@ object TerminalReadinessEvaluator {
         "file is not a database",
         "fatal:",
         "psql: error:",
-        "connection to server",
+        "could not connect to server",
+        "connection to server at ",
         "password authentication failed",
         "could not translate host name",
         "could not connect to redis",
