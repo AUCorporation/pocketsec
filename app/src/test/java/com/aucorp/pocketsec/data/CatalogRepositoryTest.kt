@@ -38,15 +38,15 @@ class CatalogRepositoryTest {
     }
 
     @Test
-    fun loadsAll27ManifestsGuidesAndBuildsEveryPresetSafely(): Unit {
+    fun loadsAll30ManifestsGuidesAndBuildsEveryPresetSafely(): Unit {
         val index = repository.loadIndex()
         assertEquals(1, index.schemaVersion)
-        assertEquals("Expected all 27 modules in index.json", 27, index.modules.size)
+        assertEquals("Expected all 30 modules in index.json", 30, index.modules.size)
 
         var totalPresetsValidated = 0
         var toolCount = 0
         var resourceCount = 0
-        val loadedById = LinkedHashMap<String, ToolManifest>(27)
+        val loadedById = LinkedHashMap<String, ToolManifest>(30)
         for (entry in index.modules) {
             val manifest = repository.loadManifest(entry.id)
             loadedById[manifest.id] = manifest
@@ -128,9 +128,9 @@ class CatalogRepositoryTest {
             }
         }
 
-        assertEquals("Expected 26 executable tools in catalog", 26, toolCount)
-        assertEquals("Expected 1 non-executable resource pack in catalog", 1, resourceCount)
-        assertTrue("Expected >= 55 total presets validated across 26 tools", totalPresetsValidated >= 55)
+        assertEquals("Expected 28 executable tools in catalog", 28, toolCount)
+        assertEquals("Expected 2 non-executable resource packs in catalog", 2, resourceCount)
+        assertTrue("Expected >= 58 total presets validated across 28 tools", totalPresetsValidated >= 58)
 
         // Verify legal.license_notes and module-level resource_impact deserialization on new modules.
         for (id in listOf("nikto", "aircrack-ng", "sslscan", "searchsploit")) {
@@ -168,11 +168,12 @@ class CatalogRepositoryTest {
             nikto.legal.licenseNotes?.contains("perl-net-ssleay") == true,
         )
 
-        // Verify execution_mode & explorer_mode across all 27 modules:
-        // - execution_mode: ssh = INTERACTIVE; netcat, radare2, mariadb, smbclient, sqlite3, psql,
-        //   sftp, redis-cli & socat = HYBRID; all other 17 = STANDARD.
+        // Verify execution_mode & explorer_mode across all 30 modules:
+        // - execution_mode: ssh & penelope = INTERACTIVE; netcat, radare2, mariadb, smbclient, sqlite3, psql,
+        //   sftp, redis-cli & socat = HYBRID; all other 19 = STANDARD.
         // - explorer_mode: searchsploit = CARDS; nmap = PORTS; sqlmap = GUIDED_DB; mariadb/sqlite3/psql = DB_EXPLORER;
-        //   smbclient/sftp = FILE_EXPLORER; radare2 = BINARY_JSON; other 18 = NONE.
+        //   smbclient/sftp = FILE_EXPLORER; radare2 = BINARY_JSON; nuclei = NUCLEI_JSONL; other 20 = NONE.
+        val interactiveIds = setOf("ssh", "penelope")
         val hybridIds = setOf(
             "netcat",
             "radare2",
@@ -194,9 +195,11 @@ class CatalogRepositoryTest {
             "sqlite3" to ExplorerMode.DB_EXPLORER,
             "psql" to ExplorerMode.DB_EXPLORER,
             "sftp" to ExplorerMode.FILE_EXPLORER,
+            "nuclei" to ExplorerMode.NUCLEI_JSONL,
         )
         val expectedInteractiveCapableIds = setOf(
             "ssh",
+            "penelope",
             "netcat",
             "radare2",
             "searchsploit",
@@ -209,6 +212,7 @@ class CatalogRepositoryTest {
             "sftp",
             "redis-cli",
             "socat",
+            "nuclei",
         )
 
         for ((id, manifest) in loadedById) {
@@ -220,7 +224,7 @@ class CatalogRepositoryTest {
             )
 
             val expectedExec = when (id) {
-                "ssh" -> ToolExecutionMode.INTERACTIVE
+                in interactiveIds -> ToolExecutionMode.INTERACTIVE
                 in hybridIds -> ToolExecutionMode.HYBRID
                 else -> ToolExecutionMode.STANDARD
             }
@@ -241,18 +245,18 @@ class CatalogRepositoryTest {
             )
         }
         assertEquals(
-            "Expected interactive-capable catalog modules to be strictly the 13 interactive/explorer tools",
+            "Expected interactive-capable catalog modules to be strictly the 15 interactive/explorer tools",
             expectedInteractiveCapableIds,
             loadedById.values.filter { it.isInteractiveCapable }.map { it.id }.toSet(),
         )
     }
 
     @Test
-    fun loadAllManifestsReturnsAll27WithValidLegalMetadata(): Unit {
+    fun loadAllManifestsReturnsAll30WithValidLegalMetadata(): Unit {
         val index = repository.loadIndex()
         val manifests = repository.loadAllManifests()
 
-        assertEquals(27, manifests.size)
+        assertEquals(30, manifests.size)
         assertEquals(index.modules.map { it.id }, manifests.map { it.id })
 
         for (manifest in manifests) {
@@ -412,6 +416,7 @@ class CatalogRepositoryTest {
             "db_explorer" to ExplorerMode.DB_EXPLORER,
             "file_explorer" to ExplorerMode.FILE_EXPLORER,
             "binary_json" to ExplorerMode.BINARY_JSON,
+            "nuclei_jsonl" to ExplorerMode.NUCLEI_JSONL,
         )) {
             val explorerTool = repoForJson(
                 """
@@ -450,6 +455,7 @@ class CatalogRepositoryTest {
             """"explorer_mode": "db_explorer",""",
             """"explorer_mode": "file_explorer",""",
             """"explorer_mode": "binary_json",""",
+            """"explorer_mode": "nuclei_jsonl",""",
         )) {
             assertThrows(
                 "Expected resource pack rejection for $invalidFields",
@@ -614,6 +620,11 @@ class CatalogRepositoryTest {
             if (param.conflictsWith.any { it in activeKeys }) continue
             val sampleValue: Any = when (param.id) {
                 "target", "host", "list_host", "forward_host" -> "10.10.10.10"
+                "target_url" -> "https://10.10.10.10"
+                "template_path" -> "/work/custom.yaml"
+                "severity" -> "high,critical"
+                "tags" -> "cve"
+                "retries" -> 1
                 "url" -> if (manifest.id == "sqlmap") {
                     "http://10.10.10.10/item.php?id=1&cat=2"
                 } else {

@@ -311,7 +311,10 @@ object StorageUsageCalculator {
             }
 
             InstallSource.WORDLIST_PACK -> {
-                val dir = File(rootfsDir, "$WORDLISTS_REL_PATH/${manifest.id}")
+                val relDir = manifest.resourceTargetDir
+                    ?.takeIf { it in ToolManifest.ALLOWED_RESOURCE_TARGET_DIRS }
+                    ?: "$WORDLISTS_REL_PATH/${manifest.id}"
+                val dir = File(rootfsDir, relDir)
                 val dirPath = dir.toPath()
                 if (Files.isDirectory(dirPath, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(dirPath)) {
                     val canonical = runCatching { dirPath.toRealPath() }.getOrNull()
@@ -589,7 +592,10 @@ object StorageUsageCalculator {
             }
 
             InstallSource.WORDLIST_PACK -> {
-                collectRegularFilesUnder(File(rootfsDir, "$WORDLISTS_REL_PATH/${record.moduleId}"), files)
+                val relDir = manifest?.resourceTargetDir
+                    ?.takeIf { it in ToolManifest.ALLOWED_RESOURCE_TARGET_DIRS }
+                    ?: "$WORDLISTS_REL_PATH/${record.moduleId}"
+                collectRegularFilesUnder(File(rootfsDir, relDir), files)
                 collectFromRecordedPaths(rootfsDir, record.installedPaths, files, excludeBusybox = false)
             }
         }

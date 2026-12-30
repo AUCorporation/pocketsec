@@ -360,6 +360,15 @@ object SafeCommandBuilder {
                         continue
                     }
 
+                    if (manifest.id == "nuclei" && parameter.id == "template_path") {
+                        val validatedTemplate = NucleiCommandPolicy.validateTemplatePath(rawText)
+                        validatedValues[parameter.id] = validatedTemplate
+                        if (flag != null) {
+                            appendFlagValue(flagArgs, flag, validatedTemplate, parameter.valueSeparator)
+                        }
+                        continue
+                    }
+
                     val format = InputValidator.inferFormat(parameter)
                     val validated = when (val result = InputValidator.validate(rawText, format, allowLeadingDash = false)) {
                         is ValidationResult.Valid -> result.value
@@ -389,6 +398,22 @@ object SafeCommandBuilder {
             return SocatCommandPolicy.buildArgv(
                 validatedValues = validatedValues,
                 activeToggles = activeToggleIds,
+            )
+        }
+
+        // Tool-specific semantic invariant: penelope enforces strict port, interface & safe flag allowlist.
+        if (manifest.id == "penelope") {
+            return PenelopeCommandPolicy.buildArgv(
+                validatedValues = validatedValues,
+                activeToggles = activeToggleIds,
+            )
+        }
+
+        // Tool-specific semantic invariant: nuclei enforces offline -duc -nc -jsonl, template confinement & bounded limits.
+        if (manifest.id == "nuclei") {
+            return NucleiCommandPolicy.assembleValidatedArgv(
+                validatedValues = validatedValues,
+                templatesInstalled = true,
             )
         }
 

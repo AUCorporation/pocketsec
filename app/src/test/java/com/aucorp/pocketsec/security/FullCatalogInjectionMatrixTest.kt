@@ -35,9 +35,9 @@ class FullCatalogInjectionMatrixTest {
     }
 
     @Test
-    fun rejectsInjectionPayloadsAcrossAllTextAndNumberParametersOfAll27Manifests(): Unit {
+    fun rejectsInjectionPayloadsAcrossAllTextAndNumberParametersOfAll30Manifests(): Unit {
         val index = repository.loadIndex()
-        assertEquals("Expected all 27 manifests in catalog/index.json", 27, index.modules.size)
+        assertEquals("Expected all 30 manifests in catalog/index.json", 30, index.modules.size)
 
         var totalCasesTested = 0
         var toolCount = 0
@@ -108,18 +108,18 @@ class FullCatalogInjectionMatrixTest {
             }
         }
 
-        assertEquals(26, toolCount)
-        assertEquals(1, resourceCount)
+        assertEquals(28, toolCount)
+        assertEquals(2, resourceCount)
         assertTrue(
-            "Expected exhaustive injection matrix >= 800 cases across 26 tools, ran $totalCasesTested",
-            totalCasesTested >= 800,
+            "Expected exhaustive injection matrix >= 900 cases across 28 tools, ran $totalCasesTested",
+            totalCasesTested >= 900,
         )
     }
 
     @Test
-    fun rejectsRootRequiredParametersInProotModeAcrossAll27Manifests(): Unit {
+    fun rejectsRootRequiredParametersInProotModeAcrossAll30Manifests(): Unit {
         val index = repository.loadIndex()
-        assertEquals(27, index.modules.size)
+        assertEquals(30, index.modules.size)
 
         var rootParamsChecked = 0
         val tcpdumpRootParamsChecked = mutableSetOf<String>()
@@ -216,9 +216,13 @@ class FullCatalogInjectionMatrixTest {
         return when (param.type) {
             ParameterType.TOGGLE -> true
             ParameterType.SELECT -> param.options.first()
-            ParameterType.NUMBER -> 10
+            ParameterType.NUMBER -> if (param.id == "retries") 1 else 10
             ParameterType.TEXT -> when (param.id) {
                 "target", "host", "list_host", "forward_host" -> "10.10.10.10"
+                "target_url" -> "https://10.10.10.10"
+                "template_path" -> "/work/custom.yaml"
+                "severity" -> "high,critical"
+                "tags" -> "cve"
                 "url" -> if (manifest.id == "sqlmap") {
                     "http://10.10.10.10/item.php?id=1&cat=2"
                 } else {

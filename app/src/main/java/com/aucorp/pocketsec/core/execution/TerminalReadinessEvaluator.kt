@@ -87,6 +87,15 @@ object TerminalReadinessEvaluator {
         "could not connect to redis",
         "wrongpass",
         "err invalid password",
+        "traceback (most recent call last)",
+        "modulenotfounderror",
+    )
+
+    private val PENELOPE_READY_SIGNATURES: List<String> = listOf(
+        "listening for reverse shells",
+        "penelope>",
+        "session ",
+        "interface ",
     )
 
     private val QUIET_STABILITY_TOOL_IDS: Set<String> = setOf("netcat", "socat")
@@ -221,6 +230,7 @@ object TerminalReadinessEvaluator {
             "sftp" -> evaluateSftpLine(current, trimmed, lower, isEchoDisabled)
             "redis-cli" -> evaluateRedisLine(current, trimmed, lower, isEchoDisabled)
             "socat" -> evaluateSocatLine(current, lower)
+            "penelope" -> evaluatePenelopeLine(current, lower, isEchoDisabled)
             else -> evaluateGenericLine(current, isEchoDisabled)
         }
     }
@@ -429,6 +439,17 @@ object TerminalReadinessEvaluator {
             return current
         }
         return current.copy(readiness = TerminalReadiness.READY)
+    }
+
+    private fun evaluatePenelopeLine(
+        current: ReadinessAssessment,
+        lower: String,
+        isEchoDisabled: Boolean,
+    ): ReadinessAssessment {
+        if (isEchoDisabled || PENELOPE_READY_SIGNATURES.any { it in lower }) {
+            return current.copy(readiness = TerminalReadiness.READY)
+        }
+        return current
     }
 
     private fun evaluateGenericLine(

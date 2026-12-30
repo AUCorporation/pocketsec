@@ -67,7 +67,7 @@ class ModulePackageManager(
 
         val installedPaths = when (manifest.installSource) {
             InstallSource.ALPINE_APK -> installAlpineApk(manifest, executionMode)
-            InstallSource.STATIC_BINARY -> installStaticBinary(manifest)
+            InstallSource.STATIC_BINARY -> installStaticBinary(manifest, executionMode)
             InstallSource.PYTHON_PIP -> installPythonPip(manifest, executionMode)
             InstallSource.PYTHON_DATASET -> installPythonDataset(manifest, executionMode)
             InstallSource.WORDLIST_PACK -> installWordlistPack(manifest)
@@ -117,7 +117,14 @@ class ModulePackageManager(
                 installedManifestsById = installedManifestsById,
                 binaryShared = binaryShared,
             )
-            InstallSource.STATIC_BINARY -> uninstallStaticBinary(manifest, existingRecord, binaryShared)
+            InstallSource.STATIC_BINARY -> uninstallStaticBinary(
+                manifest = manifest,
+                executionMode = executionMode,
+                installedIds = installedIds,
+                installedManifestsById = installedManifestsById,
+                existingRecord = existingRecord,
+                binaryShared = binaryShared,
+            )
             InstallSource.PYTHON_PIP -> uninstallPythonPip(manifest, executionMode, binaryShared)
             InstallSource.PYTHON_DATASET -> uninstallPythonDataset(manifest, existingRecord, binaryShared)
             InstallSource.WORDLIST_PACK -> uninstallWordlistPack(manifest, existingRecord)
@@ -249,13 +256,29 @@ class ModulePackageManager(
             }
 
             InstallSource.STATIC_BINARY -> {
-                (manifest?.binary?.let { discoverInstalledBinaryPaths(it).isNotEmpty() } == true) ||
-                    hasAnyRecordedConfinedFile(record.installedPaths, excludeBusybox = true)
+                val binaryOrRecordedPresent =
+                    (manifest?.binary?.let { discoverInstalledBinaryPaths(it).isNotEmpty() } == true) ||
+                        hasAnyRecordedConfinedFile(record.installedPaths, excludeBusybox = true)
+                if (!binaryOrRecordedPresent) {
+                    false
+                } else if (manifest != null && "python3" in manifest.packages) {
+                    StorageUsageCalculator.resolveConfinedRegularFile(
+                        rootfsDir = rootfsDir,
+                        candidate = File(rootfsDir, "usr/bin/python3"),
+                        excludeBusybox = true,
+                    ) != null
+                } else {
+                    true
+                }
             }
 
             InstallSource.WORDLIST_PACK -> {
-                val defaultDir = File(rootfsDir, "$WORDLISTS_REL_DIR/${record.moduleId}")
-                StorageUsageCalculator.hasAnyRegularFile(defaultDir) ||
+                val targetDir = if (manifest != null) {
+                    runCatching { resolveResourceTargetDir(manifest) }.getOrNull()
+                } else {
+                    File(rootfsDir, "$WORDLISTS_REL_DIR/${record.moduleId}")
+                }
+                (targetDir != null && StorageUsageCalculator.hasAnyRegularFile(targetDir)) ||
                     record.installedPaths.any { StorageUsageCalculator.hasAnyRegularFile(File(it)) }
             }
         }
@@ -437,9 +460,37 @@ class ModulePackageManager(
         }
     }
 
-    private suspend fun installStaticBinary(manifest: ToolManifest): List<String> {
+    private suspend fun installStaticBinary(
+        manifest: ToolManifest,
+        executionMode: ExecutionMode,
+    ): List<String> {
         val binaryName = requireValidBinaryName(manifest)
         val artifact = resolveArtifactForAbi(manifest)
+
+        if (manifest.packages.isNotEmpty()) {
+            val apkDb = StorageUsageCalculator.parseApkInstalledDb(rootfsDir)
+            val pythonPresent = StorageUsageCalculator.resolveConfinedRegularFile(
+                rootfsDir = rootfsDir,
+                candidate = File(rootfsDir, "usr/bin/python3"),
+                excludeBusybox = true,
+            ) != null
+            val missingPackages = manifest.packages.filter { pkg ->
+                when {
+                    pkg == "python3" && pythonPresent -> false
+                    apkDb.isNotEmpty() && pkg in apkDb -> false
+                    else -> true
+                }
+            }
+            if (missingPackages.isNotEmpty()) {
+                try {
+                    val command = buildApkInstallCommand(missingPackages)
+                    runInRootfsChecked(command, executionMode, "install runtime packages for '${manifest.id}'")
+                } finally {
+                    cleanupRuntimeCaches()
+                }
+            }
+        }
+
         val workDir = createTempWorkDir("bin-${manifest.id}")
         val downloadedFile = File(workDir, "${manifest.id}.artifact")
         val extractDir = File(workDir, "extract")
@@ -522,6 +573,42 @@ class ModulePackageManager(
                 targetLicense.setWritable(true, true)
                 targetLicense.setExecutable(false, false)
                 installed.add(targetLicense.absolutePath)
+            } else {
+                val externalLicenseArtifact = manifest.artifacts?.license
+                if (externalLicenseArtifact != null && artifact.archiveFormat == ArchiveFormat.RAW) {
+                    val downloadedLicense = File(workDir, "${manifest.id}.license")
+                    downloader.downloadVerified(
+                        url = externalLicenseArtifact.url,
+                        destinationFile = downloadedLicense,
+                        expectedSha256 = externalLicenseArtifact.sha256,
+                        maxBytes = DEFAULT_LICENSE_MAX_BYTES,
+                    )
+                    Sha256Verifier.verifyOrThrow(
+                        file = downloadedLicense,
+                        expectedSha256 = externalLicenseArtifact.sha256,
+                        deleteOnFailure = true,
+                    )
+                    val licenseDir = resolveConfinedRootfsDir("$POCKETSEC_LICENSES_REL_DIR/${manifest.id}")
+                    if (!licenseDir.exists() && !licenseDir.mkdirs()) {
+                        throw PackageOperationException("Failed to create ${licenseDir.path}.")
+                    }
+                    val licenseFileName = sanitizeSingleFileName(externalLicenseArtifact.entryPath ?: "LICENSE")
+                    val targetLicense = resolveConfinedFile(licenseDir, licenseFileName)
+                    if (Files.isSymbolicLink(targetLicense.toPath())) {
+                        throw PackageOperationException(
+                            "Refusing to overwrite symbolic link at ${targetLicense.path}."
+                        )
+                    }
+                    Files.copy(
+                        downloadedLicense.toPath(),
+                        targetLicense.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
+                    targetLicense.setReadable(true, false)
+                    targetLicense.setWritable(true, true)
+                    targetLicense.setExecutable(false, false)
+                    installed.add(targetLicense.absolutePath)
+                }
             }
 
             return installed
@@ -530,8 +617,11 @@ class ModulePackageManager(
         }
     }
 
-    private fun uninstallStaticBinary(
+    private suspend fun uninstallStaticBinary(
         manifest: ToolManifest,
+        executionMode: ExecutionMode,
+        installedIds: Set<String>,
+        installedManifestsById: Map<String, ToolManifest>,
         existingRecord: InstalledModuleRecord?,
         binaryShared: Boolean,
     ) {
@@ -555,6 +645,30 @@ class ModulePackageManager(
             deleteDirectories = false,
             protectedRelativePaths = protectedRelativePaths,
         )
+
+        if (manifest.packages.isNotEmpty()) {
+            val exclusivePackages = computeExclusiveApkPackages(
+                manifest = manifest,
+                installedModuleIds = installedIds,
+                manifestsById = installedManifestsById,
+            )
+            if (exclusivePackages.isNotEmpty()) {
+                val apkDb = StorageUsageCalculator.parseApkInstalledDb(rootfsDir)
+                val packagesToRemove = if (apkDb.isNotEmpty()) {
+                    exclusivePackages.filter { it in apkDb }
+                } else {
+                    exclusivePackages
+                }
+                if (packagesToRemove.isNotEmpty()) {
+                    try {
+                        val command = buildApkUninstallCommand(packagesToRemove)
+                        runInRootfsChecked(command, executionMode, "apk uninstall runtime packages for '${manifest.id}'")
+                    } finally {
+                        cleanupRuntimeCaches()
+                    }
+                }
+            }
+        }
     }
 
     private suspend fun installPythonDataset(
@@ -699,15 +813,37 @@ class ModulePackageManager(
         )
     }
 
+    internal fun resolveResourceTargetDir(manifest: ToolManifest): File {
+        val customRel = manifest.resourceTargetDir
+        if (customRel != null) {
+            require(customRel in ToolManifest.ALLOWED_RESOURCE_TARGET_DIRS) {
+                "Unsupported resource_target_dir '$customRel' for module '${manifest.id}'."
+            }
+            require(
+                !customRel.startsWith("/") &&
+                    !customRel.contains('\u0000') &&
+                    !customRel.contains('\\') &&
+                    customRel.split('/').none { it.isEmpty() || it == "." || it == ".." }
+            ) {
+                "Invalid resource_target_dir '$customRel'."
+            }
+            return resolveConfinedRootfsDir(customRel)
+        }
+        val wordlistsRoot = resolveConfinedRootfsDir(WORDLISTS_REL_DIR)
+        return resolveConfinedFile(wordlistsRoot, manifest.id)
+    }
+
     private suspend fun installWordlistPack(manifest: ToolManifest): List<String> {
         val artifact = resolveArtifactForAbi(manifest)
         val workDir = createTempWorkDir("wordlist-${manifest.id}")
         val downloadedFile = File(workDir, "${manifest.id}.pack")
-        val wordlistsRoot = resolveConfinedRootfsDir(WORDLISTS_REL_DIR)
-        if (!wordlistsRoot.exists() && !wordlistsRoot.mkdirs()) {
-            throw PackageOperationException("Failed to create ${wordlistsRoot.path}.")
+        val targetDir = resolveResourceTargetDir(manifest)
+        val parentDir = targetDir.parentFile
+            ?: throw PackageOperationException("Resource target '${targetDir.path}' has no parent directory.")
+        if (!parentDir.exists() && !parentDir.mkdirs()) {
+            throw PackageOperationException("Failed to create ${parentDir.path}.")
         }
-        val stagingDir = resolveConfinedFile(wordlistsRoot, ".${manifest.id}.staging")
+        val stagingDir = resolveConfinedFile(parentDir, ".${targetDir.name}.staging")
         AlpineBootstrapManager.deletePathSafely(stagingDir)
 
         try {
@@ -739,12 +875,18 @@ class ModulePackageManager(
                 }
             }
 
-            pruneNonWordlistArtifacts(stagingDir)
+            val sourceToMove: File = if (manifest.resourceTargetDir != null) {
+                // For structured resource packs (e.g., GitHub tarballs like nuclei-templates-10.5.5/),
+                // unwrap a single non-symlink top-level wrapper directory and preserve all YAML/JSON/LICENSE files.
+                unwrapSingleTopLevelDirOrSelf(stagingDir)
+            } else {
+                pruneNonWordlistArtifacts(stagingDir)
+                stagingDir
+            }
 
-            val targetDir = resolveConfinedFile(wordlistsRoot, manifest.id)
             AlpineBootstrapManager.deletePathSafely(targetDir)
-            if (!stagingDir.renameTo(targetDir)) {
-                Files.move(stagingDir.toPath(), targetDir.toPath())
+            if (!sourceToMove.renameTo(targetDir)) {
+                Files.move(sourceToMove.toPath(), targetDir.toPath())
             }
 
             return listOf(targetDir.absolutePath)
@@ -752,6 +894,23 @@ class ModulePackageManager(
             AlpineBootstrapManager.deletePathSafely(workDir)
             AlpineBootstrapManager.deletePathSafely(stagingDir)
         }
+    }
+
+    private fun unwrapSingleTopLevelDirOrSelf(stagingDir: File): File {
+        val children = ArrayList<Path>(2)
+        Files.newDirectoryStream(stagingDir.toPath()).use { stream ->
+            for (child in stream) {
+                children.add(child)
+                if (children.size > 1) break
+            }
+        }
+        if (children.size == 1) {
+            val only = children[0]
+            if (!Files.isSymbolicLink(only) && Files.isDirectory(only, LinkOption.NOFOLLOW_LINKS)) {
+                return only.toFile()
+            }
+        }
+        return stagingDir
     }
 
     /**
@@ -807,11 +966,8 @@ class ModulePackageManager(
         manifest: ToolManifest,
         existingRecord: InstalledModuleRecord?,
     ) {
-        val wordlistsRoot = resolveConfinedRootfsDir(WORDLISTS_REL_DIR)
-        if (wordlistsRoot.isDirectory) {
-            val targetDir = resolveConfinedFile(wordlistsRoot, manifest.id)
-            AlpineBootstrapManager.deletePathSafely(targetDir)
-        }
+        val targetDir = resolveResourceTargetDir(manifest)
+        AlpineBootstrapManager.deletePathSafely(targetDir)
         cleanupRecordedConfinedFiles(existingRecord, deleteDirectories = true)
     }
 
@@ -840,7 +996,10 @@ class ModulePackageManager(
             if (Files.isSymbolicLink(target) || Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
                 runCatching { Files.deleteIfExists(target) }
             } else if (deleteDirectories && Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
-                if (rel.startsWith("$WORDLISTS_REL_DIR/") || rel.startsWith("$POCKETSEC_DATA_REL_DIR/")) {
+                if (rel.startsWith("$WORDLISTS_REL_DIR/") ||
+                    rel.startsWith("$POCKETSEC_DATA_REL_DIR/") ||
+                    rel in ToolManifest.ALLOWED_RESOURCE_TARGET_DIRS
+                ) {
                     AlpineBootstrapManager.deletePathSafely(target.toFile())
                 }
             }
@@ -1234,6 +1393,9 @@ class ModulePackageManager(
                 if (otherId == manifest.id) continue
                 val otherManifest = manifestsById[otherId] ?: continue
                 sharedByOtherInstalled.addAll(otherManifest.packages)
+                if (otherManifest.installSource == InstallSource.PYTHON_PIP) {
+                    sharedByOtherInstalled.addAll(SHARED_PYTHON_PACKAGES)
+                }
             }
             val exclusive = LinkedHashSet<String>(manifest.packages.size)
             for (pkg in manifest.packages) {

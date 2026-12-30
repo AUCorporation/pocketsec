@@ -2,6 +2,7 @@ package com.aucorp.pocketsec.data.packages
 
 import com.aucorp.pocketsec.core.ExecutionConfig
 import com.aucorp.pocketsec.core.ExecutionMode
+import com.aucorp.pocketsec.core.bootstrap.AlpineBootstrapManager
 import com.aucorp.pocketsec.core.bootstrap.ChecksumMismatchException
 import com.aucorp.pocketsec.core.bootstrap.DownloadProgress
 import com.aucorp.pocketsec.core.bootstrap.HttpsDownloader
@@ -1738,6 +1739,213 @@ class ModulePackageManagerTest {
         assertTrue("ds-b data must remain intact", dsBData.isFile)
         assertFalse(manager.isInstalled("ds-a"))
         assertTrue(manager.isInstalled("ds-b"))
+    }
+
+    @Test
+    fun staticBinaryWithPython3RuntimeInstallsRawLicenseAndProtectsSharedPythonOnUninstall(): Unit = runTest {
+        val rootfsDir = tempFolder.newFolder("rootfs-penelope")
+        val cacheDir = tempFolder.newFolder("cache-penelope")
+        val storeFile = File(tempFolder.root, "installed_penelope.json")
+
+        val apkDbFile = File(rootfsDir, "lib/apk/db/installed").apply {
+            parentFile?.mkdirs()
+            writeText("P:busybox\nF:bin\nR:busybox\n", Charsets.UTF_8)
+        }
+        val pythonBin = File(rootfsDir, "usr/bin/python3")
+
+        val penelopeScriptBytes = "#!/usr/bin/env python3\nprint('penelope')\n".toByteArray(Charsets.UTF_8)
+        val penelopeLicenseBytes = "GNU GENERAL PUBLIC LICENSE Version 3\n".toByteArray(Charsets.UTF_8)
+        val scriptSha = Sha256Verifier.sha256Hex(penelopeScriptBytes)
+        val licenseSha = Sha256Verifier.sha256Hex(penelopeLicenseBytes)
+
+        val penelopeManifest = ToolManifest(
+            id = "penelope",
+            name = "Penelope",
+            category = ModuleCategory.NETWORK,
+            binary = "penelope",
+            installSource = InstallSource.STATIC_BINARY,
+            packages = listOf("python3"),
+            artifacts = ModuleArtifacts(
+                noarch = ArtifactSpec(
+                    url = "https://example.org/penelope.py",
+                    sha256 = scriptSha,
+                    archiveFormat = ArchiveFormat.RAW,
+                ),
+                license = ArtifactSpec(
+                    url = "https://example.org/LICENSE",
+                    sha256 = licenseSha,
+                    archiveFormat = ArchiveFormat.RAW,
+                    entryPath = "LICENSE",
+                ),
+            ),
+            estimatedSizeMb = 1.0,
+            guidePath = "guides/penelope.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+        val sqlmapManifest = ToolManifest(
+            id = "sqlmap",
+            name = "sqlmap",
+            category = ModuleCategory.WEB,
+            binary = "sqlmap",
+            installSource = InstallSource.PYTHON_PIP,
+            packages = listOf("sqlmap"),
+            estimatedSizeMb = 10.0,
+            guidePath = "guides/sqlmap.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+
+        val backend = RecordingBackend { cmd ->
+            if (cmd.size >= 4 && cmd[0] == "apk" && cmd[1] == "add" && "python3" in cmd) {
+                pythonBin.parentFile?.mkdirs()
+                pythonBin.writeBytes(ByteArray(64) { 1 })
+                apkDbFile.appendText("\nP:python3\nF:usr/bin\nR:python3\n", Charsets.UTF_8)
+            } else {
+                simulateApkDel(rootfsDir, apkDbFile)(cmd)
+            }
+        }
+        val downloader = FakeDownloader(
+            mapOf(
+                "https://example.org/penelope.py" to penelopeScriptBytes,
+                "https://example.org/LICENSE" to penelopeLicenseBytes,
+            )
+        )
+        val store = InstalledModulesStore(storeFile)
+        val manager = ModulePackageManager(
+            rootfsDir = rootfsDir,
+            cacheDir = cacheDir,
+            executionBackend = backend,
+            downloader = downloader,
+            installedStore = store,
+            deviceAbi = "arm64-v8a",
+        )
+
+        // 1. Install installs python3 (since missing), copies /usr/local/bin/penelope + raw LICENSE.
+        manager.install(penelopeManifest)
+        assertTrue(File(rootfsDir, "usr/local/bin/penelope").isFile)
+        assertTrue(File(rootfsDir, "usr/local/bin/penelope").canExecute())
+        assertTrue(File(rootfsDir, "usr/local/share/pocketsec/licenses/penelope/LICENSE").isFile)
+        assertTrue(pythonBin.isFile)
+        assertTrue(backend.executedCommands.any { it == listOf("apk", "add", "--no-cache", "--", "python3") })
+
+        // 2. While sqlmap (PYTHON_PIP) is also installed, uninstalling penelope MUST NOT remove python3!
+        store.put(
+            InstalledModuleRecord(
+                moduleId = "sqlmap",
+                installSource = InstallSource.PYTHON_PIP,
+                installedPaths = emptyList(),
+                installedAtEpochMs = 2L,
+            )
+        )
+        backend.executedCommands.clear()
+        manager.uninstall(
+            manifest = penelopeManifest,
+            installedManifestsById = mapOf("penelope" to penelopeManifest, "sqlmap" to sqlmapManifest),
+        )
+        assertFalse(File(rootfsDir, "usr/local/bin/penelope").exists())
+        assertFalse(File(rootfsDir, "usr/local/share/pocketsec/licenses/penelope").exists())
+        assertTrue("python3 must NOT be removed while sqlmap is installed", pythonBin.isFile)
+        assertTrue("apk del must not run when python3 is shared with sqlmap", backend.executedCommands.isEmpty())
+
+        // 3. Reinstall when python3 is already present skips apk add; uninstalling when exclusive removes python3.
+        store.remove("sqlmap")
+        backend.executedCommands.clear()
+        manager.install(penelopeManifest)
+        assertTrue("apk add must be skipped when python3 is already installed", backend.executedCommands.isEmpty())
+
+        manager.uninstall(
+            manifest = penelopeManifest,
+            installedManifestsById = mapOf("penelope" to penelopeManifest),
+        )
+        assertTrue(backend.executedCommands.any { it == listOf("apk", "del", "--no-network", "--", "python3") })
+        assertFalse("Exclusive python3 should be removed on uninstall", pythonBin.exists())
+    }
+
+    @Test
+    fun resourcePackWithAllowedTargetDirUnwrapsTopLevelDirPreservesYamlAndMaintainsStoragePartition(): Unit = runTest {
+        val rootfsDir = tempFolder.newFolder("rootfs-nuclei-tpl")
+        val logsDir = tempFolder.newFolder("logs-nuclei-tpl")
+        val cacheDir = tempFolder.newFolder("cache-nuclei-tpl")
+        val storeFile = File(tempFolder.root, "installed_nuclei_tpl.json")
+
+        // Seed Alpine base file so rootfs partition math is non-trivial.
+        File(rootfsDir, AlpineBootstrapManager.VERSION_MARKER_FILE).writeText("3.21\n")
+        File(rootfsDir, "bin/busybox").apply {
+            parentFile?.mkdirs()
+            writeBytes(ByteArray(2_048) { 2 })
+        }
+
+        val tarBytes = buildMultiEntryTarGz(
+            mapOf(
+                "nuclei-templates-10.5.5/http/cves/2024/CVE-2024-0001.yaml" to "id: CVE-2024-0001\n".toByteArray(),
+                "nuclei-templates-10.5.5/LICENSE.md" to "MIT License\n".toByteArray(),
+            )
+        )
+        val tarSha = Sha256Verifier.sha256Hex(tarBytes)
+
+        val templatesManifest = ToolManifest(
+            id = "nuclei-templates",
+            name = "Nuclei Templates",
+            moduleType = ModuleType.RESOURCE,
+            category = ModuleCategory.WEB,
+            installSource = InstallSource.WORDLIST_PACK,
+            resourceTargetDir = "usr/share/nuclei-templates",
+            artifacts = ModuleArtifacts(
+                noarch = ArtifactSpec(
+                    url = "https://example.org/v10.5.5.tar.gz",
+                    sha256 = tarSha,
+                    archiveFormat = ArchiveFormat.TAR_GZ,
+                )
+            ),
+            estimatedSizeMb = 80.0,
+            guidePath = "guides/nuclei-templates.md",
+            legal = TEST_LEGAL,
+            parameters = emptyList(),
+        )
+
+        val store = InstalledModulesStore(storeFile)
+        val manager = ModulePackageManager(
+            rootfsDir = rootfsDir,
+            cacheDir = cacheDir,
+            executionBackend = RecordingBackend(),
+            downloader = FakeDownloader(mapOf("https://example.org/v10.5.5.tar.gz" to tarBytes)),
+            installedStore = store,
+            deviceAbi = "arm64-v8a",
+        )
+
+        val record = manager.install(templatesManifest)
+        val unwrappedYaml = File(rootfsDir, "usr/share/nuclei-templates/http/cves/2024/CVE-2024-0001.yaml")
+        val unwrappedLicense = File(rootfsDir, "usr/share/nuclei-templates/LICENSE.md")
+        assertTrue("Top-level wrapper dir must be unwrapped into usr/share/nuclei-templates", unwrappedYaml.isFile)
+        assertTrue("LICENSE.md must be preserved", unwrappedLicense.isFile)
+        assertTrue("Reconcile must recognize usr/share/nuclei-templates", manager.reconcileInstalledModules(mapOf("nuclei-templates" to templatesManifest)).isEmpty())
+
+        // Verify StorageUsageCalculator partition invariant with zero double-counting.
+        val breakdown = StorageUsageCalculator.calculateBreakdown(
+            rootfsDir = rootfsDir,
+            logsDir = logsDir,
+            installedModules = listOf(record),
+            manifestsById = mapOf("nuclei-templates" to templatesManifest),
+        )
+        val expectedTemplateBytes = unwrappedYaml.length() + unwrappedLicense.length()
+        assertEquals(expectedTemplateBytes, breakdown.perModuleBytes["nuclei-templates"])
+        assertEquals(expectedTemplateBytes, breakdown.installedModulesBytes)
+        assertEquals(0L, breakdown.wordlistsBytes)
+        assertEquals(
+            StorageUsageCalculator.calculateSizeBytes(rootfsDir),
+            breakdown.alpineRootfsBytes + breakdown.installedModulesBytes + breakdown.wordlistsBytes,
+        )
+
+        // Uninstall removes usr/share/nuclei-templates completely.
+        manager.uninstall(templatesManifest, installedManifestsById = mapOf("nuclei-templates" to templatesManifest))
+        assertFalse(File(rootfsDir, "usr/share/nuclei-templates").exists())
+        assertFalse(manager.isInstalled("nuclei-templates"))
+
+        // Disallowed resource_target_dir must be rejected by ToolManifest.init.
+        assertThrows(IllegalArgumentException::class.java) {
+            templatesManifest.copy(resourceTargetDir = "etc/evil")
+        }
     }
 
     private fun simulateApkDel(rootfsDir: File, apkDbFile: File): (List<String>) -> Unit = { cmd ->

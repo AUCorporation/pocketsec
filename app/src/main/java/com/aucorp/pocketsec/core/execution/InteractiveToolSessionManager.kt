@@ -33,6 +33,14 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
+ * Strict allowlist of non-ASCII raw terminal control key sequences that may be sent to an
+ * interactive POSIX PTY session (preventing arbitrary unvalidated byte injection).
+ */
+enum class InteractiveControlKey(val sequence: String) {
+    F12("\u001B[24~"),
+}
+
+/**
  * UI-observable state for an interactive POSIX PTY tool session (such as OpenSSH).
  */
 data class InteractiveSessionUiState(
@@ -270,6 +278,29 @@ class InteractiveToolSessionManager(
     /** Sends `ESC` (`0x1B`) to the active PTY. */
     fun sendEscape() {
         sendRawBytes(byteArrayOf(0x1B))
+    }
+
+    /**
+     * Sends an allowlisted [InteractiveControlKey] escape sequence (such as [InteractiveControlKey.F12])
+     * directly to the active PTY without recording it in command history or appending raw escape
+     * bytes to the log buffer.
+     *
+     * Refuses (`false`) when no session is running or while secret/password input masking (`ECHO` off)
+     * is active.
+     */
+    fun sendControlKey(key: InteractiveControlKey, masked: Boolean = false): Boolean {
+        val currentSession = activeSession
+        if (!_state.value.isRunning || currentSession == null || currentSession.stopRequested.get()) {
+            return false
+        }
+        val handleEchoDisabled = runCatching {
+            currentSession.handle.isEchoDisabled()
+        }.getOrDefault(false)
+        if (masked || _state.value.isEchoDisabled || handleEchoDisabled) {
+            return false
+        }
+        sendRawBytes(key.sequence.toByteArray(Charsets.UTF_8))
+        return true
     }
 
     /**

@@ -631,6 +631,15 @@ object PortHandoffPlanner {
                     "url" to "$baseUrl/FUZZ",
                 ),
             )
+
+            addValidatedTarget(
+                targets = targets,
+                toolId = "nuclei",
+                label = "Scan with Nuclei",
+                prefillValues = mapOf(
+                    "target_url" to baseUrl,
+                ),
+            )
         }
 
         if (!isUdp && isTls) {

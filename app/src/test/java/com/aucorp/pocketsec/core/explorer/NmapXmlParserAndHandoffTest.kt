@@ -197,30 +197,33 @@ class NmapXmlParserAndHandoffTest {
         assertEquals(mapOf("target" to "10.10.10.10", "port" to "22"), sshHandoffs[2].prefillValues)
         assertEquals(mapOf("query" to "OpenSSH 8.9p1"), sshHandoffs[3].prefillValues)
 
-        // 2. Open HTTP port 80 -> nikto (force_ssl=false), ffuf (http://host/FUZZ), netcat.
+        // 2. Open HTTP port 80 -> nikto (force_ssl=false), ffuf (http://host/FUZZ), nuclei (http://host), netcat.
         val httpHandoffs = PortHandoffPlanner.planHandoffs(
             ipv4Host,
             NmapPortResult(80, "tcp", "open", "http", "", ""),
         )
-        assertEquals(listOf("nikto", "ffuf", "netcat"), httpHandoffs.map { it.toolId })
+        assertEquals(listOf("nikto", "ffuf", "nuclei", "netcat"), httpHandoffs.map { it.toolId })
         assertEquals(
             mapOf("target" to "10.10.10.10", "port" to "80", "force_ssl" to "false"),
             httpHandoffs[0].prefillValues,
         )
         assertEquals(mapOf("url" to "http://10.10.10.10/FUZZ"), httpHandoffs[1].prefillValues)
+        assertEquals("Scan with Nuclei", httpHandoffs[2].label)
+        assertEquals(mapOf("target_url" to "http://10.10.10.10"), httpHandoffs[2].prefillValues)
 
-        // 3. Open HTTPS port 8443 on IPv6 -> nikto (force_ssl=true), ffuf (https://[ipv6]:8443/FUZZ), sslscan ([ipv6]:8443), netcat.
+        // 3. Open HTTPS port 8443 on IPv6 -> nikto (force_ssl=true), ffuf, nuclei, sslscan, netcat, searchsploit.
         val httpsIpv6Handoffs = PortHandoffPlanner.planHandoffs(
             ipv6Host,
             NmapPortResult(8443, "tcp", "open", "https-alt", "nginx", "1.24.0"),
         )
-        assertEquals(listOf("nikto", "ffuf", "sslscan", "netcat", "searchsploit"), httpsIpv6Handoffs.map { it.toolId })
+        assertEquals(listOf("nikto", "ffuf", "nuclei", "sslscan", "netcat", "searchsploit"), httpsIpv6Handoffs.map { it.toolId })
         assertEquals(
             mapOf("target" to "2001:db8::10", "port" to "8443", "force_ssl" to "true"),
             httpsIpv6Handoffs[0].prefillValues,
         )
         assertEquals(mapOf("url" to "https://[2001:db8::10]:8443/FUZZ"), httpsIpv6Handoffs[1].prefillValues)
-        assertEquals(mapOf("target" to "[2001:db8::10]:8443"), httpsIpv6Handoffs[2].prefillValues)
+        assertEquals(mapOf("target_url" to "https://[2001:db8::10]:8443"), httpsIpv6Handoffs[2].prefillValues)
+        assertEquals(mapOf("target" to "[2001:db8::10]:8443"), httpsIpv6Handoffs[3].prefillValues)
 
         // 4. Open UDP port -> netcat with udp_mode=true.
         val udpHandoffs = PortHandoffPlanner.planHandoffs(

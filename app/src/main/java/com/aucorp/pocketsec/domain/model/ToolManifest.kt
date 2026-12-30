@@ -323,6 +323,9 @@ enum class ExplorerMode {
 
     @SerialName("binary_json")
     BINARY_JSON,
+
+    @SerialName("nuclei_jsonl")
+    NUCLEI_JSONL,
 }
 
 /**
@@ -367,6 +370,8 @@ data class ToolManifest(
     val requiresRootAny: Boolean = false,
     @SerialName("resource_impact")
     val resourceImpact: ResourceImpact? = null,
+    @SerialName("resource_target_dir")
+    val resourceTargetDir: String? = null,
     @SerialName("guide_path")
     val guidePath: String,
     val legal: ModuleLegal,
@@ -399,5 +404,19 @@ data class ToolManifest(
         require(!(moduleType == ModuleType.RESOURCE && interactiveQuickCommands.isNotEmpty())) {
             "Resource module '$id' cannot declare interactive_quick_commands."
         }
+        if (resourceTargetDir != null) {
+            require(moduleType == ModuleType.RESOURCE) {
+                "Tool module '$id' cannot declare resource_target_dir (only permitted on resource modules)."
+            }
+            require(resourceTargetDir in ALLOWED_RESOURCE_TARGET_DIRS) {
+                "Resource module '$id' has unsupported resource_target_dir '$resourceTargetDir'."
+            }
+        }
+    }
+
+    companion object {
+        val ALLOWED_RESOURCE_TARGET_DIRS: Set<String> = setOf(
+            "usr/share/nuclei-templates",
+        )
     }
 }

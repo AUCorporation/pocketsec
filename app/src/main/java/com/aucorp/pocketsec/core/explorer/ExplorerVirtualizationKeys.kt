@@ -55,4 +55,7 @@ object ExplorerVirtualizationKeys {
 
     fun radare2DisassemblyLineKey(offsetHex: String, index: Int): String =
         "r2_disasm:${offsetHex.length}:$offsetHex:$index"
+
+    fun nucleiFindingKey(index: Int, finding: NucleiFinding): String =
+        "nuclei:$index:${finding.templateId.length}:${finding.templateId}:${finding.matchedAt}"
 }
