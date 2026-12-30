@@ -1755,8 +1755,8 @@ class ModulePackageManagerTest {
 
         val penelopeScriptBytes = "#!/usr/bin/env python3\nprint('penelope')\n".toByteArray(Charsets.UTF_8)
         val penelopeLicenseBytes = "GNU GENERAL PUBLIC LICENSE Version 3\n".toByteArray(Charsets.UTF_8)
-        val scriptSha = Sha256Verifier.sha256Hex(penelopeScriptBytes)
-        val licenseSha = Sha256Verifier.sha256Hex(penelopeLicenseBytes)
+        val scriptSha = Sha256Verifier.computeSha256(ByteArrayInputStream(penelopeScriptBytes))
+        val licenseSha = Sha256Verifier.computeSha256(ByteArrayInputStream(penelopeLicenseBytes))
 
         val penelopeManifest = ToolManifest(
             id = "penelope",
@@ -1939,7 +1939,7 @@ class ModulePackageManagerTest {
                 "nuclei-templates-10.5.5/LICENSE.md" to "MIT License\n".toByteArray(),
             )
         )
-        val tarSha = Sha256Verifier.sha256Hex(tarBytes)
+        val tarSha = Sha256Verifier.computeSha256(ByteArrayInputStream(tarBytes))
 
         val templatesManifest = ToolManifest(
             id = "nuclei-templates",
