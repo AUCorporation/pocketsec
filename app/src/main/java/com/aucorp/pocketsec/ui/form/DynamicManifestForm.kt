@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -19,6 +21,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,6 +54,8 @@ import com.aucorp.pocketsec.R
 import com.aucorp.pocketsec.core.ExecutionMode
 import com.aucorp.pocketsec.data.files.ManagedWordlist
 import com.aucorp.pocketsec.data.files.WorkspaceFileRepository
+import com.aucorp.pocketsec.domain.NucleiCommandPolicy
+import com.aucorp.pocketsec.domain.NucleiTemplateCategory
 import com.aucorp.pocketsec.domain.model.FilePickerMode
 import com.aucorp.pocketsec.domain.model.ParameterType
 import com.aucorp.pocketsec.domain.model.ResourceImpact
@@ -136,7 +141,30 @@ fun resolveSuppressedParameterNote(
 ): String = suppressedParameterNotes[parameterId]?.takeIf { it.isNotBlank() } ?: fallback
 
 /**
- * Pure Material 3 dynamic form renderer driven by a declarative [ToolFormState].
+ * Pure JVM-testable policy governing the inline `nuclei` template category selector rendered
+ * under `template_path`.
+ */
+object NucleiTemplateFormPolicy {
+
+    fun shouldShowTemplateSelector(manifestId: String, parameterId: String): Boolean {
+        return manifestId == "nuclei" && parameterId == "template_path"
+    }
+
+    fun isCategorySelected(currentTemplatePath: String, category: NucleiTemplateCategory): Boolean {
+        return currentTemplatePath.trim().trimEnd('/') == category.guestPath
+    }
+
+    fun resolveDisplayedCategories(
+        isTemplatesInstalled: Boolean,
+        discoveredCategories: List<NucleiTemplateCategory>,
+    ): List<NucleiTemplateCategory> {
+        return if (isTemplatesInstalled) discoveredCategories else emptyList()
+    }
+}
+
+/**
+ * Schema-driven Material 3 form supporting toggles, text/number fields, selects, root locks,
+ * mutual-exclusion conflicts, high-impact advisories, and file/wordlist pickers.
  */
 @Composable
 fun DynamicManifestForm(
@@ -154,6 +182,9 @@ fun DynamicManifestForm(
     onPickFileClick: (ToolParameter) -> Unit = {},
     onSelectWordlist: (parameterId: String, guestPath: String) -> Unit = { _, _ -> },
     onDeleteUserWordlist: (parameterId: String, wordlist: ManagedWordlist) -> Unit = { _, _ -> },
+    isNucleiTemplatesInstalled: Boolean = false,
+    nucleiTemplateCategories: List<NucleiTemplateCategory> = emptyList(),
+    onInstallNucleiTemplates: () -> Unit = {},
 ) {
     val rootEnabled = state.executionMode == ExecutionMode.ROOT
     val defaultSuppressedNote = stringResource(R.string.interactive_mode_suppressed_param)
@@ -212,6 +243,13 @@ fun DynamicManifestForm(
                                 onDeleteUserWordlist = { wordlist ->
                                     onDeleteUserWordlist(parameter.id, wordlist)
                                 },
+                                showNucleiTemplateSelector = NucleiTemplateFormPolicy.shouldShowTemplateSelector(
+                                    manifestId = state.manifest.id,
+                                    parameterId = parameter.id,
+                                ),
+                                isNucleiTemplatesInstalled = isNucleiTemplatesInstalled,
+                                nucleiTemplateCategories = nucleiTemplateCategories,
+                                onInstallNucleiTemplates = onInstallNucleiTemplates,
                             )
                         }
                         ParameterType.SELECT -> {
@@ -274,6 +312,10 @@ private fun TextParameterField(
     onPickFileClick: () -> Unit,
     onSelectWordlist: (String) -> Unit,
     onDeleteUserWordlist: (ManagedWordlist) -> Unit,
+    showNucleiTemplateSelector: Boolean = false,
+    isNucleiTemplatesInstalled: Boolean = false,
+    nucleiTemplateCategories: List<NucleiTemplateCategory> = emptyList(),
+    onInstallNucleiTemplates: () -> Unit = {},
 ) {
     val filePicker = if (parameter.type == ParameterType.TEXT) parameter.filePicker else null
     val isDisabled = isLockedByRoot || isSuppressed || conflictBlockerLabel != null
@@ -374,6 +416,16 @@ private fun TextParameterField(
                 )
             }
         }
+        if (showNucleiTemplateSelector) {
+            NucleiTemplatesSelectorCard(
+                currentTemplatePath = value,
+                isInstalled = isNucleiTemplatesInstalled,
+                categories = nucleiTemplateCategories,
+                enabled = !isDisabled,
+                onSelectCategoryPath = onValueChange,
+                onInstallTemplates = onInstallNucleiTemplates,
+            )
+        }
         if (showLowPortRootWarning) {
             Text(
                 text = stringResource(R.string.form_low_port_root_warning),
@@ -383,6 +435,97 @@ private fun TextParameterField(
         }
         if (warning != null) {
             HighImpactWarningBlock(warning = warning)
+        }
+    }
+}
+
+@Composable
+private fun NucleiTemplatesSelectorCard(
+    currentTemplatePath: String,
+    isInstalled: Boolean,
+    categories: List<NucleiTemplateCategory>,
+    enabled: Boolean,
+    onSelectCategoryPath: (String) -> Unit,
+    onInstallTemplates: () -> Unit,
+) {
+    val displayedCategories = remember(isInstalled, categories) {
+        NucleiTemplateFormPolicy.resolveDisplayedCategories(
+            isTemplatesInstalled = isInstalled,
+            discoveredCategories = categories,
+        )
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (isInstalled) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.form_nuclei_templates_installed_title),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Text(
+                    text = NucleiCommandPolicy.DEFAULT_TEMPLATES_DIR,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (displayedCategories.isNotEmpty()) {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        items(
+                            items = displayedCategories,
+                            key = { it.id },
+                            contentType = { "nuclei_template_category" },
+                        ) { category ->
+                            FilterChip(
+                                selected = NucleiTemplateFormPolicy.isCategorySelected(
+                                    currentTemplatePath = currentTemplatePath,
+                                    category = category,
+                                ),
+                                enabled = enabled,
+                                onClick = { onSelectCategoryPath(category.guestPath) },
+                                label = { Text(text = category.label) },
+                            )
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = stringResource(R.string.form_nuclei_templates_missing_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FilledTonalButton(onClick = onInstallTemplates) {
+                    Text(text = stringResource(R.string.form_nuclei_install_templates))
+                }
+            }
         }
     }
 }

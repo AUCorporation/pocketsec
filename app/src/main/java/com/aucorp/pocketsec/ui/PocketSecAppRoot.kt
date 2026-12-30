@@ -89,6 +89,7 @@ fun PocketSecAppRoot(container: AppContainer) {
     val storageBreakdown by container.storageBreakdown.collectAsStateWithLifecycle()
     val isRefreshingLogsAndStorage by container.isRefreshingLogsAndStorage.collectAsStateWithLifecycle()
     val runtimeMaintenanceProgress by container.runtimeMaintenanceProgress.collectAsStateWithLifecycle()
+    val nucleiTemplateCategories by container.nucleiTemplateCategories.collectAsStateWithLifecycle()
 
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -414,6 +415,14 @@ fun PocketSecAppRoot(container: AppContainer) {
                         onGoToStore = {
                             pendingHandoff = null
                             openedToolId = null
+                            selectedTabName = PocketSecTab.STORE.name
+                        },
+                        nucleiTemplateCategories = nucleiTemplateCategories,
+                        onInstallNucleiTemplates = {
+                            pendingHandoff = null
+                            openedToolId = null
+                            selectedCategoryName = null
+                            searchQuery = "nuclei-templates"
                             selectedTabName = PocketSecTab.STORE.name
                         },
                         onPortHandoff = { target ->

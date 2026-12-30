@@ -365,4 +365,8 @@
     <string name="resource_install_path_label">Install Path</string>
     <string name="resource_status_installed">Installed and ready for offline scans.</string>
     <string name="resource_status_not_installed">Not installed yet. Install this pack from Store to extract it into the Alpine rootfs.</string>
+    <string name="form_nuclei_templates_installed_title">Nuclei Templates installed</string>
+    <string name="form_nuclei_templates_missing_hint">Nuclei Templates pack is not installed yet. Install it from Store for built-in checks, or use Pick File to import a custom .yaml template.</string>
+    <string name="form_nuclei_install_templates">Install Templates</string>
+    <string name="form_quick_presets_label">Quick Presets</string>
 </resources>
