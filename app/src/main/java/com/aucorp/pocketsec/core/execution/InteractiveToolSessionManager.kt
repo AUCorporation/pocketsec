@@ -616,7 +616,7 @@ class InteractiveToolSessionManager(
                                     if (!session.stopRequested.get()) {
                                         markSessionEnded(session)
                                         appendExitDiagnosticOnce(session, normalizedCode)
-                                        _state.update {
+                                        flushSnapshotAndUpdate {
                                             it.copy(
                                                 isRunning = false,
                                                 exitCode = normalizedCode,
@@ -624,7 +624,6 @@ class InteractiveToolSessionManager(
                                                 readiness = TerminalReadiness.ENDED,
                                             )
                                         }
-                                        flushSnapshot()
                                     }
                                 }
                             }
@@ -650,14 +649,13 @@ class InteractiveToolSessionManager(
                                     appendExitDiagnosticOnce(session, resolvedCode)
                                 }
                                 activeSession = null
-                                _state.update {
+                                flushSnapshotAndUpdate {
                                     it.copy(
                                         isRunning = false,
                                         isEchoDisabled = false,
                                         readiness = TerminalReadiness.ENDED,
                                     )
                                 }
-                                flushSnapshot()
                             }
                         }
                     }
@@ -668,7 +666,7 @@ class InteractiveToolSessionManager(
             } catch (e: Exception) {
                 val message = e.message ?: e::class.java.simpleName
                 appendSystemLine("Interactive session error: $message")
-                _state.update {
+                flushSnapshotAndUpdate {
                     it.copy(
                         isRunning = false,
                         errorMessage = message,
@@ -676,7 +674,6 @@ class InteractiveToolSessionManager(
                         readiness = TerminalReadiness.ENDED,
                     )
                 }
-                flushSnapshot()
                 readySignal.complete(Unit)
             } finally {
                 readySignal.complete(Unit)
@@ -716,7 +713,7 @@ class InteractiveToolSessionManager(
         }
         activeSession = null
         sessionJob = null
-        _state.update { state ->
+        flushSnapshotAndUpdate { state ->
             state.copy(
                 isRunning = false,
                 isEchoDisabled = false,
@@ -728,7 +725,6 @@ class InteractiveToolSessionManager(
                 },
             )
         }
-        flushSnapshot()
     }
 
     private suspend fun awaitNaturalExit(session: ActiveSession): Int? {
@@ -1062,15 +1058,23 @@ class InteractiveToolSessionManager(
     }
 
     private fun flushSnapshot() {
+        flushSnapshotAndUpdate { it }
+    }
+
+    private fun flushSnapshotAndUpdate(
+        transform: (InteractiveSessionUiState) -> InteractiveSessionUiState,
+    ) {
         synchronized(flushLock) {
             dirty.set(false)
             pendingLines.set(0)
             val snapshot = logStore.snapshot()
             val dropped = logStore.totalDropped()
-            _state.update {
-                it.copy(
-                    lines = snapshot,
-                    totalDroppedLines = dropped,
+            _state.update { current ->
+                transform(
+                    current.copy(
+                        lines = snapshot,
+                        totalDroppedLines = dropped,
+                    )
                 )
             }
         }
