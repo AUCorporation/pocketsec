@@ -605,7 +605,7 @@ class ModuleInstallProgressTest {
         val dsManifest = ToolManifest(
             id = "searchsploit",
             name = "SearchSploit",
-            category = ModuleCategory.EXPLOITATION,
+            category = ModuleCategory.WEB,
             binary = "pocketsec-searchsploit",
             installSource = InstallSource.PYTHON_DATASET,
             packages = listOf("python3"),
