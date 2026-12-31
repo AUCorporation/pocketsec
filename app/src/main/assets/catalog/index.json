@@ -59,7 +59,7 @@
       "id": "sqlmap",
       "name": "sqlmap",
       "category": "web",
-      "description": "Automated SQL injection detection and database enumeration tool (authorized labs only).",
+      "description": "Automated SQL injection detection and database enumeration tool.",
       "estimated_size_mb": 18.0,
       "requires_root_any": false,
       "manifest_path": "catalog/sqlmap.json"
@@ -249,7 +249,7 @@
       "id": "penelope",
       "name": "Penelope",
       "category": "network",
-      "description": "Multi-session reverse shell handler with automatic upgrade and safe detach support (authorized labs only).",
+      "description": "Multi-session reverse shell handler with automatic PTY upgrade and safe detach support.",
       "estimated_size_mb": 0.2,
       "requires_root_any": false,
       "manifest_path": "catalog/penelope.json"

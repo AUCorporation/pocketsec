@@ -1,7 +1,7 @@
 {
   "id": "penelope",
   "name": "Penelope",
-  "description": "Multi-session reverse shell handler with automatic upgrade and safe detach support (authorized labs only).",
+  "description": "Multi-session reverse shell handler with automatic PTY upgrade and safe detach support.",
   "category": "network",
   "binary": "penelope",
   "execution_mode": "interactive",

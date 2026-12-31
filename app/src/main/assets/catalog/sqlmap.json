@@ -1,7 +1,7 @@
 {
   "id": "sqlmap",
   "name": "sqlmap",
-  "description": "Automated SQL injection detection and database enumeration tool (authorized labs only).",
+  "description": "Automated SQL injection detection and database enumeration tool.",
   "category": "web",
   "binary": "sqlmap",
   "explorer_mode": "guided_db",
