@@ -24,8 +24,8 @@ android {
         applicationId = "com.aucorp.pocketsec"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.2.6"
+        versionCode = 16
+        versionName = "0.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
