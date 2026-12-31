@@ -1,5 +1,6 @@
 package com.aucorp.pocketsec.ui.components
 
+import com.aucorp.pocketsec.domain.ModuleBusyOperation
 import com.aucorp.pocketsec.domain.ModuleInstallPhase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -157,5 +158,42 @@ class ModuleInstallProgressUiFormatterTest {
         )
         assertNull(inf.determinateFraction)
         assertNull(inf.rightLabel)
+    }
+
+    @Test
+    fun formatBusyOperationNeverFlashesRemovingDuringInstallAndClearsStaleProgressOnUninstall(): Unit {
+        val finalizing = ModuleInstallProgressUiModel(
+            phase = ModuleInstallPhase.FINALIZING,
+            fraction = 1f,
+        )
+        val installFinalizing = ModuleInstallProgressUiFormatter.formatBusyOperation(
+            busyOperation = ModuleBusyOperation.INSTALLING,
+            progress = finalizing,
+            labels = labels,
+            uninstallingLabel = "Removing…",
+        )
+        assertEquals("Finalizing… 100%", installFinalizing.fullText)
+        assertFalse(installFinalizing.fullText.contains("Removing"))
+        assertEquals(1f, installFinalizing.determinateFraction)
+
+        val installInitial = ModuleInstallProgressUiFormatter.formatBusyOperation(
+            busyOperation = ModuleBusyOperation.INSTALLING,
+            progress = null,
+            labels = labels,
+            uninstallingLabel = "Removing…",
+        )
+        assertEquals("Preparing…", installInitial.fullText)
+        assertFalse(installInitial.fullText.contains("Removing"))
+        assertNull(installInitial.determinateFraction)
+
+        val uninstallWithStaleProgress = ModuleInstallProgressUiFormatter.formatBusyOperation(
+            busyOperation = ModuleBusyOperation.UNINSTALLING,
+            progress = finalizing,
+            labels = labels,
+            uninstallingLabel = "Removing…",
+        )
+        assertEquals("Removing…", uninstallWithStaleProgress.leftLabel)
+        assertNull(uninstallWithStaleProgress.rightLabel)
+        assertNull(uninstallWithStaleProgress.determinateFraction)
     }
 }

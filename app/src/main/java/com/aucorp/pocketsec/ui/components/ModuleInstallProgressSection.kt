@@ -20,6 +20,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aucorp.pocketsec.R
+import com.aucorp.pocketsec.domain.ModuleBusyOperation
 import com.aucorp.pocketsec.domain.ModuleInstallPhase
 import com.aucorp.pocketsec.domain.ModuleInstallProgress
 import java.util.Locale
@@ -169,6 +170,23 @@ object ModuleInstallProgressUiFormatter {
             determinateFraction = determinateFraction,
         )
     }
+
+    fun formatBusyOperation(
+        busyOperation: ModuleBusyOperation,
+        progress: ModuleInstallProgressUiModel?,
+        labels: InstallProgressLabels,
+        uninstallingLabel: String,
+    ): FormattedInstallProgress = when (busyOperation) {
+        ModuleBusyOperation.UNINSTALLING -> FormattedInstallProgress(
+            leftLabel = uninstallingLabel,
+            rightLabel = null,
+            determinateFraction = null,
+        )
+        ModuleBusyOperation.INSTALLING -> format(
+            progress = progress ?: ModuleInstallProgressUiModel(phase = ModuleInstallPhase.PREPARING),
+            labels = labels,
+        )
+    }
 }
 
 val EmptyInstallProgressFlow: StateFlow<Map<String, ModuleInstallProgress>> =
@@ -180,10 +198,19 @@ val EmptyInstallProgressFlow: StateFlow<Map<String, ModuleInstallProgress>> =
 @Composable
 fun BusyModuleProgressSlot(
     moduleId: String,
-    isUninstalling: Boolean,
+    busyOperation: ModuleBusyOperation,
     installProgressFlow: StateFlow<Map<String, ModuleInstallProgress>>,
     modifier: Modifier = Modifier,
 ) {
+    if (busyOperation == ModuleBusyOperation.UNINSTALLING) {
+        ModuleInstallProgressSection(
+            progress = null,
+            busyOperation = ModuleBusyOperation.UNINSTALLING,
+            modifier = modifier,
+        )
+        return
+    }
+
     val progress by remember(installProgressFlow, moduleId) {
         installProgressFlow
             .map { map -> map[moduleId]?.let(ModuleInstallProgressUiModel::from) }
@@ -192,7 +219,7 @@ fun BusyModuleProgressSlot(
 
     ModuleInstallProgressSection(
         progress = progress,
-        isUninstalling = isUninstalling,
+        busyOperation = ModuleBusyOperation.INSTALLING,
         modifier = modifier,
     )
 }
@@ -203,26 +230,15 @@ fun BusyModuleProgressSlot(
 @Composable
 fun ModuleInstallProgressSection(
     progress: ModuleInstallProgressUiModel?,
-    isUninstalling: Boolean,
+    busyOperation: ModuleBusyOperation,
     modifier: Modifier = Modifier,
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (isUninstalling) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            Text(
-                text = stringResource(R.string.store_uninstalling),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            return@Column
-        }
-
         val resources = LocalResources.current
+        val uninstallingLabel = stringResource(R.string.store_uninstalling)
         val labels = remember(resources) {
             InstallProgressLabels(
                 preparing = resources.getString(R.string.install_phase_preparing),
@@ -234,9 +250,13 @@ fun ModuleInstallProgressSection(
                 finalizing = resources.getString(R.string.install_phase_finalizing),
             )
         }
-        val effectiveProgress = progress ?: ModuleInstallProgressUiModel(phase = ModuleInstallPhase.PREPARING)
-        val formatted = remember(effectiveProgress, labels) {
-            ModuleInstallProgressUiFormatter.format(effectiveProgress, labels)
+        val formatted = remember(busyOperation, progress, labels, uninstallingLabel) {
+            ModuleInstallProgressUiFormatter.formatBusyOperation(
+                busyOperation = busyOperation,
+                progress = progress,
+                labels = labels,
+                uninstallingLabel = uninstallingLabel,
+            )
         }
 
         val targetFraction = formatted.determinateFraction

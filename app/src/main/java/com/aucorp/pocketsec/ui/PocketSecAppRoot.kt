@@ -84,7 +84,7 @@ fun PocketSecAppRoot(container: AppContainer) {
     val bootstrapState by container.bootstrapState.collectAsStateWithLifecycle()
     val isRootfsReady by container.isRootfsReady.collectAsStateWithLifecycle()
     val installedModuleIds by container.installedModuleIds.collectAsStateWithLifecycle()
-    val busyModuleIds by container.busyModuleIds.collectAsStateWithLifecycle()
+    val busyModuleOperations by container.busyModuleOperations.collectAsStateWithLifecycle()
     val savedLogs by container.savedLogs.collectAsStateWithLifecycle()
     val storageBreakdown by container.storageBreakdown.collectAsStateWithLifecycle()
     val isRefreshingLogsAndStorage by container.isRefreshingLogsAndStorage.collectAsStateWithLifecycle()
@@ -409,7 +409,7 @@ fun PocketSecAppRoot(container: AppContainer) {
                             }
                         },
                         isInstalled = detail.first.id in installedModuleIds,
-                        isBusy = detail.first.id in busyModuleIds,
+                        busyOperation = busyModuleOperations[detail.first.id],
                         installProgressFlow = container.installProgressByModule,
                         isModuleInstalledCheck = { id ->
                             id in installedModuleIds && container.isModuleInstalled(id)
@@ -564,7 +564,7 @@ fun PocketSecAppRoot(container: AppContainer) {
                                 searchQuery = searchQuery,
                                 isRootfsReady = isRootfsReady,
                                 bootstrapState = bootstrapState,
-                                busyModuleIds = busyModuleIds,
+                                busyModuleOperations = busyModuleOperations,
                                 installProgressFlow = container.installProgressByModule,
                                 rootModeEnabled = settings.executionMode == ExecutionMode.ROOT,
                                 onSelectCategory = { selectedCategoryName = it?.name },

@@ -138,6 +138,7 @@ import com.aucorp.pocketsec.core.explorer.SqlmapGuidedStep
 import com.aucorp.pocketsec.data.files.WorkspaceFileRepository
 import com.aucorp.pocketsec.domain.CommandBuildException
 import com.aucorp.pocketsec.domain.InteractiveExecutionPolicy
+import com.aucorp.pocketsec.domain.ModuleBusyOperation
 import com.aucorp.pocketsec.domain.ModuleInstallProgress
 import com.aucorp.pocketsec.domain.NucleiCommandPolicy
 import com.aucorp.pocketsec.domain.NucleiRuntimeConfig
@@ -214,7 +215,7 @@ fun ToolDetailScreen(
     onGoToStore: () -> Unit = onBack,
     nucleiTemplateCategories: List<NucleiTemplateCategory> = emptyList(),
     onInstallNucleiTemplates: () -> Unit = onGoToStore,
-    isBusy: Boolean = false,
+    busyOperation: ModuleBusyOperation? = null,
     installProgressFlow: StateFlow<Map<String, ModuleInstallProgress>> = EmptyInstallProgressFlow,
 ) {
     if (manifest.moduleType == ModuleType.RESOURCE) {
@@ -227,7 +228,7 @@ fun ToolDetailScreen(
             onBack = onBack,
             isInstalled = isInstalled,
             onGoToStore = onGoToStore,
-            isBusy = isBusy,
+            busyOperation = busyOperation,
             installProgressFlow = installProgressFlow,
             modifier = modifier,
         )
@@ -2637,12 +2638,12 @@ fun ToolDetailScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        if (isBusy) {
+                        if (busyOperation != null) {
                             item(key = "module_busy_progress", contentType = "busy_progress") {
                                 OutlinedCard(modifier = Modifier.fillMaxWidth()) {
                                     BusyModuleProgressSlot(
                                         moduleId = manifest.id,
-                                        isUninstalling = isInstalled,
+                                        busyOperation = busyOperation,
                                         installProgressFlow = installProgressFlow,
                                         modifier = Modifier.padding(14.dp),
                                     )
@@ -3562,7 +3563,7 @@ private fun ResourcePackDetailScreen(
     modifier: Modifier = Modifier,
     isInstalled: Boolean = true,
     onGoToStore: () -> Unit = onBack,
-    isBusy: Boolean = false,
+    busyOperation: ModuleBusyOperation? = null,
     installProgressFlow: StateFlow<Map<String, ModuleInstallProgress>> = EmptyInstallProgressFlow,
 ) {
     val resources = LocalResources.current
@@ -3659,12 +3660,12 @@ private fun ResourcePackDetailScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        if (isBusy) {
+                        if (busyOperation != null) {
                             item(key = "resource_busy_progress", contentType = "busy_progress") {
                                 OutlinedCard(modifier = Modifier.fillMaxWidth()) {
                                     BusyModuleProgressSlot(
                                         moduleId = manifest.id,
-                                        isUninstalling = isInstalled,
+                                        busyOperation = busyOperation,
                                         installProgressFlow = installProgressFlow,
                                         modifier = Modifier.padding(14.dp),
                                     )

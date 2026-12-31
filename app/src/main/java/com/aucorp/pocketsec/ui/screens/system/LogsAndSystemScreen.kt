@@ -814,6 +814,18 @@ fun LogsAndSystemScreen(
             }
         }
 
+        // Responsible & Authorized Use
+        item(key = "responsible_use", contentType = "system_responsible_use") {
+            SectionCard(title = stringResource(R.string.system_section_responsible_use)) {
+                Text(
+                    text = stringResource(R.string.system_responsible_use_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+        }
+
         // About & Open Source Licenses
         item(key = "about_licenses", contentType = "system_about_licenses") {
             SectionCard(title = stringResource(R.string.system_section_about_licenses)) {
@@ -856,11 +868,6 @@ fun LogsAndSystemScreen(
                     }
                     Text(
                         text = stringResource(R.string.system_about_disclaimer),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = stringResource(R.string.system_about_authorized_use),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

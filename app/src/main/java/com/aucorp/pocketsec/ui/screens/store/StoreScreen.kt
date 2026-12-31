@@ -47,6 +47,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.aucorp.pocketsec.R
 import com.aucorp.pocketsec.core.bootstrap.BootstrapState
+import com.aucorp.pocketsec.domain.ModuleBusyOperation
 import com.aucorp.pocketsec.domain.ModuleCategory
 import com.aucorp.pocketsec.domain.ModuleInstallProgress
 import com.aucorp.pocketsec.domain.model.ModuleType
@@ -67,7 +68,7 @@ fun StoreScreen(
     searchQuery: String,
     isRootfsReady: Boolean,
     bootstrapState: BootstrapState,
-    busyModuleIds: Set<String>,
+    busyModuleOperations: Map<String, ModuleBusyOperation>,
     rootModeEnabled: Boolean,
     onSelectCategory: (ModuleCategory?) -> Unit,
     onSearchQueryChange: (String) -> Unit,
@@ -186,10 +187,10 @@ fun StoreScreen(
                 key = { it.entry.id },
                 contentType = { "store_module_card" },
             ) { item ->
-                val isBusy = item.entry.id in busyModuleIds
+                val busyOperation = busyModuleOperations[item.entry.id]
                 StoreModuleCard(
                     item = item,
-                    isBusy = isBusy,
+                    busyOperation = busyOperation,
                     isRootfsReady = isRootfsReady,
                     rootModeEnabled = rootModeEnabled,
                     installProgressFlow = installProgressFlow,
@@ -257,7 +258,7 @@ private fun AlpineSetupCard(
 @Composable
 private fun StoreModuleCard(
     item: StoreModuleItem,
-    isBusy: Boolean,
+    busyOperation: ModuleBusyOperation?,
     isRootfsReady: Boolean,
     rootModeEnabled: Boolean,
     installProgressFlow: StateFlow<Map<String, ModuleInstallProgress>>,
@@ -265,6 +266,7 @@ private fun StoreModuleCard(
     onUninstall: () -> Unit,
     onOpen: () -> Unit,
 ) {
+    val isBusy = busyOperation != null
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -345,10 +347,10 @@ private fun StoreModuleCard(
                 }
             }
 
-            if (isBusy) {
+            if (busyOperation != null) {
                 BusyModuleProgressSlot(
                     moduleId = item.entry.id,
-                    isUninstalling = item.isInstalled,
+                    busyOperation = busyOperation,
                     installProgressFlow = installProgressFlow,
                 )
             }
