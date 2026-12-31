@@ -1,5 +1,18 @@
 package com.aucorp.pocketsec.domain
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Explicit in-flight package lifecycle operation for a module so UI never infers
+ * installing vs uninstalling state from `isInstalled` during completion transitions.
+ */
+enum class ModuleBusyOperation {
+    INSTALLING,
+    UNINSTALLING,
+}
+
 /**
  * Coarse lifecycle phases emitted during module installation so the UI can display
  * real, truthful progress without ever fabricating percentages.
@@ -177,6 +190,64 @@ object ApkInstallProgressParser {
                 fraction = null,
             )
             else -> null
+        }
+    }
+}
+
+/**
+ * Thread-safe, pure-JVM coordinator for per-module busy operations ([ModuleBusyOperation]) and
+ * in-flight install progress ([ModuleInstallProgress]).
+ *
+ * Ordering guarantees:
+ * - [beginInstall] populates `PREPARING` progress BEFORE marking [ModuleBusyOperation.INSTALLING].
+ * - [finish] clears [busyModuleOperations] BEFORE removing [installProgressByModule] so UI
+ *   unmounts the busy indicator before progress disappears (zero `Preparing…` / `Removing…` flash).
+ * - [updateInstallProgress] ignores late callbacks once [finish] has cleared the installing state.
+ */
+class ModuleBusyOperationTracker {
+
+    private val lock = Any()
+
+    private val _busyModuleOperations =
+        MutableStateFlow<Map<String, ModuleBusyOperation>>(emptyMap())
+    val busyModuleOperations: StateFlow<Map<String, ModuleBusyOperation>> =
+        _busyModuleOperations.asStateFlow()
+
+    private val _installProgressByModule =
+        MutableStateFlow<Map<String, ModuleInstallProgress>>(emptyMap())
+    val installProgressByModule: StateFlow<Map<String, ModuleInstallProgress>> =
+        _installProgressByModule.asStateFlow()
+
+    fun beginInstall(moduleId: String): Boolean = synchronized(lock) {
+        if (moduleId in _busyModuleOperations.value) return false
+        _installProgressByModule.value = _installProgressByModule.value +
+            (moduleId to ModuleInstallProgress(phase = ModuleInstallPhase.PREPARING))
+        _busyModuleOperations.value = _busyModuleOperations.value +
+            (moduleId to ModuleBusyOperation.INSTALLING)
+        true
+    }
+
+    fun beginUninstall(moduleId: String): Boolean = synchronized(lock) {
+        if (moduleId in _busyModuleOperations.value) return false
+        _installProgressByModule.value = _installProgressByModule.value - moduleId
+        _busyModuleOperations.value = _busyModuleOperations.value +
+            (moduleId to ModuleBusyOperation.UNINSTALLING)
+        true
+    }
+
+    fun updateInstallProgress(moduleId: String, progress: ModuleInstallProgress) {
+        synchronized(lock) {
+            if (_busyModuleOperations.value[moduleId] != ModuleBusyOperation.INSTALLING) {
+                return
+            }
+            _installProgressByModule.value = _installProgressByModule.value + (moduleId to progress)
+        }
+    }
+
+    fun finish(moduleId: String) {
+        synchronized(lock) {
+            _busyModuleOperations.value = _busyModuleOperations.value - moduleId
+            _installProgressByModule.value = _installProgressByModule.value - moduleId
         }
     }
 }

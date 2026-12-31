@@ -16,6 +16,8 @@ import com.aucorp.pocketsec.core.execution.RingBufferLogStore
 import com.aucorp.pocketsec.core.execution.StreamType
 import com.aucorp.pocketsec.domain.ApkInstallProgressParser
 import com.aucorp.pocketsec.domain.InstallProgressThrottler
+import com.aucorp.pocketsec.domain.ModuleBusyOperation
+import com.aucorp.pocketsec.domain.ModuleBusyOperationTracker
 import com.aucorp.pocketsec.domain.ModuleCategory
 import com.aucorp.pocketsec.domain.ModuleInstallPhase
 import com.aucorp.pocketsec.domain.ModuleInstallProgress
@@ -722,6 +724,87 @@ class ModuleInstallProgressTest {
         }
         assertTrue(threw)
         assertFalse(manifest.id in progressByModule.value)
+    }
+
+    @Test
+    fun busyTrackerKeepsInstallingOperationAfterInstalledFlipAndIgnoresLateCallbacks(): Unit {
+        val tracker = ModuleBusyOperationTracker()
+        val moduleId = "nuclei"
+        var simulatedInstalledIds = emptySet<String>()
+
+        assertTrue(tracker.beginInstall(moduleId))
+        assertEquals(ModuleBusyOperation.INSTALLING, tracker.busyModuleOperations.value[moduleId])
+        assertEquals(
+            ModuleInstallProgress(phase = ModuleInstallPhase.PREPARING),
+            tracker.installProgressByModule.value[moduleId],
+        )
+
+        // Concurrent duplicate beginInstall / beginUninstall calls while busy must be rejected.
+        assertFalse(tracker.beginInstall(moduleId))
+        assertFalse(tracker.beginUninstall(moduleId))
+
+        // Progress updates apply while INSTALLING.
+        val finalizing = ModuleInstallProgress(phase = ModuleInstallPhase.FINALIZING, fraction = 1.0f)
+        tracker.updateInstallProgress(moduleId, finalizing)
+        assertEquals(finalizing, tracker.installProgressByModule.value[moduleId])
+
+        // Even after installedIds flips to include moduleId (before finally runs), operation stays INSTALLING (never UNINSTALLING).
+        simulatedInstalledIds = simulatedInstalledIds + moduleId
+        assertTrue(moduleId in simulatedInstalledIds)
+        assertEquals(ModuleBusyOperation.INSTALLING, tracker.busyModuleOperations.value[moduleId])
+
+        // finish clears both maps cleanly.
+        tracker.finish(moduleId)
+        assertNull(tracker.busyModuleOperations.value[moduleId])
+        assertNull(tracker.installProgressByModule.value[moduleId])
+
+        // Late progress callbacks after finish must NOT resurrect cleared progress.
+        tracker.updateInstallProgress(
+            moduleId,
+            ModuleInstallProgress(phase = ModuleInstallPhase.DOWNLOADING, fraction = 0.5f),
+        )
+        assertNull(tracker.installProgressByModule.value[moduleId])
+
+        // Exception path in try/finally also clears both maps cleanly.
+        assertTrue(tracker.beginInstall(moduleId))
+        var caught = false
+        try {
+            tracker.updateInstallProgress(
+                moduleId,
+                ModuleInstallProgress(phase = ModuleInstallPhase.VERIFYING, fraction = 0.82f),
+            )
+            throw IllegalStateException("simulated install failure")
+        } catch (_: IllegalStateException) {
+            caught = true
+        } finally {
+            tracker.finish(moduleId)
+        }
+        assertTrue(caught)
+        assertNull(tracker.busyModuleOperations.value[moduleId])
+        assertNull(tracker.installProgressByModule.value[moduleId])
+    }
+
+    @Test
+    fun busyTrackerUninstallSetsUninstallingWithoutProgressAndClearsOnFinish(): Unit {
+        val tracker = ModuleBusyOperationTracker()
+        val moduleId = "nmap"
+
+        assertTrue(tracker.beginUninstall(moduleId))
+        assertEquals(ModuleBusyOperation.UNINSTALLING, tracker.busyModuleOperations.value[moduleId])
+        assertNull(tracker.installProgressByModule.value[moduleId])
+
+        // Duplicate begin calls while uninstalling are rejected, and install progress updates are ignored.
+        assertFalse(tracker.beginUninstall(moduleId))
+        assertFalse(tracker.beginInstall(moduleId))
+        tracker.updateInstallProgress(
+            moduleId,
+            ModuleInstallProgress(phase = ModuleInstallPhase.DOWNLOADING, fraction = 0.4f),
+        )
+        assertNull(tracker.installProgressByModule.value[moduleId])
+
+        tracker.finish(moduleId)
+        assertNull(tracker.busyModuleOperations.value[moduleId])
+        assertNull(tracker.installProgressByModule.value[moduleId])
     }
 
     private fun writeTarGz(destination: File, entries: List<Pair<String, ByteArray>>) {

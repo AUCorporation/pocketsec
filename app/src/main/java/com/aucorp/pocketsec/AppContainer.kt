@@ -34,7 +34,8 @@ import com.aucorp.pocketsec.data.packages.StorageBreakdown
 import com.aucorp.pocketsec.data.packages.StorageUsageCalculator
 import com.aucorp.pocketsec.data.settings.SettingsRepository
 import com.aucorp.pocketsec.data.settings.SharedPreferencesSettingsRepository
-import com.aucorp.pocketsec.domain.ModuleInstallPhase
+import com.aucorp.pocketsec.domain.ModuleBusyOperation
+import com.aucorp.pocketsec.domain.ModuleBusyOperationTracker
 import com.aucorp.pocketsec.domain.ModuleInstallProgress
 import com.aucorp.pocketsec.domain.NucleiTemplateCatalog
 import com.aucorp.pocketsec.domain.NucleiTemplateCategory
@@ -54,7 +55,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -102,7 +102,7 @@ class AppContainer(appContext: Context) {
     private val runtimeOperationMutex = Mutex()
     private val runtimeMaintenanceActive = AtomicBoolean(false)
     private val startupRuntimeRefreshStarted = AtomicBoolean(false)
-    private val busyLock = Any()
+    private val busyTracker = ModuleBusyOperationTracker()
     private val logsAndStorageCoordinator = SnapshotRefreshCoordinator()
 
     val rootfsDir: File = File(context.filesDir, AlpineBootstrapManager.ROOTFS_DIR_NAME)
@@ -259,13 +259,11 @@ class AppContainer(appContext: Context) {
     val nucleiTemplateCategories: StateFlow<List<NucleiTemplateCategory>> =
         _nucleiTemplateCategories.asStateFlow()
 
-    private val _busyModuleIds = MutableStateFlow<Set<String>>(emptySet())
-    val busyModuleIds: StateFlow<Set<String>> = _busyModuleIds.asStateFlow()
+    val busyModuleOperations: StateFlow<Map<String, ModuleBusyOperation>> =
+        busyTracker.busyModuleOperations
 
-    private val _installProgressByModule =
-        MutableStateFlow<Map<String, ModuleInstallProgress>>(emptyMap())
     val installProgressByModule: StateFlow<Map<String, ModuleInstallProgress>> =
-        _installProgressByModule.asStateFlow()
+        busyTracker.installProgressByModule
 
     private val _savedLogs = MutableStateFlow<List<SavedLogInfo>>(emptyList())
     val savedLogs: StateFlow<List<SavedLogInfo>> = _savedLogs.asStateFlow()
@@ -617,10 +615,7 @@ class AppContainer(appContext: Context) {
      * `/lib/apk/db/lock` contention and survive Activity recreation.
      */
     fun installModule(manifest: ToolManifest) {
-        if (!markModuleBusy(manifest.id)) return
-        _installProgressByModule.update {
-            it + (manifest.id to ModuleInstallProgress(phase = ModuleInstallPhase.PREPARING))
-        }
+        if (!busyTracker.beginInstall(manifest.id)) return
 
         appScope.launch {
             try {
@@ -628,7 +623,7 @@ class AppContainer(appContext: Context) {
                     modulePackageManager.install(
                         manifest = manifest,
                         onProgress = { progress ->
-                            _installProgressByModule.update { it + (manifest.id to progress) }
+                            busyTracker.updateInstallProgress(manifest.id, progress)
                         },
                     )
                     val installedIds = installedModulesStore.getAll().keys
@@ -655,8 +650,7 @@ class AppContainer(appContext: Context) {
                     )
                 )
             } finally {
-                _installProgressByModule.update { it - manifest.id }
-                clearModuleBusy(manifest.id)
+                busyTracker.finish(manifest.id)
             }
         }
     }
@@ -667,7 +661,7 @@ class AppContainer(appContext: Context) {
      * required by other installed modules.
      */
     fun uninstallModule(manifest: ToolManifest) {
-        if (!markModuleBusy(manifest.id)) return
+        if (!busyTracker.beginUninstall(manifest.id)) return
 
         appScope.launch {
             try {
@@ -707,7 +701,7 @@ class AppContainer(appContext: Context) {
                     )
                 )
             } finally {
-                clearModuleBusy(manifest.id)
+                busyTracker.finish(manifest.id)
             }
         }
     }
@@ -749,19 +743,6 @@ class AppContainer(appContext: Context) {
         _storageBreakdown.value = storageResult.getOrDefault(_storageBreakdown.value)
         if (logsResult.isSuccess && storageResult.isSuccess) {
             logsAndStorageCoordinator.markFreshFromExternalLoad(startGen)
-        }
-    }
-
-    private fun markModuleBusy(moduleId: String): Boolean = synchronized(busyLock) {
-        val current = _busyModuleIds.value
-        if (moduleId in current) return false
-        _busyModuleIds.value = current + moduleId
-        true
-    }
-
-    private fun clearModuleBusy(moduleId: String) {
-        synchronized(busyLock) {
-            _busyModuleIds.value = _busyModuleIds.value - moduleId
         }
     }
 
