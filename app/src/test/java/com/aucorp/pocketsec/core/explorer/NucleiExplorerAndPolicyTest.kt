@@ -6,6 +6,7 @@ import com.aucorp.pocketsec.core.execution.StreamType
 import com.aucorp.pocketsec.domain.CommandBuildException
 import com.aucorp.pocketsec.domain.ModuleCategory
 import com.aucorp.pocketsec.domain.NucleiCommandPolicy
+import com.aucorp.pocketsec.domain.NucleiRuntimeConfig
 import com.aucorp.pocketsec.domain.NucleiTemplateCatalog
 import com.aucorp.pocketsec.domain.NucleiTemplateCategory
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
@@ -404,5 +405,96 @@ class NucleiExplorerAndPolicyTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun nucleiRuntimeConfigCreatesDefaultIgnoreFileIdempotentlyAndSupportsAsync(): Unit = runTest {
+        val rootfs = tempFolder.newFolder("rootfs-nuclei-cfg")
+        val ignoreFile = File(rootfs, "${NucleiRuntimeConfig.RELATIVE_CONFIG_DIR}/${NucleiRuntimeConfig.IGNORE_FILE_NAME}")
+        assertFalse(ignoreFile.exists())
+
+        assertTrue(NucleiRuntimeConfig.ensureNucleiIgnoreFile(rootfs))
+        assertTrue(ignoreFile.isFile)
+        assertFalse(ignoreFile.canExecute())
+        assertEquals(NucleiRuntimeConfig.DEFAULT_IGNORE_YAML, ignoreFile.readText(Charsets.UTF_8))
+
+        // Custom user content must be preserved untouched across sync and async calls (idempotent).
+        val customYaml = "tags:\n  - custom-ignore\nfiles:\n  - custom.yaml\n"
+        ignoreFile.writeText(customYaml, Charsets.UTF_8)
+
+        assertTrue(NucleiRuntimeConfig.ensureNucleiIgnoreFile(rootfs))
+        assertEquals(customYaml, ignoreFile.readText(Charsets.UTF_8))
+
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        assertTrue(NucleiRuntimeConfig.ensureNucleiIgnoreFileAsync(rootfs, ioDispatcher = dispatcher))
+        assertEquals(customYaml, ignoreFile.readText(Charsets.UTF_8))
+    }
+
+    @Test
+    fun nucleiRuntimeConfigRejectsIntermediateAndLeafSymlinkEscapes(): Unit {
+        val outsideDir = tempFolder.newFolder("outside-nuclei-cfg")
+
+        // Case 1: root/.config is a symlink escaping rootfs.
+        val rootfsConfigLink = tempFolder.newFolder("rootfs-config-symlink")
+        val rootDir1 = File(rootfsConfigLink, "root").apply { mkdirs() }
+        Files.createSymbolicLink(File(rootDir1, ".config").toPath(), outsideDir.toPath())
+        assertFalse(NucleiRuntimeConfig.ensureNucleiIgnoreFile(rootfsConfigLink))
+        assertFalse(File(outsideDir, "nuclei").exists())
+
+        // Case 2: root/.config/nuclei is a symlink escaping rootfs.
+        val rootfsNucleiLink = tempFolder.newFolder("rootfs-nuclei-symlink")
+        val configDir2 = File(rootfsNucleiLink, "root/.config").apply { mkdirs() }
+        Files.createSymbolicLink(File(configDir2, "nuclei").toPath(), outsideDir.toPath())
+        assertFalse(NucleiRuntimeConfig.ensureNucleiIgnoreFile(rootfsNucleiLink))
+        assertFalse(File(outsideDir, NucleiRuntimeConfig.IGNORE_FILE_NAME).exists())
+
+        // Case 3: .nuclei-ignore is a symlink pointing to an existing outside file.
+        val outsideExisting = File(outsideDir, "existing.txt").apply { writeText("DO_NOT_TOUCH", Charsets.UTF_8) }
+        val rootfsExistingLeafLink = tempFolder.newFolder("rootfs-leaf-existing-symlink")
+        val nucleiDir3 = File(rootfsExistingLeafLink, NucleiRuntimeConfig.RELATIVE_CONFIG_DIR).apply { mkdirs() }
+        Files.createSymbolicLink(File(nucleiDir3, NucleiRuntimeConfig.IGNORE_FILE_NAME).toPath(), outsideExisting.toPath())
+        assertFalse(NucleiRuntimeConfig.ensureNucleiIgnoreFile(rootfsExistingLeafLink))
+        assertEquals("DO_NOT_TOUCH", outsideExisting.readText(Charsets.UTF_8))
+
+        // Case 4: .nuclei-ignore is a dangling symlink pointing outside rootfs.
+        val outsideDangling = File(outsideDir, "dangling-target.yaml")
+        assertFalse(outsideDangling.exists())
+        val rootfsDanglingLink = tempFolder.newFolder("rootfs-leaf-dangling-symlink")
+        val nucleiDir4 = File(rootfsDanglingLink, NucleiRuntimeConfig.RELATIVE_CONFIG_DIR).apply { mkdirs() }
+        Files.createSymbolicLink(File(nucleiDir4, NucleiRuntimeConfig.IGNORE_FILE_NAME).toPath(), outsideDangling.toPath())
+        assertFalse(NucleiRuntimeConfig.ensureNucleiIgnoreFile(rootfsDanglingLink))
+        assertFalse(outsideDangling.exists())
+    }
+
+    @Test
+    fun nucleiRuntimeConfigCleanupRemovesIgnoreAndEmptyNucleiDirWhilePreservingConfigSiblings(): Unit {
+        val rootfs = tempFolder.newFolder("rootfs-nuclei-cleanup")
+        assertTrue(NucleiRuntimeConfig.ensureNucleiIgnoreFile(rootfs))
+
+        val siblingFile = File(rootfs, "root/.config/other/settings.ini").apply {
+            parentFile?.mkdirs()
+            writeText("theme=dark\n", Charsets.UTF_8)
+        }
+        val nucleiDir = File(rootfs, NucleiRuntimeConfig.RELATIVE_CONFIG_DIR)
+        val ignoreFile = File(nucleiDir, NucleiRuntimeConfig.IGNORE_FILE_NAME)
+        assertTrue(ignoreFile.isFile)
+
+        NucleiRuntimeConfig.cleanupNucleiIgnoreFile(rootfs)
+
+        assertFalse(ignoreFile.exists())
+        assertFalse(nucleiDir.exists())
+        assertTrue(File(rootfs, "root/.config").isDirectory)
+        assertTrue(siblingFile.isFile)
+        assertEquals("theme=dark\n", siblingFile.readText(Charsets.UTF_8))
+
+        // Non-empty nuclei dir (with another user file) keeps sibling intact while removing .nuclei-ignore.
+        assertTrue(NucleiRuntimeConfig.ensureNucleiIgnoreFile(rootfs))
+        val userConfig = File(nucleiDir, "config.yaml").apply { writeText("silent: true\n", Charsets.UTF_8) }
+        NucleiRuntimeConfig.cleanupNucleiIgnoreFile(rootfs)
+
+        assertFalse(ignoreFile.exists())
+        assertTrue(nucleiDir.isDirectory)
+        assertTrue(userConfig.isFile)
+        assertEquals("silent: true\n", userConfig.readText(Charsets.UTF_8))
     }
 }

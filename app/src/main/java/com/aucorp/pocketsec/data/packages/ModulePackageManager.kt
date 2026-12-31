@@ -15,6 +15,7 @@ import com.aucorp.pocketsec.domain.ApkInstallProgressParser
 import com.aucorp.pocketsec.domain.InstallProgressThrottler
 import com.aucorp.pocketsec.domain.ModuleInstallPhase
 import com.aucorp.pocketsec.domain.ModuleInstallProgress
+import com.aucorp.pocketsec.domain.NucleiRuntimeConfig
 import com.aucorp.pocketsec.domain.model.ArchiveFormat
 import com.aucorp.pocketsec.domain.model.ArtifactSpec
 import com.aucorp.pocketsec.domain.model.InstallSource
@@ -704,6 +705,10 @@ class ModulePackageManager(
                 }
             }
 
+            if (manifest.id == "nuclei") {
+                NucleiRuntimeConfig.ensureNucleiIgnoreFile(rootfsDir)
+            }
+
             return installed
         } finally {
             AlpineBootstrapManager.deletePathSafely(workDir)
@@ -765,6 +770,9 @@ class ModulePackageManager(
             deleteDirectories = false,
             protectedRelativePaths = protectedRelativePaths,
         )
+        if (manifest.id == "nuclei") {
+            NucleiRuntimeConfig.cleanupNucleiIgnoreFile(rootfsDir)
+        }
     }
 
     private suspend fun installPythonDataset(
