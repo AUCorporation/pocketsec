@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -36,7 +35,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -142,6 +140,7 @@ import com.aucorp.pocketsec.domain.CommandBuildException
 import com.aucorp.pocketsec.domain.InteractiveExecutionPolicy
 import com.aucorp.pocketsec.domain.ModuleInstallProgress
 import com.aucorp.pocketsec.domain.NucleiCommandPolicy
+import com.aucorp.pocketsec.domain.NucleiRuntimeConfig
 import com.aucorp.pocketsec.domain.NucleiTemplateCategory
 import com.aucorp.pocketsec.domain.RedisClientPolicy
 import com.aucorp.pocketsec.domain.SafeCommandBuilder
@@ -898,6 +897,10 @@ fun ToolDetailScreen(
             outputLines = emptyList()
             if (enableNmapSidecar) {
                 nmapSummary = null
+            }
+
+            if (manifest.explorerMode == ExplorerMode.NUCLEI_JSONL) {
+                NucleiRuntimeConfig.ensureNucleiIgnoreFileAsync(rootfsDir)
             }
 
             val sidecar = if (enableNmapSidecar) {
@@ -2693,59 +2696,6 @@ fun ToolDetailScreen(
                                     onTargetShareChange = { smbShareName = it },
                                     passwordLabel = passwordLabel,
                                 )
-                            }
-                        }
-
-                        if (isNucleiJsonlExplorer && manifest.presets.isNotEmpty()) {
-                            item(key = "nuclei_quick_presets", contentType = "quick_presets") {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.form_quick_presets_label),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    LazyRow(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        items(
-                                            items = manifest.presets,
-                                            key = { it.id },
-                                            contentType = { "preset_chip" },
-                                        ) { preset ->
-                                            val presetTemplate = preset.values["template_path"]?.content?.trim()
-                                            val currentTemplate = (formState.values["template_path"] as? String)?.trim()
-                                            FilterChip(
-                                                selected = !presetTemplate.isNullOrEmpty() &&
-                                                    currentTemplate == presetTemplate,
-                                                onClick = {
-                                                    val result = reducer.onApplyPreset(formState, preset)
-                                                    formState = result.state
-                                                    val firstRootEffect = result.effects
-                                                        .filterIsInstance<FormEffect.ShowRootRequiredSnackbar>()
-                                                        .firstOrNull()
-                                                    if (firstRootEffect != null) {
-                                                        onLockedRootRowClick(firstRootEffect.parameterLabel)
-                                                    } else {
-                                                        scope.launch {
-                                                            snackbarHostState.showSnackbar(
-                                                                resources.getString(
-                                                                    R.string.guide_preset_applied,
-                                                                    preset.title,
-                                                                )
-                                                            )
-                                                        }
-                                                    }
-                                                },
-                                                label = { Text(text = preset.title) },
-                                            )
-                                        }
-                                    }
-                                }
                             }
                         }
 
