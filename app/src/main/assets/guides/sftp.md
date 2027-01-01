@@ -33,8 +33,8 @@ sftp -P 22 -v 10.10.10.10
 
 ## Interactive Terminal & Visual Explorer
 
-- **Batch Mode vs Interactive Password Mode:** PocketSec's **Explorer Mode** uses non-interactive SFTP batch commands (key-based authentication recommended) so password prompts cannot hang background listings. When you need to type a password or answer a first-connect host key prompt, switch to **Interactive Terminal Mode**.
-- **Explorer Mode:** Browse remote directories visually and download files with a bounded **Save to Device…** action via Android SAF. **Save Log** always exports the full raw output.
+- **Batch Mode vs Interactive Password Mode:** In Standard **File Explorer** and bounded **25 MiB SAF downloads**, you can authenticate with either an SSH private key (`-i`) or an optional memory-only password entered in the **Session Credentials** card. That password is staged via a confined, temporary owner-only (`0600`) sidecar file and an `SSH_ASKPASS_REQUIRE=force` helper—never placed in `argv`, Live Command Preview, or saved logs—and is deleted immediately after execution. For 2FA, `keyboard-interactive` authentication, or manual first-connect host-key verification, enable **Interactive Terminal Mode**.
+- **Explorer Mode:** Browse remote directories visually and download files with a bounded **Save to Device…** action (up to 25 MiB) via Android SAF. **Save Log** always exports the full raw output.
 - **Interactive Terminal Mode:** Opens a live `sftp>` PTY session (`ls -la`, `pwd`, `cd <dir>`, `get <file>`, `lpwd`, `exit`).
 
 **Quick Commands:** Use the collapsible **`Quick`** button in the interactive terminal toolbar to run directory commands immediately or pre-fill templates like `cd ` and `get ` (disabled during hidden password prompts).
