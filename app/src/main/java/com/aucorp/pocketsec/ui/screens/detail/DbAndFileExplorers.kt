@@ -77,7 +77,7 @@ private fun ExplorerPausedForInteractiveSessionCard(
                     enabled = canOpenTerminal,
                     onClick = onOpenTerminal,
                 ) {
-                    Text(text = stringResource(R.string.interactive_open_terminal_button))
+                    Text(text = stringResource(R.string.action_open_terminal))
                 }
                 OutlinedButton(onClick = onViewRawOutput) {
                     Text(text = stringResource(R.string.explorer_view_raw_output))
