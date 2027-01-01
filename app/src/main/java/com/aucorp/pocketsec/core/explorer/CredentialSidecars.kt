@@ -443,7 +443,7 @@ class SftpAskpassSidecar private constructor(
             "#!/bin/sh\n" +
                 "prompt=\$(printf '%s' \"\$1\" | tr '[:upper:]' '[:lower:]')\n" +
                 "case \"\$prompt\" in\n" +
-                "  *yes/no*|*authenticity*|*fingerprint*|*\"continue connecting\"*)\n" +
+                "  *yes/no*|*authenticity*|*fingerprint*|*\"continue connecting\"*|*one-time*|*\"one time\"*|*otp*|*2fa*|*totp*|*\"verification code\"*)\n" +
                 "    exit 1\n" +
                 "    ;;\n" +
                 "  *password*|*passphrase*)\n" +
@@ -453,6 +453,9 @@ class SftpAskpassSidecar private constructor(
                 "    ;;\n" +
                 "esac\n" +
                 "case \"\${POCKETSEC_SFTP_PASS_FILE:-}\" in\n" +
+                "  *..*)\n" +
+                "    exit 1\n" +
+                "    ;;\n" +
                 "  */pocketsec-sftp-pass-*)\n" +
                 "    ;;\n" +
                 "  *)\n" +

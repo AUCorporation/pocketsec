@@ -22,7 +22,7 @@ object InteractivePasswordPromptDetector {
         Regex("""^(?:enter\s+)?(?:one[- ]time\s+password|otp|2fa\s+code|totp\s+code):$""", RegexOption.IGNORE_CASE),
         Regex("""^(?:enter\s+)?pin(?:\s+code)?(?:\s+for\s+.{1,120})?:$""", RegexOption.IGNORE_CASE),
         Regex(
-            """^(?:(?:current|old|new|retype\s+new|confirm\s+new|confirm|re-?enter|root|sudo|ssh|login|account|database|db|smb|sftp)\s+)+password(?:\s+for\s+.{1,120})?:$""",
+            """^(?:(?:current|old|new|retype|confirm|re-?enter|root|sudo|ssh|login|account|database|db|smb|sftp)\s+){1,4}password(?:\s+for\s+.{1,120})?:$""",
             RegexOption.IGNORE_CASE,
         ),
     )

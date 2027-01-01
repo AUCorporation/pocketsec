@@ -73,4 +73,18 @@ class InteractivePasswordPromptDetectorTest {
             )
         }
     }
+
+    @Test
+    fun prefixAdjectiveRegexHandlesConfirmRetypeAndAdversarialRepetitionWithoutBacktracking(): Unit {
+        assertTrue(InteractivePasswordPromptDetector.isPasswordPromptLine("Retype new password:"))
+        assertTrue(InteractivePasswordPromptDetector.isPasswordPromptLine("Confirm new password: "))
+
+        val adversarial = "confirm new ".repeat(21) + "x:"
+        val startNs = System.nanoTime()
+        val matched = InteractivePasswordPromptDetector.isPasswordPromptLine(adversarial)
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+
+        assertFalse("Adversarial repeated prefix must not match", matched)
+        assertTrue("Expected sub-second evaluation (took ${elapsedMs}ms)", elapsedMs < 500L)
+    }
 }

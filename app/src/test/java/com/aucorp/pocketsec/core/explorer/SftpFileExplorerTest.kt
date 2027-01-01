@@ -382,12 +382,16 @@ class SftpFileExplorerTest {
             sidecar2.cleanup()
         }
 
-        // 3. Host-key confirmation and OTP/unknown prompts MUST exit non-zero with empty stdout.
+        // 3. Host-key confirmation and MFA/OTP/unknown prompts MUST exit non-zero with empty stdout.
         for (refusedPrompt in listOf(
             "Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
             "The authenticity of host '10.10.10.10 (10.10.10.10)' can't be established.",
             "ED25519 key fingerprint is SHA256:abcdef123456.",
             "Verification code: ",
+            "One-time password: ",
+            "Enter one-time password (OTP): ",
+            "2FA password: ",
+            "TOTP password: ",
         )) {
             val sidecar = SftpAskpassSidecar.create(rootfs, trickyPassword)
             try {
@@ -397,6 +401,21 @@ class SftpFileExplorerTest {
             } finally {
                 sidecar.cleanup()
             }
+        }
+
+        // 4. Traversal ('..') in POCKETSEC_SFTP_PASS_FILE must be rejected even if suffix matches.
+        val sidecarTraversal = SftpAskpassSidecar.create(rootfs, trickyPassword)
+        try {
+            val traversalPath = "${sidecarTraversal.hostFile.parentFile.absolutePath}/../tmp/${sidecarTraversal.hostFile.name}"
+            val pb = ProcessBuilder(sidecarTraversal.helperHostFile.absolutePath, "Password: ")
+            pb.environment()[SftpAskpassSidecar.ENV_SFTP_PASS_FILE] = traversalPath
+            val proc = pb.start()
+            val stdout = proc.inputStream.readBytes().toString(Charsets.UTF_8)
+            val exitCode = proc.waitFor()
+            assertTrue("Traversal POCKETSEC_SFTP_PASS_FILE must exit non-zero", exitCode != 0)
+            assertEquals("Traversal POCKETSEC_SFTP_PASS_FILE must never leak password", "", stdout)
+        } finally {
+            sidecarTraversal.cleanup()
         }
     }
 
