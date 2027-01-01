@@ -9,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.file.Files
@@ -113,9 +114,12 @@ class SmbClientExplorerTest {
             "!id",
             "foo; !id",
             "a\"b",
+            "a'b",
             "a\\b",
             "a`id`",
             "a\$HOME",
+            "*.txt",
+            "file?.bin",
             "a/b",
             "a\nb",
             "a\rb",
@@ -123,6 +127,7 @@ class SmbClientExplorerTest {
             "x".repeat(256),
         )
 
+        val validUploadPath = "/tmp/pocketsec-upload-1234abcd.tmp"
         for (bad in maliciousNames) {
             assertFalse("Expected '$bad' to fail SmbPathValidator", SmbPathValidator.isSafePathSegment(bad))
             assertThrows(IllegalArgumentException::class.java) {
@@ -146,6 +151,71 @@ class SmbClientExplorerTest {
                     share = "public",
                     fileName = bad,
                     guestTempDestPath = "/tmp/pocketsec-smb-dl-1234abcd.tmp",
+                    noPass = true,
+                )
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                SmbClientActionBuilder.buildUploadCommand(
+                    host = "10.10.10.10",
+                    share = bad,
+                    stagedGuestPath = validUploadPath,
+                    remoteFileName = "ok.txt",
+                    noPass = true,
+                )
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                SmbClientActionBuilder.buildUploadCommand(
+                    host = "10.10.10.10",
+                    share = "public",
+                    pathSegments = listOf(bad),
+                    stagedGuestPath = validUploadPath,
+                    remoteFileName = "ok.txt",
+                    noPass = true,
+                )
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                SmbClientActionBuilder.buildUploadCommand(
+                    host = "10.10.10.10",
+                    share = "public",
+                    stagedGuestPath = validUploadPath,
+                    remoteFileName = bad,
+                    noPass = true,
+                )
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                SmbClientActionBuilder.buildDeleteCommand(
+                    host = "10.10.10.10",
+                    share = bad,
+                    entryName = "ok.txt",
+                    isDirectory = false,
+                    noPass = true,
+                )
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                SmbClientActionBuilder.buildDeleteCommand(
+                    host = "10.10.10.10",
+                    share = "public",
+                    pathSegments = listOf(bad),
+                    entryName = "ok.txt",
+                    isDirectory = false,
+                    noPass = true,
+                )
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                SmbClientActionBuilder.buildDeleteCommand(
+                    host = "10.10.10.10",
+                    share = "public",
+                    entryName = bad,
+                    isDirectory = false,
+                    noPass = true,
+                )
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                SmbClientActionBuilder.buildDeleteCommand(
+                    host = "10.10.10.10",
+                    share = "public",
+                    entryName = bad,
+                    isDirectory = true,
                     noPass = true,
                 )
             }
@@ -229,5 +299,164 @@ class SmbClientExplorerTest {
             download.cleanup()
         }
         assertFalse("Download temp sidecar must be deleted on cleanup()", download.hostFile.exists())
+    }
+
+    @Test
+    fun uploadAndDeleteCommandsBuildSafeArgvRedactAuthSidecarAndEnforceNonRecursiveDelete(): Unit {
+        val rootfs = tempFolder.newFolder("rootfs-smb-upload-delete")
+        val auth = SmbAuthFileSidecar.create(rootfs, username = "alice", password = "S3cret!Pass", domain = "LAB")
+        val staged = RemoteUploadSidecar.stageFromStream(
+            rootfsDir = rootfs,
+            inputStream = ByteArrayInputStream("smb-upload-body".toByteArray(Charsets.UTF_8)),
+        )
+
+        try {
+            // Upload at share root with -N (guest/anonymous).
+            val uploadRootNoPass = SmbClientActionBuilder.buildUploadCommand(
+                host = "10.10.10.10",
+                share = "public",
+                stagedGuestPath = staged.guestFilePath,
+                remoteFileName = "notes 2026.txt",
+                noPass = true,
+            )
+            assertEquals(
+                listOf(
+                    "smbclient",
+                    "//10.10.10.10/public",
+                    "-N",
+                    "-c",
+                    "put \"${staged.guestFilePath}\" \"notes 2026.txt\"",
+                ),
+                uploadRootNoPass,
+            )
+
+            // Upload into subdir with -A auth sidecar and port, verifying display redaction.
+            val uploadSubdirAuth = SmbClientActionBuilder.buildUploadCommand(
+                host = "10.10.10.10",
+                share = "backups",
+                pathSegments = listOf("2026", "lab reports"),
+                stagedGuestPath = staged.guestFilePath,
+                remoteFileName = "audit.pdf",
+                port = 445,
+                authSidecar = auth,
+            )
+            assertEquals(
+                listOf(
+                    "smbclient",
+                    "//10.10.10.10/backups",
+                    "-p",
+                    "445",
+                    "-A",
+                    auth.guestFilePath,
+                    "-c",
+                    "cd \"2026/lab reports\"; put \"${staged.guestFilePath}\" \"audit.pdf\"",
+                ),
+                uploadSubdirAuth,
+            )
+            assertFalse(uploadSubdirAuth.any { it.contains("S3cret!Pass") })
+            val redactedPreview = SmbClientActionBuilder.formatDisplayCommand(uploadSubdirAuth, authSidecar = auth)
+            assertTrue(redactedPreview.contains(SmbAuthFileSidecar.REDACTED_AUTH_PATH))
+            assertFalse(redactedPreview.contains(auth.guestFilePath))
+
+            // Invalid staged upload guest paths are strictly rejected.
+            for (badStagedPath in listOf(
+                "/etc/passwd",
+                "/tmp/pocketsec-smb-dl-1234abcd.tmp",
+                "/tmp/pocketsec-upload-../escape.tmp",
+                "",
+            )) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    SmbClientActionBuilder.buildUploadCommand(
+                        host = "10.10.10.10",
+                        share = "public",
+                        stagedGuestPath = badStagedPath,
+                        remoteFileName = "audit.pdf",
+                        noPass = true,
+                    )
+                }
+            }
+
+            // Delete file -> del (share root & subdir).
+            val delRootFile = SmbClientActionBuilder.buildDeleteCommand(
+                host = "10.10.10.10",
+                share = "public",
+                entryName = "flag.txt",
+                isDirectory = false,
+                noPass = true,
+            )
+            assertEquals(
+                listOf("smbclient", "//10.10.10.10/public", "-N", "-c", "del \"flag.txt\""),
+                delRootFile,
+            )
+
+            val delSubdirFile = SmbClientActionBuilder.buildDeleteCommand(
+                host = "10.10.10.10",
+                share = "backups",
+                pathSegments = listOf("2026", "lab reports"),
+                entryName = "old report.txt",
+                isDirectory = false,
+                port = 445,
+                authSidecar = auth,
+            )
+            assertEquals(
+                listOf(
+                    "smbclient",
+                    "//10.10.10.10/backups",
+                    "-p",
+                    "445",
+                    "-A",
+                    auth.guestFilePath,
+                    "-c",
+                    "cd \"2026/lab reports\"; del \"old report.txt\"",
+                ),
+                delSubdirFile,
+            )
+
+            // Delete directory -> non-recursive rmdir (share root & subdir).
+            val rmdirRoot = SmbClientActionBuilder.buildDeleteCommand(
+                host = "10.10.10.10",
+                share = "public",
+                entryName = "empty_dir",
+                isDirectory = true,
+                noPass = true,
+            )
+            assertEquals(
+                listOf("smbclient", "//10.10.10.10/public", "-N", "-c", "rmdir \"empty_dir\""),
+                rmdirRoot,
+            )
+
+            val rmdirSubdir = SmbClientActionBuilder.buildDeleteCommand(
+                host = "10.10.10.10",
+                share = "backups",
+                pathSegments = listOf("2026"),
+                entryName = "temp dir",
+                isDirectory = true,
+                authSidecar = auth,
+            )
+            assertEquals(
+                listOf(
+                    "smbclient",
+                    "//10.10.10.10/backups",
+                    "-A",
+                    auth.guestFilePath,
+                    "-c",
+                    "cd \"2026\"; rmdir \"temp dir\"",
+                ),
+                rmdirSubdir,
+            )
+
+            // isSafeDeletableEntry checks.
+            assertTrue(SmbPathValidator.isSafeDeletableEntry(RemoteFileEntry("flag.txt", isDirectory = false, sizeBytes = 42)))
+            assertTrue(SmbPathValidator.isSafeDeletableEntry(RemoteFileEntry("empty_dir", isDirectory = true, sizeBytes = 0)))
+            assertFalse(SmbPathValidator.isSafeDeletableEntry(RemoteFileEntry(".", isDirectory = true, sizeBytes = 0)))
+            assertFalse(SmbPathValidator.isSafeDeletableEntry(RemoteFileEntry("..", isDirectory = true, sizeBytes = 0)))
+            assertFalse(SmbPathValidator.isSafeDeletableEntry(RemoteFileEntry("bad'name", isDirectory = false, sizeBytes = 10)))
+            assertFalse(SmbPathValidator.isSafeDeletableEntry(RemoteFileEntry("glob*.txt", isDirectory = false, sizeBytes = 10)))
+        } finally {
+            auth.cleanup()
+            staged.cleanup()
+        }
+        assertFalse(auth.hostFile.exists())
+        assertFalse(staged.hostFile.exists())
     }
 }

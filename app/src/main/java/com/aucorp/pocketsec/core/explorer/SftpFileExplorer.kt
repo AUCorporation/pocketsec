@@ -23,9 +23,9 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * Strict validator preventing OpenSSH `sftp -b` batch command injection (including `!` local
- * shell escape, `;`, `"`, `'`, `\`, `` ` ``, `$`, `*`, `?`, `/`, `..`, leading `-`, and control
- * characters).
+ * Strict validator preventing OpenSSH `sftp -b` batch command injection and `remote_glob()`
+ * expansion (including `!` local shell escape, `;`, `"`, `'`, `\`, `` ` ``, `$`, `*`, `?`,
+ * `[`, `]`, `/`, `..`, leading `-`, and control characters).
  */
 object SftpPathValidator {
 
@@ -41,6 +41,8 @@ object SftpPathValidator {
         '$',
         '*',
         '?',
+        '[',
+        ']',
         '/',
         '\r',
         '\n',
@@ -61,6 +63,9 @@ object SftpPathValidator {
     }
 
     fun isSafePathSegment(segment: String): Boolean = unsafeReasonForSegment(segment) == null
+
+    fun isSafeDeletableEntry(entry: RemoteFileEntry): Boolean =
+        entry.name != "." && entry.name != ".." && isSafePathSegment(entry.name)
 
     fun validatePathSegment(segment: String): String {
         val reason = unsafeReasonForSegment(segment)
@@ -204,6 +209,55 @@ object SftpActionBuilder {
     ): String = buildDownloadBatchLines(currentPath, fileName, guestDestPath)
         .joinToString(separator = "\n", postfix = "\n")
 
+    fun buildUploadBatchLines(
+        currentPath: List<String> = emptyList(),
+        stagedGuestPath: String,
+        remoteFileName: String,
+    ): List<String> {
+        require(RemoteUploadSidecar.isValidGuestUploadPath(stagedGuestPath)) {
+            "Upload source path must be a confined /tmp/pocketsec-upload-<uuid>.tmp path."
+        }
+        val safeFile = SftpPathValidator.validatePathSegment(remoteFileName)
+        val remotePath = if (currentPath.isEmpty()) {
+            safeFile
+        } else {
+            "${SftpPathValidator.buildSafeRemotePath(currentPath)}/$safeFile"
+        }
+        return listOf("put \"$stagedGuestPath\" \"$remotePath\"")
+    }
+
+    fun buildUploadBatch(
+        currentPath: List<String> = emptyList(),
+        stagedGuestPath: String,
+        remoteFileName: String,
+    ): String = buildUploadBatchLines(currentPath, stagedGuestPath, remoteFileName)
+        .joinToString(separator = "\n", postfix = "\n")
+
+    fun buildDeleteBatchLines(
+        currentPath: List<String> = emptyList(),
+        entryName: String,
+        isDirectory: Boolean,
+    ): List<String> {
+        val safeEntry = SftpPathValidator.validatePathSegment(entryName)
+        val remotePath = if (currentPath.isEmpty()) {
+            safeEntry
+        } else {
+            "${SftpPathValidator.buildSafeRemotePath(currentPath)}/$safeEntry"
+        }
+        require(remotePath.isNotBlank() && remotePath != "/" && remotePath != "." && remotePath != "..") {
+            "Refusing to delete unsafe remote SFTP path."
+        }
+        val op = if (isDirectory) "rmdir" else "rm"
+        return listOf("$op \"$remotePath\"")
+    }
+
+    fun buildDeleteBatch(
+        currentPath: List<String> = emptyList(),
+        entryName: String,
+        isDirectory: Boolean,
+    ): String = buildDeleteBatchLines(currentPath, entryName, isDirectory)
+        .joinToString(separator = "\n", postfix = "\n")
+
     fun buildListDirectoryCommand(
         manifest: ToolManifest,
         baseValues: Map<String, Any?>,
@@ -219,6 +273,34 @@ object SftpActionBuilder {
     )
 
     fun buildDownloadCommand(
+        manifest: ToolManifest,
+        baseValues: Map<String, Any?>,
+        batchSidecar: SftpBatchFileSidecar,
+        isInstalled: (String) -> Boolean = { true },
+        useAskpass: Boolean = false,
+    ): List<String> = buildBatchCommand(
+        manifest = manifest,
+        baseValues = baseValues,
+        batchSidecar = batchSidecar,
+        isInstalled = isInstalled,
+        useAskpass = useAskpass,
+    )
+
+    fun buildUploadCommand(
+        manifest: ToolManifest,
+        baseValues: Map<String, Any?>,
+        batchSidecar: SftpBatchFileSidecar,
+        isInstalled: (String) -> Boolean = { true },
+        useAskpass: Boolean = false,
+    ): List<String> = buildBatchCommand(
+        manifest = manifest,
+        baseValues = baseValues,
+        batchSidecar = batchSidecar,
+        isInstalled = isInstalled,
+        useAskpass = useAskpass,
+    )
+
+    fun buildDeleteCommand(
         manifest: ToolManifest,
         baseValues: Map<String, Any?>,
         batchSidecar: SftpBatchFileSidecar,
@@ -450,6 +532,7 @@ object SftpListParser {
                     modified = modified,
                     isSafeName = unsafeReason == null,
                     unsafeReason = unsafeReason,
+                    isSymlink = isSymlink,
                 )
             )
         }

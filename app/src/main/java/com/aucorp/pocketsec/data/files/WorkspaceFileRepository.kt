@@ -2,14 +2,21 @@ package com.aucorp.pocketsec.data.files
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
+import com.aucorp.pocketsec.core.explorer.RemoteFileExplorerCaps
+import com.aucorp.pocketsec.core.explorer.RemoteUploadNameResolver
+import com.aucorp.pocketsec.core.explorer.RemoteUploadSidecar
+import com.aucorp.pocketsec.core.explorer.RemoteUploadTooLargeException
 import com.aucorp.pocketsec.core.files.ImportedFileResult
 import com.aucorp.pocketsec.core.files.SafeFileImporter
 import com.aucorp.pocketsec.domain.model.FilePickerMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -48,6 +55,15 @@ data class WordlistPackGroup(
     val packId: String,
     val packName: String,
     val wordlists: List<ManagedWordlist>,
+)
+
+/**
+ * Result of staging a user-selected SAF document into a confined `0600` upload sidecar alongside
+ * its validated remote target filename.
+ */
+data class StagedRemoteUpload(
+    val sidecar: RemoteUploadSidecar,
+    val remoteFileName: String,
 )
 
 /**
@@ -139,6 +155,108 @@ class WorkspaceFileRepository(
             onStorageChanged?.invoke()
             result
         }
+    }
+
+    /**
+     * Stages an Android SAF document [uri] into a confined `0600` temporary upload sidecar under
+     * `<rootfs>/tmp/pocketsec-upload-<uuid>.tmp` enforcing [maxBytes] (25 MiB default) without
+     * holding [ioMutex] across subsequent network operations.
+     */
+    suspend fun stageRemoteUploadFromUri(
+        context: Context,
+        uri: Uri,
+        validateRemoteFileName: (String) -> String,
+        maxBytes: Long = RemoteFileExplorerCaps.MAX_UPLOAD_BYTES,
+        onStaged: ((StagedRemoteUpload) -> Unit)? = null,
+    ): StagedRemoteUpload = withContext(ioDispatcher) {
+        val ctx = coroutineContext
+        if (!ctx.isActive) {
+            throw CancellationException("Upload staging cancelled.")
+        }
+
+        val resolver = context.contentResolver
+        var displayName: String? = null
+        var reportedSizeBytes: Long? = null
+
+        runCatching {
+            resolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                        displayName = cursor.getString(nameIdx)
+                    }
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                        val size = cursor.getLong(sizeIdx)
+                        if (size >= 0L) {
+                            reportedSizeBytes = size
+                        }
+                    }
+                }
+            }
+        }
+
+        val remoteFileName = RemoteUploadNameResolver.extractAndValidateBaseName(
+            rawDisplayName = displayName,
+            fallbackUriSegment = uri.lastPathSegment,
+            validateSegment = validateRemoteFileName,
+        )
+
+        val sizeSnapshot = reportedSizeBytes
+        if (sizeSnapshot != null && sizeSnapshot > maxBytes) {
+            val mib = maxBytes / (1024L * 1024L)
+            val msg = if (mib > 0L && maxBytes % (1024L * 1024L) == 0L) {
+                "Selected file exceeds maximum upload limit ($mib MiB)."
+            } else {
+                "Selected file exceeds maximum upload limit ($maxBytes bytes)."
+            }
+            throw RemoteUploadTooLargeException(maxBytes = maxBytes, message = msg)
+        }
+
+        if (!ctx.isActive) {
+            throw CancellationException("Upload staging cancelled.")
+        }
+
+        val inputStream = try {
+            resolver.openInputStream(uri)
+        } catch (e: SecurityException) {
+            throw IOException("Permission denied while opening selected document.", e)
+        } catch (e: IOException) {
+            throw e
+        } ?: throw IOException("Unable to open selected document for upload.")
+
+        val sidecar = inputStream.use { stream ->
+            RemoteUploadSidecar.stageFromStream(
+                rootfsDir = rootfsDir,
+                inputStream = stream,
+                reportedSizeBytes = sizeSnapshot,
+                maxBytes = maxBytes,
+                isCancelled = { !ctx.isActive },
+            )
+        }
+
+        if (!ctx.isActive) {
+            sidecar.cleanup()
+            throw CancellationException("Upload staging cancelled.")
+        }
+
+        val result = StagedRemoteUpload(
+            sidecar = sidecar,
+            remoteFileName = remoteFileName,
+        )
+        try {
+            onStaged?.invoke(result)
+        } catch (t: Throwable) {
+            sidecar.cleanup()
+            throw t
+        }
+        result
     }
 
     /**

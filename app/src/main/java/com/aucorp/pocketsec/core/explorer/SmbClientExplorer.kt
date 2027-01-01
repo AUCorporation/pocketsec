@@ -28,9 +28,12 @@ object SmbPathValidator {
         '!',
         ';',
         '"',
+        '\'',
         '\\',
         '`',
         '$',
+        '*',
+        '?',
         '/',
         '\r',
         '\n',
@@ -44,6 +47,9 @@ object SmbPathValidator {
     fun isSafeShareName(name: String): Boolean = unsafeReasonForShare(name) == null
 
     fun isSafePathSegment(segment: String): Boolean = unsafeReasonForSegment(segment) == null
+
+    fun isSafeDeletableEntry(entry: RemoteFileEntry): Boolean =
+        entry.name != "." && entry.name != ".." && isSafePathSegment(entry.name)
 
     fun validateShareName(name: String): String {
         val reason = unsafeReasonForShare(name)
@@ -241,6 +247,76 @@ object SmbClientActionBuilder {
         } else {
             val dirPath = safeSegments.joinToString("/")
             "cd \"$dirPath\"; get \"$safeFile\" \"$guestTempDestPath\""
+        }
+
+        val args = ArrayList<String>(10)
+        args.add("smbclient")
+        args.add("//$safeHost/$safeShare")
+        appendPortIfPresent(args, port)
+        appendAuthFlags(args, noPass = noPass, user = user, authSidecar = authSidecar, defaultNoPass = true)
+        args.add("-c")
+        args.add(smbCmd)
+        return args.toList()
+    }
+
+    fun buildUploadCommand(
+        host: String,
+        share: String,
+        pathSegments: List<String> = emptyList(),
+        stagedGuestPath: String,
+        remoteFileName: String,
+        port: Int? = null,
+        noPass: Boolean = false,
+        user: String? = null,
+        authSidecar: SmbAuthFileSidecar? = null,
+    ): List<String> {
+        val safeHost = validateHost(host)
+        val safeShare = SmbPathValidator.validateShareName(share)
+        val safeSegments = pathSegments.map { SmbPathValidator.validatePathSegment(it) }
+        val safeFile = SmbPathValidator.validatePathSegment(remoteFileName)
+        require(RemoteUploadSidecar.isValidGuestUploadPath(stagedGuestPath)) {
+            "Upload source path must be a confined /tmp/pocketsec-upload-<uuid>.tmp path."
+        }
+
+        val smbCmd = if (safeSegments.isEmpty()) {
+            "put \"$stagedGuestPath\" \"$safeFile\""
+        } else {
+            val dirPath = safeSegments.joinToString("/")
+            "cd \"$dirPath\"; put \"$stagedGuestPath\" \"$safeFile\""
+        }
+
+        val args = ArrayList<String>(10)
+        args.add("smbclient")
+        args.add("//$safeHost/$safeShare")
+        appendPortIfPresent(args, port)
+        appendAuthFlags(args, noPass = noPass, user = user, authSidecar = authSidecar, defaultNoPass = true)
+        args.add("-c")
+        args.add(smbCmd)
+        return args.toList()
+    }
+
+    fun buildDeleteCommand(
+        host: String,
+        share: String,
+        pathSegments: List<String> = emptyList(),
+        entryName: String,
+        isDirectory: Boolean,
+        port: Int? = null,
+        noPass: Boolean = false,
+        user: String? = null,
+        authSidecar: SmbAuthFileSidecar? = null,
+    ): List<String> {
+        val safeHost = validateHost(host)
+        val safeShare = SmbPathValidator.validateShareName(share)
+        val safeSegments = pathSegments.map { SmbPathValidator.validatePathSegment(it) }
+        val safeEntry = SmbPathValidator.validatePathSegment(entryName)
+
+        val op = if (isDirectory) "rmdir" else "del"
+        val smbCmd = if (safeSegments.isEmpty()) {
+            "$op \"$safeEntry\""
+        } else {
+            val dirPath = safeSegments.joinToString("/")
+            "cd \"$dirPath\"; $op \"$safeEntry\""
         }
 
         val args = ArrayList<String>(10)

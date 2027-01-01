@@ -1,10 +1,13 @@
 package com.aucorp.pocketsec.core.explorer
 
+import kotlinx.coroutines.CancellationException
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.UUID
 
@@ -557,6 +560,183 @@ class SftpAskpassSidecar private constructor(
             helperFile.setExecutable(false, false)
             helperFile.setExecutable(true, true)
             return helperFile
+        }
+    }
+}
+
+/**
+ * Typed I/O exception thrown when a user-selected document for remote SFTP/SMB upload exceeds
+ * [RemoteFileExplorerCaps.MAX_UPLOAD_BYTES].
+ */
+class RemoteUploadTooLargeException(
+    val maxBytes: Long,
+    message: String,
+) : IOException(message)
+
+/**
+ * Pure-JVM resolver validating SAF document display names (or fallback URI segments) for safe
+ * remote SFTP/SMB uploads without silently stripping traversal or injection characters from
+ * `DISPLAY_NAME`.
+ */
+object RemoteUploadNameResolver {
+
+    fun extractAndValidateBaseName(
+        rawDisplayName: String?,
+        fallbackUriSegment: String? = null,
+        validateSegment: (String) -> String,
+    ): String {
+        if (rawDisplayName != null && (rawDisplayName.isNotBlank() || rawDisplayName.any(Char::isISOControl))) {
+            return validateSegment(rawDisplayName)
+        }
+        if (!fallbackUriSegment.isNullOrBlank()) {
+            val leaf = fallbackUriSegment
+                .substringAfterLast(':')
+                .substringAfterLast('/')
+                .substringAfterLast('\\')
+            if (leaf.isNotBlank()) {
+                return validateSegment(leaf)
+            }
+        }
+        throw IllegalArgumentException("Unable to determine a valid remote filename for the selected document.")
+    }
+}
+
+/**
+ * Confined, symlink-safe `0600` temporary upload staging file under
+ * `<rootfs>/tmp/pocketsec-upload-<uuid>.tmp` strictly enforcing
+ * [RemoteFileExplorerCaps.MAX_UPLOAD_BYTES] (25 MiB) and guaranteed cleanup.
+ */
+class RemoteUploadSidecar private constructor(
+    val hostFile: File,
+    val guestFilePath: String,
+    val sizeBytes: Long,
+) : Closeable {
+
+    fun cleanup() {
+        ConfinedTmpSidecarHelper.deleteFileSafely(hostFile)
+    }
+
+    override fun close() {
+        cleanup()
+    }
+
+    companion object {
+        private const val GUEST_TMP_DIR: String = "/tmp"
+        private const val STREAM_BUFFER_BYTES: Int = 16_384
+
+        const val FILE_PREFIX: String = "pocketsec-upload-"
+        const val FILE_SUFFIX: String = ".tmp"
+        val VALID_GUEST_UPLOAD_PATH_REGEX: Regex =
+            Regex("""^/tmp/pocketsec-upload-[a-fA-F0-9-]+\.tmp$""")
+
+        fun isValidGuestUploadPath(path: String): Boolean =
+            VALID_GUEST_UPLOAD_PATH_REGEX.matches(path)
+
+        @Throws(IOException::class)
+        fun stageFromStream(
+            rootfsDir: File,
+            inputStream: InputStream,
+            reportedSizeBytes: Long? = null,
+            maxBytes: Long = RemoteFileExplorerCaps.MAX_UPLOAD_BYTES,
+            isCancelled: () -> Boolean = { false },
+        ): RemoteUploadSidecar {
+            require(maxBytes > 0L) { "maxBytes must be positive." }
+            if (isCancelled()) {
+                throw CancellationException("Upload staging cancelled.")
+            }
+            if (reportedSizeBytes != null && reportedSizeBytes > maxBytes) {
+                throw RemoteUploadTooLargeException(
+                    maxBytes = maxBytes,
+                    message = buildTooLargeMessage(maxBytes),
+                )
+            }
+
+            val canonicalTmp = ConfinedTmpSidecarHelper.prepareTmpDir(rootfsDir, "remote upload sidecar")
+            val fileName = "$FILE_PREFIX${UUID.randomUUID()}$FILE_SUFFIX"
+            val hostFile = File(canonicalTmp, fileName)
+            val guestPath = "$GUEST_TMP_DIR/$fileName"
+            val hostPath = hostFile.toPath()
+
+            if (Files.isSymbolicLink(hostPath)) {
+                throw SecurityException("Refusing to stage remote upload onto symbolic link.")
+            }
+            val canonicalHost = hostFile.canonicalFile
+            if (!canonicalHost.path.startsWith(canonicalTmp.path + File.separator)) {
+                throw SecurityException("Staged upload file '${canonicalHost.path}' escapes container /tmp.")
+            }
+
+            var totalBytes = 0L
+            try {
+                if (isCancelled()) {
+                    throw CancellationException("Upload staging cancelled.")
+                }
+                val createdAtomically = runCatching {
+                    val attrs = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
+                    Files.createFile(hostPath, attrs)
+                }.isSuccess
+                if (!createdAtomically) {
+                    Files.createFile(hostPath)
+                }
+
+                hostFile.setReadable(false, false)
+                hostFile.setReadable(true, true)
+                hostFile.setWritable(false, false)
+                hostFile.setWritable(true, true)
+                hostFile.setExecutable(false, false)
+
+                if (Files.isSymbolicLink(hostPath) || !Files.isRegularFile(hostPath, LinkOption.NOFOLLOW_LINKS)) {
+                    throw SecurityException("Staged upload file is not a regular file.")
+                }
+
+                val buffer = ByteArray(STREAM_BUFFER_BYTES)
+                inputStream.use { input ->
+                    Files.newOutputStream(
+                        hostPath,
+                        StandardOpenOption.WRITE,
+                        StandardOpenOption.TRUNCATE_EXISTING,
+                    ).use { out ->
+                        while (true) {
+                            if (isCancelled()) {
+                                throw CancellationException("Upload staging cancelled.")
+                            }
+                            val read = input.read(buffer)
+                            if (isCancelled()) {
+                                throw CancellationException("Upload staging cancelled.")
+                            }
+                            if (read < 0) break
+                            if (read > 0) {
+                                totalBytes += read
+                                if (totalBytes > maxBytes) {
+                                    throw RemoteUploadTooLargeException(
+                                        maxBytes = maxBytes,
+                                        message = buildTooLargeMessage(maxBytes),
+                                    )
+                                }
+                                out.write(buffer, 0, read)
+                            }
+                        }
+                        out.flush()
+                    }
+                }
+            } catch (t: Throwable) {
+                ConfinedTmpSidecarHelper.deleteFileSafely(hostFile)
+                throw t
+            }
+
+            return RemoteUploadSidecar(
+                hostFile = hostFile,
+                guestFilePath = guestPath,
+                sizeBytes = totalBytes,
+            )
+        }
+
+        private fun buildTooLargeMessage(maxBytes: Long): String {
+            val mib = maxBytes / (1024L * 1024L)
+            return if (mib > 0L && maxBytes % (1024L * 1024L) == 0L) {
+                "Selected file exceeds maximum upload limit ($mib MiB)."
+            } else {
+                "Selected file exceeds maximum upload limit ($maxBytes bytes)."
+            }
         }
     }
 }

@@ -14,6 +14,7 @@ import com.aucorp.pocketsec.domain.model.ToolExecutionMode
 import com.aucorp.pocketsec.domain.model.ToolManifest
 import com.aucorp.pocketsec.domain.model.ToolParameter
 import com.aucorp.pocketsec.domain.model.ValueSeparator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -24,11 +25,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.atomic.AtomicBoolean
 
 class SftpFileExplorerTest {
 
@@ -264,6 +268,7 @@ class SftpFileExplorerTest {
         val sshDir = parsed.entries[0]
         assertEquals(".ssh", sshDir.name)
         assertTrue(sshDir.isDirectory)
+        assertFalse(sshDir.isSymlink)
         assertEquals(3452L, sshDir.sizeBytes)
         assertEquals("Jan  1 11:35", sshDir.modified)
         assertTrue(sshDir.isSafeName)
@@ -271,6 +276,7 @@ class SftpFileExplorerTest {
         val phpFile = parsed.entries[1]
         assertEquals("p.phtml", phpFile.name)
         assertFalse(phpFile.isDirectory)
+        assertFalse(phpFile.isSymlink)
         assertEquals(360L, phpFile.sizeBytes)
         assertEquals("Dec 27 12:45", phpFile.modified)
         assertTrue(phpFile.isSafeName)
@@ -278,6 +284,7 @@ class SftpFileExplorerTest {
         val storageDir = parsed.entries[2]
         assertEquals("storage", storageDir.name)
         assertTrue(storageDir.isDirectory)
+        assertFalse(storageDir.isSymlink)
         assertEquals(4096L, storageDir.sizeBytes)
         assertEquals("Dec 27 12:45", storageDir.modified)
         assertTrue(storageDir.isSafeName)
@@ -285,6 +292,7 @@ class SftpFileExplorerTest {
         val aclSpacedFile = parsed.entries[3]
         assertEquals("my notes file.txt", aclSpacedFile.name)
         assertFalse(aclSpacedFile.isDirectory)
+        assertFalse(aclSpacedFile.isSymlink)
         assertEquals(2048L, aclSpacedFile.sizeBytes)
         assertEquals("Feb  5  2024", aclSpacedFile.modified)
         assertTrue(aclSpacedFile.isSafeName)
@@ -292,14 +300,17 @@ class SftpFileExplorerTest {
         val symlinkEntry = parsed.entries[4]
         assertEquals("current_log", symlinkEntry.name)
         assertFalse(symlinkEntry.isDirectory)
+        assertTrue(symlinkEntry.isSymlink)
         assertEquals(18L, symlinkEntry.sizeBytes)
         assertEquals("Jan  1 11:35", symlinkEntry.modified)
         assertFalse("Symlink must be marked unsafe", symlinkEntry.isSafeName)
         assertNotNull(symlinkEntry.unsafeReason)
+        assertTrue("Safe-named symlink should be deletable via rm", SftpPathValidator.isSafeDeletableEntry(symlinkEntry))
 
         val isoEntry = parsed.entries[5]
         assertEquals("iso_report.log", isoEntry.name)
         assertFalse(isoEntry.isDirectory)
+        assertFalse(isoEntry.isSymlink)
         assertEquals(512L, isoEntry.sizeBytes)
         assertEquals("2026-01-15 08:30:45", isoEntry.modified)
         assertTrue(isoEntry.isSafeName)
@@ -502,6 +513,372 @@ class SftpFileExplorerTest {
         } finally {
             sidecarTraversal.cleanup()
         }
+    }
+
+    @Test
+    fun uploadAndDeleteBatchAndCommandsEnforceConfinementAskpassOrderingAndNonRecursiveDelete(): Unit {
+        val rootfs = tempFolder.newFolder("rootfs-sftp-upload-delete")
+        val staged = RemoteUploadSidecar.stageFromStream(
+            rootfsDir = rootfs,
+            inputStream = ByteArrayInputStream("upload-data".toByteArray(Charsets.UTF_8)),
+        )
+        val uploadRootBatch = SftpActionBuilder.buildUploadBatchLines(
+            currentPath = emptyList(),
+            stagedGuestPath = staged.guestFilePath,
+            remoteFileName = "report 2026.txt",
+        )
+        val uploadSubdirBatch = SftpActionBuilder.buildUploadBatch(
+            currentPath = listOf("var", "uploads"),
+            stagedGuestPath = staged.guestFilePath,
+            remoteFileName = "report 2026.txt",
+        )
+        assertEquals(listOf("put \"${staged.guestFilePath}\" \"report 2026.txt\""), uploadRootBatch)
+        assertEquals("put \"${staged.guestFilePath}\" \"var/uploads/report 2026.txt\"\n", uploadSubdirBatch)
+
+        // Invalid staged guest paths must be rejected.
+        for (badStagedPath in listOf(
+            "/etc/passwd",
+            "/tmp/pocketsec-sftp-dl-1234abcd.tmp",
+            "/tmp/pocketsec-upload-../evil.tmp",
+            "/tmp/pocketsec-upload-1234.bin",
+            "",
+        )) {
+            assertThrows(IllegalArgumentException::class.java) {
+                SftpActionBuilder.buildUploadBatchLines(
+                    currentPath = emptyList(),
+                    stagedGuestPath = badStagedPath,
+                    remoteFileName = "safe.txt",
+                )
+            }
+        }
+
+        // Non-recursive delete batches: regular file -> rm, symlink -> rm, directory -> rmdir.
+        assertEquals(
+            listOf("rm \"report.txt\""),
+            SftpActionBuilder.buildDeleteBatchLines(
+                currentPath = emptyList(),
+                entryName = "report.txt",
+                isDirectory = false,
+            ),
+        )
+        assertEquals(
+            listOf("rm \"var/logs/current_log\""),
+            SftpActionBuilder.buildDeleteBatchLines(
+                currentPath = listOf("var", "logs"),
+                entryName = "current_log",
+                isDirectory = false,
+            ),
+        )
+        assertEquals(
+            "rmdir \"var/old_dir\"\n",
+            SftpActionBuilder.buildDeleteBatch(
+                currentPath = listOf("var"),
+                entryName = "old_dir",
+                isDirectory = true,
+            ),
+        )
+
+        // isSafeDeletableEntry allows safe files, dirs, and safe-named symlinks, but rejects unsafe names.
+        assertTrue(SftpPathValidator.isSafeDeletableEntry(RemoteFileEntry("report.txt", isDirectory = false, sizeBytes = 10)))
+        assertTrue(SftpPathValidator.isSafeDeletableEntry(RemoteFileEntry("old_dir", isDirectory = true, sizeBytes = 4096)))
+        assertTrue(
+            SftpPathValidator.isSafeDeletableEntry(
+                RemoteFileEntry("current_log", isDirectory = false, sizeBytes = 18, isSafeName = false, isSymlink = true)
+            )
+        )
+        assertFalse(
+            SftpPathValidator.isSafeDeletableEntry(
+                RemoteFileEntry("!evil;id", isDirectory = false, sizeBytes = 10, isSafeName = false, isSymlink = true)
+            )
+        )
+        assertFalse(SftpPathValidator.isSafeDeletableEntry(RemoteFileEntry(".", isDirectory = true, sizeBytes = 0)))
+        assertFalse(SftpPathValidator.isSafeDeletableEntry(RemoteFileEntry("..", isDirectory = true, sizeBytes = 0)))
+
+        // Reject traversal, shell escapes, quotes, globs (including [ and ]), leading dash, and control chars.
+        for (badName in listOf(
+            "",
+            ".",
+            "..",
+            "-rf",
+            "a/b",
+            "a\\b",
+            "!id",
+            "a;rm -rf /",
+            "a\"b",
+            "a'b",
+            "a`id`",
+            "a\$HOME",
+            "*.txt",
+            "file?.bin",
+            "log[0-9].txt",
+            "[a-z].txt",
+            "a[b",
+            "a]b",
+            "a\nb",
+            "a\rb",
+            "a\u0000b",
+        )) {
+            assertFalse("Expected '$badName' to be rejected by isSafePathSegment", SftpPathValidator.isSafePathSegment(badName))
+            assertFalse(
+                "Expected '$badName' to be rejected by isSafeDeletableEntry",
+                SftpPathValidator.isSafeDeletableEntry(RemoteFileEntry(badName, isDirectory = false, sizeBytes = 10)),
+            )
+            assertThrows(IllegalArgumentException::class.java) {
+                SftpActionBuilder.buildUploadBatchLines(
+                    currentPath = emptyList(),
+                    stagedGuestPath = staged.guestFilePath,
+                    remoteFileName = badName,
+                )
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                SftpActionBuilder.buildDeleteBatchLines(
+                    currentPath = emptyList(),
+                    entryName = badName,
+                    isDirectory = false,
+                )
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                SftpActionBuilder.buildDeleteBatchLines(
+                    currentPath = emptyList(),
+                    entryName = badName,
+                    isDirectory = true,
+                )
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                SftpActionBuilder.buildDownloadBatchLines(
+                    currentPath = emptyList(),
+                    fileName = badName,
+                    guestDestPath = "/tmp/pocketsec-sftp-dl-1234abcd.tmp",
+                )
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                SftpActionBuilder.buildListDirectoryBatchLines(currentPath = listOf(badName))
+            }
+        }
+
+        val batchSidecar = SftpBatchFileSidecar.create(rootfs, uploadRootBatch)
+        try {
+            val baseValues = mapOf("host" to "10.10.10.10", "user" to "demo", "port" to "2222")
+
+            // useAskpass = true: `-o BatchMode=no` strictly precedes `-b` for both upload and delete.
+            for (askpassCmd in listOf(
+                SftpActionBuilder.buildUploadCommand(sftpManifest, baseValues, batchSidecar, useAskpass = true),
+                SftpActionBuilder.buildDeleteCommand(sftpManifest, baseValues, batchSidecar, useAskpass = true),
+            )) {
+                val bIdx = askpassCmd.indexOf("-b")
+                val noIdx = askpassCmd.indexOf("BatchMode=no")
+                assertTrue(bIdx > 0 && noIdx > 0 && askpassCmd[noIdx - 1] == "-o" && noIdx < bIdx)
+                assertFalse(askpassCmd.contains("BatchMode=yes"))
+            }
+
+            // useAskpass = false: `-o BatchMode=yes` strictly precedes `-b` for both upload and delete.
+            for (batchCmd in listOf(
+                SftpActionBuilder.buildUploadCommand(sftpManifest, baseValues, batchSidecar, useAskpass = false),
+                SftpActionBuilder.buildDeleteCommand(sftpManifest, baseValues, batchSidecar, useAskpass = false),
+            )) {
+                val bIdx = batchCmd.indexOf("-b")
+                val yesIdx = batchCmd.indexOf("BatchMode=yes")
+                assertTrue(bIdx > 0 && yesIdx > 0 && batchCmd[yesIdx - 1] == "-o" && yesIdx < bIdx)
+                assertFalse(batchCmd.contains("BatchMode=no"))
+            }
+        } finally {
+            batchSidecar.cleanup()
+            staged.cleanup()
+        }
+        assertFalse(staged.hostFile.exists())
+    }
+
+    @Test
+    fun remoteUploadSidecarEnforces0600CapSymlinkRejectionCleanupAndNameResolver(): Unit {
+        val rootfs = tempFolder.newFolder("rootfs-upload-sidecar")
+        val tmpDir = File(rootfs, "tmp")
+
+        // 1. Exact cap boundary succeeds with 0600 permissions and cleans up on close().
+        val payload = ByteArray(1024) { (it % 127).toByte() }
+        val staged = RemoteUploadSidecar.stageFromStream(
+            rootfsDir = rootfs,
+            inputStream = ByteArrayInputStream(payload),
+            reportedSizeBytes = 1024L,
+            maxBytes = 1024L,
+        )
+        assertTrue(staged.hostFile.isFile)
+        assertTrue(RemoteUploadSidecar.isValidGuestUploadPath(staged.guestFilePath))
+        assertEquals(1024L, staged.sizeBytes)
+        assertEquals(payload.size, staged.hostFile.readBytes().size)
+        val perms = runCatching { Files.getPosixFilePermissions(staged.hostFile.toPath()) }.getOrNull()
+        if (perms != null) {
+            assertEquals(PosixFilePermissions.fromString("rw-------"), perms)
+        }
+        staged.close()
+        assertFalse("Upload sidecar must be deleted on close()", staged.hostFile.exists())
+
+        // 2. reportedSizeBytes > maxBytes throws RemoteUploadTooLargeException BEFORE creating any file or reading stream.
+        val unreadStream = object : InputStream() {
+            override fun read(): Int {
+                throw AssertionError("Stream must not be read when reportedSizeBytes exceeds maxBytes")
+            }
+        }
+        val preCheckEx = assertThrows(RemoteUploadTooLargeException::class.java) {
+            RemoteUploadSidecar.stageFromStream(
+                rootfsDir = rootfs,
+                inputStream = unreadStream,
+                reportedSizeBytes = RemoteFileExplorerCaps.MAX_UPLOAD_BYTES + 1L,
+                maxBytes = RemoteFileExplorerCaps.MAX_UPLOAD_BYTES,
+            )
+        }
+        assertEquals(RemoteFileExplorerCaps.MAX_UPLOAD_BYTES, preCheckEx.maxBytes)
+        assertTrue(
+            "No temp upload file may be left behind after reportedSizeBytes rejection",
+            tmpDir.listFiles().orEmpty().none { it.name.startsWith(RemoteUploadSidecar.FILE_PREFIX) },
+        )
+
+        // 3. Streaming overflow at maxBytes + 1 (even with null or smaller reportedSizeBytes) deletes partial file.
+        val overflowCap = 20_000L
+        val overflowPayload = ByteArray((overflowCap + 1L).toInt()) { 0x41 }
+        val streamOverflowEx = assertThrows(RemoteUploadTooLargeException::class.java) {
+            RemoteUploadSidecar.stageFromStream(
+                rootfsDir = rootfs,
+                inputStream = ByteArrayInputStream(overflowPayload),
+                reportedSizeBytes = 100L,
+                maxBytes = overflowCap,
+            )
+        }
+        assertEquals(overflowCap, streamOverflowEx.maxBytes)
+        assertTrue(
+            "Partial upload file must be deleted immediately on streaming overflow",
+            tmpDir.listFiles().orEmpty().none { it.name.startsWith(RemoteUploadSidecar.FILE_PREFIX) },
+        )
+
+        // 4. Symlinked /tmp directory is strictly rejected.
+        val outside = tempFolder.newFolder("outside-upload-tmp")
+        val symRootfs = tempFolder.newFolder("rootfs-sym-upload")
+        Files.createSymbolicLink(File(symRootfs, "tmp").toPath(), outside.toPath())
+        assertThrows(SecurityException::class.java) {
+            RemoteUploadSidecar.stageFromStream(
+                rootfsDir = symRootfs,
+                inputStream = ByteArrayInputStream("abc".toByteArray()),
+            )
+        }
+        assertTrue("Nothing may be written into symlinked outside dir", outside.listFiles().orEmpty().isEmpty())
+
+        // 5. RemoteUploadNameResolver accepts valid DISPLAY_NAME, falls back cleanly, and rejects unsafe DISPLAY_NAME.
+        assertEquals(
+            "quarterly report 2026.pdf",
+            RemoteUploadNameResolver.extractAndValidateBaseName(
+                rawDisplayName = "quarterly report 2026.pdf",
+                fallbackUriSegment = "ignored",
+                validateSegment = SftpPathValidator::validatePathSegment,
+            ),
+        )
+        assertEquals(
+            "audit.log",
+            RemoteUploadNameResolver.extractAndValidateBaseName(
+                rawDisplayName = null,
+                fallbackUriSegment = "primary:Documents/audit.log",
+                validateSegment = SftpPathValidator::validatePathSegment,
+            ),
+        )
+        for (unsafeDisplayName in listOf(
+            "../evil.txt",
+            "dir/evil.txt",
+            "dir\\evil.txt",
+            ".",
+            "..",
+            "-evil",
+            "!id",
+            "file;rm -rf /",
+            "a\"b",
+            "a'b",
+            "a`id`",
+            "*.txt",
+            "file?.bin",
+            "log[0-9].txt",
+            "[a-z].txt",
+            "line1\nline2",
+            "line1\rline2",
+            "bad\u0000name",
+        )) {
+            assertThrows(
+                "Expected RemoteUploadNameResolver to reject DISPLAY_NAME '$unsafeDisplayName'",
+                IllegalArgumentException::class.java,
+            ) {
+                RemoteUploadNameResolver.extractAndValidateBaseName(
+                    rawDisplayName = unsafeDisplayName,
+                    fallbackUriSegment = "safe_fallback.txt",
+                    validateSegment = SftpPathValidator::validatePathSegment,
+                )
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            RemoteUploadNameResolver.extractAndValidateBaseName(
+                rawDisplayName = null,
+                fallbackUriSegment = null,
+                validateSegment = SftpPathValidator::validatePathSegment,
+            )
+        }
+    }
+
+    @Test
+    fun remoteUploadSidecarDeletesTempFileOnPreCreationAndMidStreamCancellation(): Unit {
+        val rootfs = tempFolder.newFolder("rootfs-upload-cancel")
+        val tmpDir = File(rootfs, "tmp")
+
+        // 1. Pre-creation cancellation throws CancellationException without reading stream or creating temp file.
+        val unreadStream = object : InputStream() {
+            override fun read(): Int {
+                throw AssertionError("Stream must not be read when already cancelled")
+            }
+        }
+        assertThrows(CancellationException::class.java) {
+            RemoteUploadSidecar.stageFromStream(
+                rootfsDir = rootfs,
+                inputStream = unreadStream,
+                isCancelled = { true },
+            )
+        }
+        assertTrue(
+            "No temp file should be created when already cancelled",
+            tmpDir.listFiles().orEmpty().none { it.name.startsWith(RemoteUploadSidecar.FILE_PREFIX) },
+        )
+
+        // 2. Mid-stream cancellation after writing initial bytes throws CancellationException and deletes partial temp file.
+        val cancelled = AtomicBoolean(false)
+        val streamClosed = AtomicBoolean(false)
+        val midStreamCancellingInput = object : InputStream() {
+            private var reads = 0
+
+            override fun read(): Int = 0x42
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                reads += 1
+                if (reads == 1) {
+                    val count = minOf(len, 4096)
+                    for (i in 0 until count) {
+                        b[off + i] = 0x42
+                    }
+                    return count
+                }
+                cancelled.set(true)
+                return minOf(len, 4096)
+            }
+
+            override fun close() {
+                streamClosed.set(true)
+            }
+        }
+
+        assertThrows(CancellationException::class.java) {
+            RemoteUploadSidecar.stageFromStream(
+                rootfsDir = rootfs,
+                inputStream = midStreamCancellingInput,
+                isCancelled = { cancelled.get() },
+            )
+        }
+        assertTrue("Input stream must be closed on cancellation", streamClosed.get())
+        assertTrue(
+            "Zero pocketsec-upload-*.tmp files may remain after mid-stream cancellation",
+            tmpDir.listFiles().orEmpty().none { it.name.startsWith(RemoteUploadSidecar.FILE_PREFIX) },
+        )
     }
 
     private fun runAskpassHelper(sidecar: SftpAskpassSidecar, prompt: String): Pair<Int, String> {

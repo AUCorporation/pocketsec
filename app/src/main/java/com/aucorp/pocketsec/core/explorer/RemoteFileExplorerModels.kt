@@ -22,6 +22,7 @@ data class RemoteFileEntry(
     val modified: String = "",
     val isSafeName: Boolean = true,
     val unsafeReason: String? = null,
+    val isSymlink: Boolean = false,
 )
 
 /**
@@ -44,4 +45,5 @@ object RemoteFileExplorerCaps {
     const val MAX_SHARES: Int = 200
     const val MAX_ENTRIES: Int = 250
     const val MAX_DOWNLOAD_BYTES: Long = 25L * 1024L * 1024L
+    const val MAX_UPLOAD_BYTES: Long = 25L * 1024L * 1024L
 }
