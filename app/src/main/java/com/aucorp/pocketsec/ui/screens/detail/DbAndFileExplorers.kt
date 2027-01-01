@@ -46,6 +46,47 @@ private fun formatExplorerFileSize(bytes: Long): String {
     return String.format(Locale.US, "%.1f MB", mb)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ExplorerPausedForInteractiveSessionCard(
+    canOpenTerminal: Boolean,
+    onOpenTerminal: () -> Unit,
+    onViewRawOutput: () -> Unit,
+) {
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.explorer_paused_live_session_title),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                text = stringResource(R.string.explorer_paused_live_session_body),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FilledTonalButton(
+                    enabled = canOpenTerminal,
+                    onClick = onOpenTerminal,
+                ) {
+                    Text(text = stringResource(R.string.interactive_open_terminal_button))
+                }
+                OutlinedButton(onClick = onViewRawOutput) {
+                    Text(text = stringResource(R.string.explorer_view_raw_output))
+                }
+            }
+        }
+    }
+}
+
 /**
  * Direct `LazyListScope` virtualization for the reusable SQL database explorer.
  */
@@ -62,10 +103,16 @@ fun LazyListScope.dbExplorerItems(
     onNavigateDatabases: () -> Unit,
     onNavigateTables: (String) -> Unit,
     onViewRawOutput: () -> Unit,
+    isInteractiveSessionRunning: Boolean = false,
+    canOpenInteractiveTerminal: Boolean = false,
+    onOpenInteractiveTerminal: () -> Unit = {},
 ) {
     val selectedDb = state.selectedDatabase
     val selectedTable = state.selectedTable
-    val actionsEnabled = isInstalled && !isRunning && canConnect
+    val isPausedForLiveSession = VisualExplorerUiPolicy.resolveHybridExplorerEmptyStateMode(
+        isInteractiveSessionRunning = isInteractiveSessionRunning,
+    ) == VisualExplorerUiPolicy.HybridExplorerEmptyStateMode.PAUSED_FOR_LIVE_SESSION
+    val actionsEnabled = isInstalled && !isRunning && !isInteractiveSessionRunning && canConnect
 
     item(key = "db_header", contentType = "db_header") {
         Column(
@@ -111,11 +158,21 @@ fun LazyListScope.dbExplorerItems(
         }
     }
 
+    if (isPausedForLiveSession) {
+        item(key = "db_paused_live_session", contentType = "db_paused") {
+            ExplorerPausedForInteractiveSessionCard(
+                canOpenTerminal = canOpenInteractiveTerminal,
+                onOpenTerminal = onOpenInteractiveTerminal,
+                onViewRawOutput = onViewRawOutput,
+            )
+        }
+    }
+
     when {
         selectedDb == null -> {
             item(key = "db_list_btn", contentType = "db_actions") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (state.databases.isEmpty()) {
+                    if (!isPausedForLiveSession && state.databases.isEmpty()) {
                         ExplorerEmptyStateCard(
                             message = stringResource(R.string.explorer_db_empty_dbs),
                             onViewRawOutput = onViewRawOutput,
@@ -162,11 +219,13 @@ fun LazyListScope.dbExplorerItems(
         selectedTable == null -> {
             val tables = state.tablesByDb[selectedDb].orEmpty()
             if (tables.isEmpty()) {
-                item(key = "db_empty_tables", contentType = "db_empty") {
-                    ExplorerEmptyStateCard(
-                        message = stringResource(R.string.explorer_db_empty_tables),
-                        onViewRawOutput = onViewRawOutput,
-                    )
+                if (!isPausedForLiveSession) {
+                    item(key = "db_empty_tables", contentType = "db_empty") {
+                        ExplorerEmptyStateCard(
+                            message = stringResource(R.string.explorer_db_empty_tables),
+                            onViewRawOutput = onViewRawOutput,
+                        )
+                    }
                 }
             } else {
                 itemsIndexed(
@@ -279,7 +338,7 @@ fun LazyListScope.dbExplorerItems(
                 }
             }
 
-            if (columns.isEmpty() && preview == null) {
+            if (!isPausedForLiveSession && columns.isEmpty() && preview == null) {
                 item(key = "db_empty_detail", contentType = "db_empty") {
                     ExplorerEmptyStateCard(
                         message = stringResource(R.string.explorer_db_empty_table_detail),
@@ -374,10 +433,16 @@ fun LazyListScope.fileExplorerItems(
     onViewRawOutput: () -> Unit,
     skipShares: Boolean = false,
     authInteractiveHint: String? = null,
+    isInteractiveSessionRunning: Boolean = false,
+    canOpenInteractiveTerminal: Boolean = false,
+    onOpenInteractiveTerminal: () -> Unit = {},
 ) {
     val selectedShare = state.selectedShare
     val showDirectoryListing = skipShares || selectedShare != null
-    val actionsEnabled = isInstalled && !isRunning && canConnect
+    val isPausedForLiveSession = VisualExplorerUiPolicy.resolveHybridExplorerEmptyStateMode(
+        isInteractiveSessionRunning = isInteractiveSessionRunning,
+    ) == VisualExplorerUiPolicy.HybridExplorerEmptyStateMode.PAUSED_FOR_LIVE_SESSION
+    val actionsEnabled = isInstalled && !isRunning && !isInteractiveSessionRunning && canConnect
 
     item(key = "file_header", contentType = "file_header") {
         Column(
@@ -447,10 +512,20 @@ fun LazyListScope.fileExplorerItems(
         }
     }
 
+    if (isPausedForLiveSession) {
+        item(key = "file_paused_live_session", contentType = "file_paused") {
+            ExplorerPausedForInteractiveSessionCard(
+                canOpenTerminal = canOpenInteractiveTerminal,
+                onOpenTerminal = onOpenInteractiveTerminal,
+                onViewRawOutput = onViewRawOutput,
+            )
+        }
+    }
+
     if (!showDirectoryListing) {
         item(key = "file_list_shares_btn", contentType = "file_actions") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (state.shares.isEmpty()) {
+                if (!isPausedForLiveSession && state.shares.isEmpty()) {
                     ExplorerEmptyStateCard(
                         message = stringResource(R.string.explorer_files_empty_shares),
                         onViewRawOutput = onViewRawOutput,
@@ -532,13 +607,15 @@ fun LazyListScope.fileExplorerItems(
             }
         }
         if (state.entries.isEmpty()) {
-            item(key = "file_empty_dir", contentType = "file_empty") {
-                ExplorerEmptyStateCard(
-                    message = stringResource(
-                        if (skipShares) R.string.explorer_sftp_empty_dir else R.string.explorer_files_empty_dir
-                    ),
-                    onViewRawOutput = onViewRawOutput,
-                )
+            if (!isPausedForLiveSession) {
+                item(key = "file_empty_dir", contentType = "file_empty") {
+                    ExplorerEmptyStateCard(
+                        message = stringResource(
+                            if (skipShares) R.string.explorer_sftp_empty_dir else R.string.explorer_files_empty_dir
+                        ),
+                        onViewRawOutput = onViewRawOutput,
+                    )
+                }
             }
         } else {
             itemsIndexed(
@@ -621,7 +698,7 @@ fun LazyListScope.fileExplorerItems(
                         }
                         if (!entry.isDirectory) {
                             OutlinedButton(
-                                enabled = isInstalled && !isRunning && canConnect,
+                                enabled = isInstalled && !isRunning && !isInteractiveSessionRunning && canConnect,
                                 onClick = {
                                     if (entry.isSafeName) onDownloadFile(entry) else onUnsafeEntryClick(entry)
                                 },

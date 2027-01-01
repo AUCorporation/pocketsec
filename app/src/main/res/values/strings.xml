@@ -346,10 +346,14 @@
     <!-- v0.3.0 Built-In Tools (SQLite, PostgreSQL, SFTP, Redis CLI) -->
     <string name="credential_psql_password_label">PostgreSQL Password (.pgpass — not saved)</string>
     <string name="credential_redis_password_label">Redis Password (REDISCLI_AUTH — not saved)</string>
+    <string name="credential_sftp_password_label">SFTP Password (optional — not saved)</string>
+    <string name="credential_sftp_transient_note">Kept only in memory and passed via a temporary 0600 askpass file for Standard Explorer &amp; downloads — never in argv or logs. Use Interactive Terminal Mode for 2FA or host-key confirmation.</string>
+    <string name="explorer_paused_live_session_title">Visual Explorer Paused</string>
+    <string name="explorer_paused_live_session_body">Visual Explorer actions are paused while the live interactive terminal session is running. Open Terminal to return to it or stop the session to run Visual Explorer in standard mode.</string>
     <string name="explorer_sftp_files">SFTP Files</string>
     <string name="explorer_sftp_list_files">List Files</string>
     <string name="explorer_sftp_empty_dir">Tap List Files to browse the remote SFTP directory.</string>
-    <string name="explorer_sftp_auth_interactive_hint">Password authentication may be required. Enable Interactive Terminal Mode to log in interactively.</string>
+    <string name="explorer_sftp_auth_interactive_hint">Authentication failed. Enter an optional password in Session Credentials above, select an SSH key (-i), or use Interactive Terminal Mode for 2FA.</string>
 
     <!-- v0.3.0 Phase 2 (Nuclei JSONL Explorer, Nuclei Templates & Penelope F12) -->
     <string name="interactive_key_f12">F12</string>

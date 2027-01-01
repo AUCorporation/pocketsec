@@ -231,8 +231,9 @@ object InteractiveSessionUiPolicy {
     fun isSecretInputMasked(
         isEchoDisabled: Boolean,
         manualMaskEnabled: Boolean,
+        isPasswordPromptActive: Boolean = false,
     ): Boolean {
-        return isEchoDisabled || manualMaskEnabled
+        return isEchoDisabled || isPasswordPromptActive || manualMaskEnabled
     }
 
     fun shouldShowF12ControlKey(toolId: String?): Boolean {
@@ -395,6 +396,7 @@ fun InteractiveToolSessionScreen(
     val effectiveMasked = InteractiveSessionUiPolicy.isSecretInputMasked(
         isEchoDisabled = state.isEchoDisabled,
         manualMaskEnabled = manualMaskEnabled,
+        isPasswordPromptActive = state.isPasswordPromptActive,
     )
 
     fun requestExit() {

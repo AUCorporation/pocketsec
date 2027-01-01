@@ -58,6 +58,7 @@ import com.aucorp.pocketsec.core.explorer.PostgresIdentifierValidator
 import com.aucorp.pocketsec.core.explorer.RemoteFileEntry
 import com.aucorp.pocketsec.core.explorer.SearchSploitEntry
 import com.aucorp.pocketsec.core.explorer.SearchSploitExplorerResult
+import com.aucorp.pocketsec.core.explorer.SftpAskpassSidecar
 import com.aucorp.pocketsec.core.explorer.SmbAuthFileSidecar
 import com.aucorp.pocketsec.core.explorer.SqliteExplorerStep
 import com.aucorp.pocketsec.core.explorer.SqliteIdentifierValidator
@@ -192,8 +193,9 @@ object VisualExplorerUiPolicy {
         database: String? = null,
         table: String? = null,
         isInstalled: Boolean = true,
+        isInteractiveSessionRunning: Boolean = false,
     ): Boolean {
-        if (!isInstalled || isRunning) return false
+        if (!isInstalled || isRunning || isInteractiveSessionRunning) return false
         return when (step) {
             MariaDbExplorerStep.LIST_DATABASES -> true
             MariaDbExplorerStep.LIST_TABLES ->
@@ -211,8 +213,9 @@ object VisualExplorerUiPolicy {
         isRunning: Boolean,
         isInstalled: Boolean = true,
         entry: RemoteFileEntry? = null,
+        isInteractiveSessionRunning: Boolean = false,
     ): Boolean {
-        if (!isInstalled || isRunning) return false
+        if (!isInstalled || isRunning || isInteractiveSessionRunning) return false
         if (entry != null && !entry.isSafeName) return false
         return true
     }
@@ -223,8 +226,9 @@ object VisualExplorerUiPolicy {
         database: String? = null,
         table: String? = null,
         isInstalled: Boolean = true,
+        isInteractiveSessionRunning: Boolean = false,
     ): Boolean {
-        if (!isInstalled || isRunning) return false
+        if (!isInstalled || isRunning || isInteractiveSessionRunning) return false
         return when (step) {
             SqliteExplorerStep.LIST_DATABASES -> true
             SqliteExplorerStep.LIST_TABLES ->
@@ -244,8 +248,9 @@ object VisualExplorerUiPolicy {
         database: String? = null,
         table: String? = null,
         isInstalled: Boolean = true,
+        isInteractiveSessionRunning: Boolean = false,
     ): Boolean {
-        if (!isInstalled || isRunning) return false
+        if (!isInstalled || isRunning || isInteractiveSessionRunning) return false
         return when (step) {
             PostgresExplorerStep.LIST_DATABASES -> true
             PostgresExplorerStep.LIST_TABLES ->
@@ -259,6 +264,19 @@ object VisualExplorerUiPolicy {
         }
     }
 
+    enum class HybridExplorerEmptyStateMode {
+        PAUSED_FOR_LIVE_SESSION,
+        STANDARD_EMPTY,
+    }
+
+    fun resolveHybridExplorerEmptyStateMode(
+        isInteractiveSessionRunning: Boolean,
+    ): HybridExplorerEmptyStateMode = if (isInteractiveSessionRunning) {
+        HybridExplorerEmptyStateMode.PAUSED_FOR_LIVE_SESSION
+    } else {
+        HybridExplorerEmptyStateMode.STANDARD_EMPTY
+    }
+
     fun shouldSkipSharesForFileExplorer(manifest: ToolManifest): Boolean {
         return manifest.id == "sftp"
     }
@@ -267,7 +285,8 @@ object VisualExplorerUiPolicy {
         return manifest.id == "mariadb" ||
             manifest.id == "psql" ||
             manifest.id == "smbclient" ||
-            manifest.id == "redis-cli"
+            manifest.id == "redis-cli" ||
+            manifest.id == "sftp"
     }
 
     fun dbConnectionKey(values: Map<String, Any?>, toolId: String = "mariadb"): String {
@@ -339,6 +358,16 @@ object VisualExplorerUiPolicy {
                             argv = basePreview.argv,
                             hasPassword = true,
                         ),
+                    )
+                }
+            }
+            manifest.id == "sftp" -> {
+                if (!hasPassword) {
+                    basePreview
+                } else {
+                    CommandPreview.Ready(
+                        argv = basePreview.argv,
+                        displayCommand = SftpAskpassSidecar.formatPreview(basePreview.displayCommand),
                     )
                 }
             }

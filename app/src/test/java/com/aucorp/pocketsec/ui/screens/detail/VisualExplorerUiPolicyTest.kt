@@ -8,6 +8,7 @@ import com.aucorp.pocketsec.core.explorer.PgPassFileSidecar
 import com.aucorp.pocketsec.core.explorer.PortHandoffTarget
 import com.aucorp.pocketsec.core.explorer.PostgresExplorerStep
 import com.aucorp.pocketsec.core.explorer.RemoteFileEntry
+import com.aucorp.pocketsec.core.explorer.SftpAskpassSidecar
 import com.aucorp.pocketsec.core.explorer.SqliteExplorerStep
 import com.aucorp.pocketsec.core.explorer.SqlmapColumn
 import com.aucorp.pocketsec.core.explorer.SqlmapDumpTable
@@ -478,7 +479,65 @@ class VisualExplorerUiPolicyTest {
         assertFalse(VisualExplorerUiPolicy.showsTransientPasswordCard(sqlite3))
         assertTrue(VisualExplorerUiPolicy.showsTransientPasswordCard(psql))
         assertTrue(VisualExplorerUiPolicy.showsTransientPasswordCard(redisCli))
-        assertFalse(VisualExplorerUiPolicy.showsTransientPasswordCard(sftp))
+        assertTrue(VisualExplorerUiPolicy.showsTransientPasswordCard(sftp))
+
+        val sftpBase = CommandPreview.Ready(
+            argv = listOf("sftp", "ctf@10.0.0.9"),
+            displayCommand = "sftp ctf@10.0.0.9",
+        )
+        val sftpRedacted = VisualExplorerUiPolicy.redactCommandPreview(
+            manifest = sftp,
+            basePreview = sftpBase,
+            hasPassword = true,
+            hasDomain = false,
+            noPass = false,
+        ) as CommandPreview.Ready
+        assertTrue(sftpRedacted.displayCommand.startsWith(SftpAskpassSidecar.REDACTED_ASKPASS_ENV))
+        val sftpUntouched = VisualExplorerUiPolicy.redactCommandPreview(
+            manifest = sftp,
+            basePreview = sftpBase,
+            hasPassword = false,
+            hasDomain = false,
+            noPass = false,
+        ) as CommandPreview.Ready
+        assertEquals("sftp ctf@10.0.0.9", sftpUntouched.displayCommand)
+
+        // Hybrid explorer live-session pause mode and action locks for all 5 hybrid explorer tools
+        assertEquals(
+            VisualExplorerUiPolicy.HybridExplorerEmptyStateMode.PAUSED_FOR_LIVE_SESSION,
+            VisualExplorerUiPolicy.resolveHybridExplorerEmptyStateMode(isInteractiveSessionRunning = true),
+        )
+        assertEquals(
+            VisualExplorerUiPolicy.HybridExplorerEmptyStateMode.STANDARD_EMPTY,
+            VisualExplorerUiPolicy.resolveHybridExplorerEmptyStateMode(isInteractiveSessionRunning = false),
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerDbExplorerStep(
+                isRunning = false,
+                step = MariaDbExplorerStep.LIST_DATABASES,
+                isInteractiveSessionRunning = true,
+            )
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerPostgresExplorerStep(
+                isRunning = false,
+                step = PostgresExplorerStep.LIST_DATABASES,
+                isInteractiveSessionRunning = true,
+            )
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerSqliteExplorerStep(
+                isRunning = false,
+                step = SqliteExplorerStep.LIST_DATABASES,
+                isInteractiveSessionRunning = true,
+            )
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerFileExplorerAction(
+                isRunning = false,
+                isInteractiveSessionRunning = true,
+            )
+        )
 
         // Masked previews never leak passwords
         val psqlBase = CommandPreview.Ready(

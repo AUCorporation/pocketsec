@@ -121,6 +121,7 @@ import com.aucorp.pocketsec.core.explorer.RemoteFileExplorerState
 import com.aucorp.pocketsec.core.explorer.SearchSploitExplorerParser
 import com.aucorp.pocketsec.core.explorer.SearchSploitExplorerResult
 import com.aucorp.pocketsec.core.explorer.SftpActionBuilder
+import com.aucorp.pocketsec.core.explorer.SftpAskpassSidecar
 import com.aucorp.pocketsec.core.explorer.SftpBatchFileSidecar
 import com.aucorp.pocketsec.core.explorer.SftpDownloadSidecar
 import com.aucorp.pocketsec.core.explorer.SftpListParser
@@ -608,7 +609,9 @@ fun ToolDetailScreen(
         }
 
         if (isSftp) {
+            if (isInteractiveRunning) return@rememberLauncherForActivityResult
             val baseValuesSnapshot = formState.values
+            val passwordSnapshot = credentialPassword
             val previousJob = runningJob
             var currentJob: Job? = null
             currentJob = scope.launch {
@@ -620,6 +623,7 @@ fun ToolDetailScreen(
 
                 val downloadSidecarRef = AtomicReference<SftpDownloadSidecar?>(null)
                 var batchSidecar: SftpBatchFileSidecar? = null
+                var askpassSidecar: SftpAskpassSidecar? = null
                 val sizeExceeded = AtomicBoolean(false)
                 var lastExitCode: Int? = null
 
@@ -648,16 +652,23 @@ fun ToolDetailScreen(
                     batchSidecar = withContext(Dispatchers.IO) {
                         SftpBatchFileSidecar.create(rootfsDir, batchLines)
                     }
+                    if (passwordSnapshot.isNotEmpty()) {
+                        askpassSidecar = withContext(Dispatchers.IO) {
+                            SftpAskpassSidecar.create(rootfsDir, passwordSnapshot)
+                        }
+                    }
                     val downloadArgv = SftpActionBuilder.buildDownloadCommand(
                         manifest = manifest,
                         baseValues = baseValuesSnapshot,
                         batchSidecar = batchSidecar,
                         isInstalled = isModuleInstalledCheck,
+                        useAskpass = askpassSidecar != null,
                     )
                     val config = ExecutionConfig(
                         mode = executionMode,
                         workingDirectory = ExecutionConfig.DEFAULT_WORKING_DIRECTORY,
                         rootfsPath = withContext(Dispatchers.IO) { rootfsDir.canonicalPath },
+                        extraEnvironment = askpassSidecar?.buildEnvironment().orEmpty(),
                     )
                     executionBackend.execute(downloadArgv, config, logStore).collect { event ->
                         if (event is ExecutionEvent.Exited) {
@@ -715,9 +726,11 @@ fun ToolDetailScreen(
                     watcherJob.cancel()
                     val dl = downloadSidecarRef.get()
                     val batch = batchSidecar
+                    val askpass = askpassSidecar
                     withContext(NonCancellable + Dispatchers.IO) {
                         dl?.cleanup()
                         batch?.cleanup()
+                        askpass?.cleanup()
                     }
                     if (runningJob === currentJob) {
                         runningJob = null
@@ -1252,6 +1265,7 @@ fun ToolDetailScreen(
                 database = database,
                 table = table,
                 isInstalled = isInstalled,
+                isInteractiveSessionRunning = isInteractiveRunning,
             )
         ) {
             return
@@ -1398,6 +1412,7 @@ fun ToolDetailScreen(
                 database = database,
                 table = table,
                 isInstalled = isInstalled,
+                isInteractiveSessionRunning = isInteractiveRunning,
             )
         ) {
             return
@@ -1512,6 +1527,7 @@ fun ToolDetailScreen(
                 database = database,
                 table = table,
                 isInstalled = isInstalled,
+                isInteractiveSessionRunning = isInteractiveRunning,
             )
         ) {
             return
@@ -1669,6 +1685,7 @@ fun ToolDetailScreen(
         if (!VisualExplorerUiPolicy.canTriggerFileExplorerAction(
                 isRunning = runningJob?.isActive == true,
                 isInstalled = isInstalled,
+                isInteractiveSessionRunning = isInteractiveRunning,
             )
         ) {
             return
@@ -1676,6 +1693,7 @@ fun ToolDetailScreen(
 
         val capturedConnectionKey = currentSmbConnectionKey
         val baseValues = formState.values
+        val passwordSnapshot = credentialPassword
         val opLabel = if (pathSegments.isEmpty()) {
             resources.getString(R.string.explorer_sftp_list_files)
         } else {
@@ -1692,20 +1710,30 @@ fun ToolDetailScreen(
         var prepJob: Job? = null
         prepJob = scope.launch {
             var batchSidecar: SftpBatchFileSidecar? = null
+            var askpassSidecar: SftpAskpassSidecar? = null
             var handedOff = false
             try {
                 val batchLines = SftpActionBuilder.buildListDirectoryBatchLines(pathSegments)
                 batchSidecar = withContext(Dispatchers.IO) {
                     SftpBatchFileSidecar.create(rootfsDir, batchLines)
                 }
+                if (passwordSnapshot.isNotEmpty()) {
+                    askpassSidecar = withContext(Dispatchers.IO) {
+                        SftpAskpassSidecar.create(rootfsDir, passwordSnapshot)
+                    }
+                }
                 val cmdArgv = SftpActionBuilder.buildListDirectoryCommand(
                     manifest = manifest,
                     baseValues = baseValues,
                     batchSidecar = batchSidecar,
                     isInstalled = isModuleInstalledCheck,
+                    useAskpass = askpassSidecar != null,
                 )
-                val sidecarToClose = batchSidecar
+                val extraEnv = askpassSidecar?.buildEnvironment().orEmpty()
+                val batchToClose = batchSidecar
+                val askpassToClose = askpassSidecar
                 batchSidecar = null
+                askpassSidecar = null
                 handedOff = true
                 if (runningJob === prepJob) {
                     runningJob = null
@@ -1713,7 +1741,11 @@ fun ToolDetailScreen(
                 launchStandardProcess(
                     argv = cmdArgv,
                     enableNmapSidecar = false,
-                    onCleanupSidecar = { sidecarToClose.cleanup() },
+                    extraEnvironment = extraEnv,
+                    onCleanupSidecar = {
+                        batchToClose.cleanup()
+                        askpassToClose?.cleanup()
+                    },
                     isSameConnection = {
                         VisualExplorerUiPolicy.fileConnectionKey(manifest.id, formState.values, smbDomain) == capturedConnectionKey
                     },
@@ -1732,13 +1764,19 @@ fun ToolDetailScreen(
                     },
                 )
             } catch (ce: CancellationException) {
-                batchSidecar?.let { s ->
-                    withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
+                val b = batchSidecar
+                val a = askpassSidecar
+                withContext(NonCancellable + Dispatchers.IO) {
+                    b?.cleanup()
+                    a?.cleanup()
                 }
                 throw ce
             } catch (e: Exception) {
-                batchSidecar?.let { s ->
-                    withContext(NonCancellable + Dispatchers.IO) { s.cleanup() }
+                val b = batchSidecar
+                val a = askpassSidecar
+                withContext(NonCancellable + Dispatchers.IO) {
+                    b?.cleanup()
+                    a?.cleanup()
                 }
                 val msg = e.message ?: e::class.java.simpleName
                 fileExplorerState = fileExplorerState.copy(activeOperation = null, lastError = msg)
@@ -1775,6 +1813,7 @@ fun ToolDetailScreen(
         if (!VisualExplorerUiPolicy.canTriggerFileExplorerAction(
                 isRunning = runningJob?.isActive == true,
                 isInstalled = isInstalled,
+                isInteractiveSessionRunning = isInteractiveRunning,
             )
         ) {
             return
@@ -2681,7 +2720,13 @@ fun ToolDetailScreen(
                                 val passwordLabel = when {
                                     isPostgres -> stringResource(R.string.credential_psql_password_label)
                                     isRedisCli -> stringResource(R.string.credential_redis_password_label)
+                                    isSftp -> stringResource(R.string.credential_sftp_password_label)
                                     else -> stringResource(R.string.credential_password_label)
+                                }
+                                val transientNote = if (isSftp) {
+                                    stringResource(R.string.credential_sftp_transient_note)
+                                } else {
+                                    stringResource(R.string.credential_transient_note)
                                 }
                                 SessionCredentialsCard(
                                     password = credentialPassword,
@@ -2696,6 +2741,7 @@ fun ToolDetailScreen(
                                     targetShare = smbShareName,
                                     onTargetShareChange = { smbShareName = it },
                                     passwordLabel = passwordLabel,
+                                    transientNote = transientNote,
                                 )
                             }
                         }
@@ -3146,6 +3192,9 @@ fun ToolDetailScreen(
                                             )
                                         },
                                         onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
+                                        isInteractiveSessionRunning = isInteractiveRunning,
+                                        canOpenInteractiveTerminal = canOpenTerminal,
+                                        onOpenInteractiveTerminal = { onOpenInteractiveTerminal?.invoke(manifest) },
                                     )
                                 }
                                 ExplorerMode.FILE_EXPLORER -> {
@@ -3185,7 +3234,7 @@ fun ToolDetailScreen(
                                             }
                                         },
                                         onDownloadFile = { entry ->
-                                            if (!isInstalled || runningJob?.isActive == true) return@fileExplorerItems
+                                            if (!isInstalled || runningJob?.isActive == true || isInteractiveRunning) return@fileExplorerItems
                                             if (!entry.isSafeName) {
                                                 scope.launch {
                                                     snackbarHostState.showSnackbar(
@@ -3235,6 +3284,9 @@ fun ToolDetailScreen(
                                         onViewRawOutput = { outputViewMode = OutputViewMode.RAW_OUTPUT },
                                         skipShares = VisualExplorerUiPolicy.shouldSkipSharesForFileExplorer(manifest),
                                         authInteractiveHint = if (isSftp) sftpAuthInteractiveHint else null,
+                                        isInteractiveSessionRunning = isInteractiveRunning,
+                                        canOpenInteractiveTerminal = canOpenTerminal,
+                                        onOpenInteractiveTerminal = { onOpenInteractiveTerminal?.invoke(manifest) },
                                     )
                                 }
                                 ExplorerMode.BINARY_JSON -> {
@@ -3936,6 +3988,7 @@ private fun SessionCredentialsCard(
     onTargetShareChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     passwordLabel: String = stringResource(R.string.credential_password_label),
+    transientNote: String = stringResource(R.string.credential_transient_note),
 ) {
     OutlinedCard(modifier = modifier.fillMaxWidth()) {
         Column(
@@ -3949,7 +4002,7 @@ private fun SessionCredentialsCard(
                 style = MaterialTheme.typography.titleSmall,
             )
             Text(
-                text = stringResource(R.string.credential_transient_note),
+                text = transientNote,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

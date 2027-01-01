@@ -337,11 +337,25 @@ class InteractiveSessionUiPolicyTest {
     }
 
     @Test
-    fun isSecretInputMaskedCoversAllCombinations() {
+    fun isSecretInputMaskedCoversAllCombinations(): Unit {
         assertFalse(InteractiveSessionUiPolicy.isSecretInputMasked(isEchoDisabled = false, manualMaskEnabled = false))
         assertTrue(InteractiveSessionUiPolicy.isSecretInputMasked(isEchoDisabled = true, manualMaskEnabled = false))
         assertTrue(InteractiveSessionUiPolicy.isSecretInputMasked(isEchoDisabled = false, manualMaskEnabled = true))
         assertTrue(InteractiveSessionUiPolicy.isSecretInputMasked(isEchoDisabled = true, manualMaskEnabled = true))
+        assertTrue(
+            InteractiveSessionUiPolicy.isSecretInputMasked(
+                isEchoDisabled = false,
+                manualMaskEnabled = false,
+                isPasswordPromptActive = true,
+            )
+        )
+        assertFalse(
+            InteractiveSessionUiPolicy.isSecretInputMasked(
+                isEchoDisabled = false,
+                manualMaskEnabled = false,
+                isPasswordPromptActive = false,
+            )
+        )
     }
 
     @Test
