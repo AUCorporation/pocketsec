@@ -41,6 +41,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -534,6 +535,8 @@ fun ToolDetailScreen(
     }
     var pendingDownloadEntry by remember(manifest.id) { mutableStateOf<RemoteFileEntry?>(null) }
     var pendingDeleteRequest by remember(manifest.id) { mutableStateOf<PendingFileDeleteRequest?>(null) }
+    var pendingCreateDirContext by remember(manifest.id) { mutableStateOf<PendingCreateDirectoryContext?>(null) }
+    var createDirNameInput by remember(manifest.id) { mutableStateOf("") }
     var sftpAuthInteractiveHint by remember(manifest.id) {
         mutableStateOf(scopedRetainedState?.sftpAuthInteractiveHint)
     }
@@ -541,6 +544,8 @@ fun ToolDetailScreen(
     LaunchedEffect(isInteractiveRunning) {
         if (isInteractiveRunning) {
             pendingDeleteRequest = null
+            pendingCreateDirContext = null
+            createDirNameInput = ""
         }
     }
 
@@ -633,6 +638,8 @@ fun ToolDetailScreen(
                 fileExplorerState = RemoteFileExplorerState()
                 sftpAuthInteractiveHint = null
                 pendingDeleteRequest = null
+                pendingCreateDirContext = null
+                createDirNameInput = ""
             }
             scopedRetainedState?.fileTrackedConnectionKey = currentSmbConnectionKey
         }
@@ -2502,6 +2509,286 @@ fun ToolDetailScreen(
         )
     }
 
+    fun triggerRemoteCreateDirectory(
+        context: PendingCreateDirectoryContext,
+        dirName: String,
+    ) {
+        try {
+            ToolExecutionGuard.requireInstalled(manifest, isModuleInstalledCheck)
+        } catch (exception: ModuleNotInstalledException) {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    exception.message ?: resources.getString(R.string.module_not_installed_banner)
+                )
+            }
+            return
+        }
+        if (!isRootfsReady) {
+            scope.launch {
+                snackbarHostState.showSnackbar(resources.getString(R.string.form_runtime_required))
+            }
+            return
+        }
+        val anyActive = InteractiveSessionUiPolicy.isAnyExecutionActive(
+            isInteractiveRunning = isInteractiveRunning,
+            isStandardJobActive = runningJob?.isActive == true,
+        )
+        val canConnectFileAction = if (isSftp) {
+            !(formState.values["host"] as? String).isNullOrBlank()
+        } else {
+            !(formState.values["list_host"] as? String).isNullOrBlank()
+        }
+        if (!VisualExplorerUiPolicy.canConfirmCreateDirectory(
+                isRunning = anyActive,
+                isInstalled = isInstalled,
+                canConnect = canConnectFileAction,
+                skipShares = isSftp,
+                selectedShare = context.share,
+                dirName = dirName,
+                isInteractiveSessionRunning = isInteractiveRunning,
+            )
+        ) {
+            return
+        }
+
+        val capturedConnectionKey = currentSmbConnectionKey
+        val baseValuesSnapshot = formState.values
+        val passwordSnapshot = credentialPassword
+        val domainSnapshot = smbDomain.trim()
+        val noPassSnapshot = smbNoPass
+        val smbHost = (baseValuesSnapshot["list_host"] as? String).orEmpty().trim()
+        val smbPort = (baseValuesSnapshot["port"] as? String)?.trim()?.toIntOrNull()
+        val smbUserSnapshot = (baseValuesSnapshot["user"] as? String)?.trim().orEmpty()
+
+        lastRunWasInteractive = false
+        scopedRetainedState?.lastRunWasInteractive = false
+        fileExplorerState = fileExplorerState.copy(
+            activeOperation = resources.getString(R.string.explorer_files_creating_dir, dirName),
+            lastError = null,
+        )
+
+        var createDirJob: Job? = null
+        createDirJob = scope.launch {
+            val batchSidecarRef = AtomicReference<SftpBatchFileSidecar?>(null)
+            val askpassSidecarRef = AtomicReference<SftpAskpassSidecar?>(null)
+            val authSidecarRef = AtomicReference<SmbAuthFileSidecar?>(null)
+            var lastExitCode: Int? = null
+            var createSucceeded = false
+
+            try {
+                val argv: List<String>
+                val extraEnv: Map<String, String>
+                if (isSftp) {
+                    val batchLines = SftpActionBuilder.buildCreateDirectoryBatchLines(
+                        currentPath = context.pathSegments,
+                        dirName = dirName,
+                    )
+                    val batchSidecar = withContext(Dispatchers.IO) {
+                        SftpBatchFileSidecar.create(rootfsDir, batchLines).also(batchSidecarRef::set)
+                    }
+                    val askpassSidecar = if (passwordSnapshot.isNotEmpty()) {
+                        withContext(Dispatchers.IO) {
+                            SftpAskpassSidecar.create(rootfsDir, passwordSnapshot).also(askpassSidecarRef::set)
+                        }
+                    } else {
+                        null
+                    }
+                    argv = SftpActionBuilder.buildCreateDirectoryCommand(
+                        manifest = manifest,
+                        baseValues = baseValuesSnapshot,
+                        batchSidecar = batchSidecar,
+                        isInstalled = isModuleInstalledCheck,
+                        useAskpass = askpassSidecar != null,
+                    )
+                    extraEnv = askpassSidecar?.buildEnvironment().orEmpty()
+                } else {
+                    val authSidecar = if (!noPassSnapshot && smbUserSnapshot.isNotBlank() &&
+                        (passwordSnapshot.isNotEmpty() || domainSnapshot.isNotBlank())
+                    ) {
+                        withContext(Dispatchers.IO) {
+                            SmbAuthFileSidecar.create(
+                                rootfsDir = rootfsDir,
+                                username = smbUserSnapshot,
+                                password = passwordSnapshot,
+                                domain = domainSnapshot.ifBlank { null },
+                            ).also(authSidecarRef::set)
+                        }
+                    } else {
+                        null
+                    }
+                    argv = SmbClientActionBuilder.buildCreateDirectoryCommand(
+                        host = smbHost,
+                        share = context.share.orEmpty(),
+                        pathSegments = context.pathSegments,
+                        dirName = dirName,
+                        port = smbPort,
+                        noPass = noPassSnapshot,
+                        user = smbUserSnapshot.ifBlank { null },
+                        authSidecar = authSidecar,
+                    )
+                    extraEnv = emptyMap()
+                }
+
+                logStore.clear()
+                outputDirty.set(false)
+                outputLines = emptyList()
+
+                val config = ExecutionConfig(
+                    mode = executionMode,
+                    workingDirectory = ExecutionConfig.DEFAULT_WORKING_DIRECTORY,
+                    rootfsPath = withContext(Dispatchers.IO) { rootfsDir.canonicalPath },
+                    extraEnvironment = extraEnv,
+                )
+                executionBackend.execute(argv, config, logStore).collect { event ->
+                    if (event is ExecutionEvent.Exited) {
+                        lastExitCode = event.exitCode
+                        logStore.append(
+                            LogLine(
+                                timestampMs = System.currentTimeMillis(),
+                                stream = StreamType.SYSTEM,
+                                text = resources.getString(R.string.form_exit_code, event.exitCode),
+                            )
+                        )
+                    }
+                }
+                val finalLines = logStore.snapshot()
+                outputLines = finalLines
+
+                if (lastExitCode == 0) {
+                    createSucceeded = true
+                } else {
+                    val alreadyExists = finalLines.any { line ->
+                        val lower = line.text.lowercase()
+                        "already exists" in lower || "object_name_collision" in lower
+                    }
+                    val detail = if (alreadyExists) {
+                        resources.getString(R.string.explorer_files_create_dir_exists)
+                    } else {
+                        resources.getString(R.string.form_exit_code, lastExitCode ?: -1)
+                    }
+                    val msg = resources.getString(R.string.explorer_files_create_dir_failed, detail)
+                    fileExplorerState = fileExplorerState.copy(lastError = msg)
+                    snackbarHostState.showSnackbar(msg)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                val detail = e.message ?: e::class.java.simpleName
+                val msg = resources.getString(R.string.explorer_files_create_dir_failed, detail)
+                fileExplorerState = fileExplorerState.copy(lastError = msg)
+                snackbarHostState.showSnackbar(msg)
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    batchSidecarRef.get()?.cleanup()
+                    askpassSidecarRef.get()?.cleanup()
+                    authSidecarRef.get()?.cleanup()
+                }
+                if (runningJob === createDirJob) {
+                    runningJob = null
+                    fileExplorerState = fileExplorerState.copy(activeOperation = null)
+                }
+            }
+
+            if (createSucceeded) {
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        resources.getString(R.string.explorer_files_create_dir_succeeded, dirName)
+                    )
+                }
+                if (VisualExplorerUiPolicy.fileConnectionKey(manifest.id, formState.values, smbDomain) ==
+                    capturedConnectionKey
+                ) {
+                    if (isSftp) {
+                        triggerSftpBrowse(pathSegments = context.pathSegments)
+                    } else if (!context.share.isNullOrBlank()) {
+                        triggerSmbBrowse(share = context.share, pathSegments = context.pathSegments)
+                    }
+                }
+            }
+        }
+        runningJob = createDirJob
+    }
+
+    val activeCreateDirContext = pendingCreateDirContext
+    if (activeCreateDirContext != null) {
+        val validationError = if (createDirNameInput.isEmpty()) {
+            null
+        } else {
+            VisualExplorerUiPolicy.validateNewDirectoryName(createDirNameInput)
+        }
+        val anyActiveForCreate = InteractiveSessionUiPolicy.isAnyExecutionActive(
+            isInteractiveRunning = isInteractiveRunning,
+            isStandardJobActive = runningJob?.isActive == true,
+        )
+        val canConnectForCreate = if (isSftp) {
+            !(formState.values["host"] as? String).isNullOrBlank()
+        } else {
+            !(formState.values["list_host"] as? String).isNullOrBlank()
+        }
+        val canConfirmCreate = VisualExplorerUiPolicy.canConfirmCreateDirectory(
+            isRunning = anyActiveForCreate,
+            isInstalled = isInstalled,
+            canConnect = canConnectForCreate,
+            skipShares = isSftp,
+            selectedShare = activeCreateDirContext.share,
+            dirName = createDirNameInput,
+            isInteractiveSessionRunning = isInteractiveRunning,
+        )
+        AlertDialog(
+            onDismissRequest = {
+                pendingCreateDirContext = null
+                createDirNameInput = ""
+            },
+            title = { Text(text = stringResource(R.string.explorer_files_create_dir_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(
+                            R.string.explorer_files_create_dir_target,
+                            activeCreateDirContext.targetDisplayPath,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = createDirNameInput,
+                        onValueChange = { createDirNameInput = it },
+                        label = { Text(text = stringResource(R.string.explorer_files_create_dir_label)) },
+                        singleLine = true,
+                        isError = validationError != null,
+                        supportingText = validationError?.let { errorText ->
+                            { Text(text = errorText) }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                FilledTonalButton(
+                    enabled = canConfirmCreate,
+                    onClick = {
+                        val dirName = createDirNameInput
+                        pendingCreateDirContext = null
+                        createDirNameInput = ""
+                        triggerRemoteCreateDirectory(activeCreateDirContext, dirName)
+                    },
+                ) {
+                    Text(text = stringResource(R.string.explorer_files_create_dir_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingCreateDirContext = null
+                        createDirNameInput = ""
+                    },
+                ) {
+                    Text(text = stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
     fun triggerSqlmapGuidedStep(
         step: SqlmapGuidedStep,
         database: String?,
@@ -3841,6 +4128,32 @@ fun ToolDetailScreen(
                                                     currentPath = fileExplorerState.currentPath,
                                                     entryName = entry.name,
                                                 ),
+                                                share = fileExplorerState.selectedShare,
+                                                pathSegments = fileExplorerState.currentPath,
+                                            )
+                                        },
+                                        onCreateDirectory = {
+                                            val skipShares =
+                                                VisualExplorerUiPolicy.shouldSkipSharesForFileExplorer(manifest)
+                                            if (!VisualExplorerUiPolicy.canTriggerFileExplorerCreateDirectory(
+                                                    isRunning = runningJob?.isActive == true,
+                                                    isInstalled = isInstalled,
+                                                    canConnect = canConnectFile,
+                                                    skipShares = skipShares,
+                                                    selectedShare = fileExplorerState.selectedShare,
+                                                    isInteractiveSessionRunning = isInteractiveRunning,
+                                                )
+                                            ) {
+                                                return@fileExplorerItems
+                                            }
+                                            createDirNameInput = ""
+                                            pendingCreateDirContext = PendingCreateDirectoryContext(
+                                                targetDisplayPath =
+                                                    VisualExplorerUiPolicy.formatRemoteCurrentDirectoryPath(
+                                                        skipShares = skipShares,
+                                                        selectedShare = fileExplorerState.selectedShare,
+                                                        currentPath = fileExplorerState.currentPath,
+                                                    ),
                                                 share = fileExplorerState.selectedShare,
                                                 pathSegments = fileExplorerState.currentPath,
                                             )

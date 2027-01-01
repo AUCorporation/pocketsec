@@ -441,6 +441,7 @@ fun LazyListScope.fileExplorerItems(
     canOpenInteractiveTerminal: Boolean = false,
     onOpenInteractiveTerminal: () -> Unit = {},
     onUploadFile: () -> Unit = {},
+    onCreateDirectory: () -> Unit = {},
     onDeleteEntry: (RemoteFileEntry) -> Unit = {},
 ) {
     val selectedShare = state.selectedShare
@@ -450,6 +451,14 @@ fun LazyListScope.fileExplorerItems(
     ) == VisualExplorerUiPolicy.HybridExplorerEmptyStateMode.PAUSED_FOR_LIVE_SESSION
     val actionsEnabled = isInstalled && !isRunning && !isInteractiveSessionRunning && canConnect
     val uploadEnabled = VisualExplorerUiPolicy.canTriggerFileExplorerUpload(
+        isRunning = isRunning,
+        isInstalled = isInstalled,
+        canConnect = canConnect,
+        skipShares = skipShares,
+        selectedShare = selectedShare,
+        isInteractiveSessionRunning = isInteractiveSessionRunning,
+    )
+    val createDirEnabled = VisualExplorerUiPolicy.canTriggerFileExplorerCreateDirectory(
         isRunning = isRunning,
         isInstalled = isInstalled,
         canConnect = canConnect,
@@ -618,6 +627,9 @@ fun LazyListScope.fileExplorerItems(
                 }
                 OutlinedButton(enabled = uploadEnabled, onClick = onUploadFile) {
                     Text(text = stringResource(R.string.explorer_files_upload_file))
+                }
+                OutlinedButton(enabled = createDirEnabled, onClick = onCreateDirectory) {
+                    Text(text = stringResource(R.string.explorer_files_create_directory))
                 }
             }
         }

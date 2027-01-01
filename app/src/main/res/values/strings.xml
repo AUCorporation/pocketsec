@@ -333,6 +333,15 @@
     <string name="explorer_files_delete_succeeded">Deleted %1$s.</string>
     <string name="explorer_files_delete_failed">Delete failed: %1$s</string>
     <string name="explorer_files_delete_dir_not_empty">Directory is not empty; only empty directories can be deleted.</string>
+    <string name="explorer_files_create_directory">Create Directory…</string>
+    <string name="explorer_files_create_dir_title">Create Directory</string>
+    <string name="explorer_files_create_dir_target">Location: %1$s</string>
+    <string name="explorer_files_create_dir_label">Directory name</string>
+    <string name="explorer_files_create_dir_confirm">Create</string>
+    <string name="explorer_files_creating_dir">Creating %1$s…</string>
+    <string name="explorer_files_create_dir_succeeded">Created directory %1$s.</string>
+    <string name="explorer_files_create_dir_failed">Create directory failed: %1$s</string>
+    <string name="explorer_files_create_dir_exists">A file or directory with that name already exists.</string>
 
     <!-- Radare2 Binary Explorer & Interactive Quick Commands -->
     <string name="explorer_r2_tab_sections">Sections</string>

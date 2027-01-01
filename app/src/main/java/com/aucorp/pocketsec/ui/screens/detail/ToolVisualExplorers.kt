@@ -55,6 +55,7 @@ import com.aucorp.pocketsec.core.explorer.PortHandoffPlanner
 import com.aucorp.pocketsec.core.explorer.PortHandoffTarget
 import com.aucorp.pocketsec.core.explorer.PostgresExplorerStep
 import com.aucorp.pocketsec.core.explorer.PostgresIdentifierValidator
+import com.aucorp.pocketsec.core.explorer.RemoteDirectoryNameValidator
 import com.aucorp.pocketsec.core.explorer.RemoteFileEntry
 import com.aucorp.pocketsec.core.explorer.SearchSploitEntry
 import com.aucorp.pocketsec.core.explorer.SearchSploitExplorerResult
@@ -127,6 +128,15 @@ data class SqlmapGuidedUiState(
 data class PendingFileDeleteRequest(
     val entry: RemoteFileEntry,
     val remoteDisplayPath: String,
+    val share: String?,
+    val pathSegments: List<String>,
+)
+
+/**
+ * Pending target context for creating a new remote SFTP/SMB directory inside the active path.
+ */
+data class PendingCreateDirectoryContext(
+    val targetDisplayPath: String,
     val share: String?,
     val pathSegments: List<String>,
 )
@@ -276,6 +286,55 @@ object VisualExplorerUiPolicy {
             (currentPath + entryName).joinToString("/")
         } else {
             (listOfNotNull(selectedShare?.takeIf { it.isNotBlank() }) + currentPath + entryName).joinToString("/")
+        }
+    }
+
+    fun canTriggerFileExplorerCreateDirectory(
+        isRunning: Boolean,
+        isInstalled: Boolean = true,
+        canConnect: Boolean = true,
+        skipShares: Boolean = false,
+        selectedShare: String? = null,
+        isInteractiveSessionRunning: Boolean = false,
+    ): Boolean {
+        return isInstalled &&
+            !isRunning &&
+            !isInteractiveSessionRunning &&
+            canConnect &&
+            (skipShares || !selectedShare.isNullOrBlank())
+    }
+
+    fun validateNewDirectoryName(name: String): String? =
+        RemoteDirectoryNameValidator.unsafeReason(name)
+
+    fun canConfirmCreateDirectory(
+        isRunning: Boolean,
+        isInstalled: Boolean = true,
+        canConnect: Boolean = true,
+        skipShares: Boolean = false,
+        selectedShare: String? = null,
+        dirName: String,
+        isInteractiveSessionRunning: Boolean = false,
+    ): Boolean {
+        return canTriggerFileExplorerCreateDirectory(
+            isRunning = isRunning,
+            isInstalled = isInstalled,
+            canConnect = canConnect,
+            skipShares = skipShares,
+            selectedShare = selectedShare,
+            isInteractiveSessionRunning = isInteractiveSessionRunning,
+        ) && RemoteDirectoryNameValidator.isValid(dirName)
+    }
+
+    fun formatRemoteCurrentDirectoryPath(
+        skipShares: Boolean,
+        selectedShare: String?,
+        currentPath: List<String>,
+    ): String {
+        return if (skipShares) {
+            if (currentPath.isEmpty()) "~" else currentPath.joinToString("/")
+        } else {
+            (listOfNotNull(selectedShare?.takeIf { it.isNotBlank() }) + currentPath).joinToString("/")
         }
     }
 

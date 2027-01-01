@@ -960,6 +960,175 @@ class VisualExplorerUiPolicyTest {
         assertEquals(null, pending)
     }
 
+    @Test
+    fun fileExplorerCreateDirectoryPoliciesValidateGuardsAndNames() {
+        // Trigger locks: running standard job, active interactive session, uninstalled, !canConnect, SMB root
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerFileExplorerCreateDirectory(
+                isRunning = true,
+                isInstalled = true,
+                canConnect = true,
+                skipShares = true,
+            )
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerFileExplorerCreateDirectory(
+                isRunning = false,
+                isInstalled = true,
+                canConnect = true,
+                skipShares = true,
+                isInteractiveSessionRunning = true,
+            )
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerFileExplorerCreateDirectory(
+                isRunning = false,
+                isInstalled = false,
+                canConnect = true,
+                skipShares = true,
+            )
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerFileExplorerCreateDirectory(
+                isRunning = false,
+                isInstalled = true,
+                canConnect = false,
+                skipShares = true,
+            )
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerFileExplorerCreateDirectory(
+                isRunning = false,
+                isInstalled = true,
+                canConnect = true,
+                skipShares = false,
+                selectedShare = null,
+            )
+        )
+        // Allowed for SFTP and inside an SMB share when idle
+        assertTrue(
+            VisualExplorerUiPolicy.canTriggerFileExplorerCreateDirectory(
+                isRunning = false,
+                isInstalled = true,
+                canConnect = true,
+                skipShares = true,
+            )
+        )
+        assertTrue(
+            VisualExplorerUiPolicy.canTriggerFileExplorerCreateDirectory(
+                isRunning = false,
+                isInstalled = true,
+                canConnect = true,
+                skipShares = false,
+                selectedShare = "public",
+            )
+        )
+
+        // Valid directory names pass validation and confirmation when idle
+        for (validName in listOf("loot", "notes_2027", "sub-dir.1", "My Reports")) {
+            assertEquals(null, VisualExplorerUiPolicy.validateNewDirectoryName(validName))
+            assertTrue(
+                VisualExplorerUiPolicy.canConfirmCreateDirectory(
+                    isRunning = false,
+                    isInstalled = true,
+                    canConnect = true,
+                    skipShares = true,
+                    selectedShare = null,
+                    dirName = validName,
+                )
+            )
+        }
+
+        // Invalid names blocked before confirmation
+        val invalidNames = listOf(
+            "",
+            "   ",
+            ".",
+            "..",
+            "a/b",
+            "a\\b",
+            "a;id",
+            "dir*",
+            "dir[0]",
+            "-flag",
+            "bad\nname",
+            "bad\u0000name",
+            "a".repeat(256),
+        )
+        for (badName in invalidNames) {
+            assertTrue(
+                "Expected validation error for '$badName'",
+                VisualExplorerUiPolicy.validateNewDirectoryName(badName) != null,
+            )
+            assertFalse(
+                "Expected confirm blocked for '$badName'",
+                VisualExplorerUiPolicy.canConfirmCreateDirectory(
+                    isRunning = false,
+                    isInstalled = true,
+                    canConnect = true,
+                    skipShares = true,
+                    selectedShare = null,
+                    dirName = badName,
+                ),
+            )
+        }
+
+        // Even with valid name, confirmation stays locked while running / interactive / SMB root
+        assertFalse(
+            VisualExplorerUiPolicy.canConfirmCreateDirectory(
+                isRunning = true,
+                isInstalled = true,
+                canConnect = true,
+                skipShares = true,
+                dirName = "loot",
+            )
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canConfirmCreateDirectory(
+                isRunning = false,
+                isInstalled = true,
+                canConnect = true,
+                skipShares = true,
+                dirName = "loot",
+                isInteractiveSessionRunning = true,
+            )
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canConfirmCreateDirectory(
+                isRunning = false,
+                isInstalled = true,
+                canConnect = true,
+                skipShares = false,
+                selectedShare = null,
+                dirName = "loot",
+            )
+        )
+
+        // Display path formatting & pending context model
+        assertEquals("~", VisualExplorerUiPolicy.formatRemoteCurrentDirectoryPath(true, null, emptyList()))
+        assertEquals(
+            "loot/notes",
+            VisualExplorerUiPolicy.formatRemoteCurrentDirectoryPath(true, null, listOf("loot", "notes")),
+        )
+        assertEquals("public", VisualExplorerUiPolicy.formatRemoteCurrentDirectoryPath(false, "public", emptyList()))
+        assertEquals(
+            "public/sub/nested",
+            VisualExplorerUiPolicy.formatRemoteCurrentDirectoryPath(false, "public", listOf("sub", "nested")),
+        )
+        var pending: PendingCreateDirectoryContext? = PendingCreateDirectoryContext(
+            targetDisplayPath = VisualExplorerUiPolicy.formatRemoteCurrentDirectoryPath(
+                skipShares = false,
+                selectedShare = "public",
+                currentPath = listOf("sub"),
+            ),
+            share = "public",
+            pathSegments = listOf("sub"),
+        )
+        assertEquals("public/sub", pending?.targetDisplayPath)
+        pending = null
+        assertEquals(null, pending)
+    }
+
     private fun resolveAssetsDir(): File {
         val candidates = listOf(
             File("src/main/assets"),
