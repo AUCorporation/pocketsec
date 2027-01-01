@@ -258,6 +258,26 @@ object SftpActionBuilder {
     ): String = buildDeleteBatchLines(currentPath, entryName, isDirectory)
         .joinToString(separator = "\n", postfix = "\n")
 
+    fun buildCreateDirectoryBatchLines(
+        currentPath: List<String> = emptyList(),
+        dirName: String,
+    ): List<String> {
+        val validatedDir = RemoteDirectoryNameValidator.validate(dirName)
+        val safeDir = SftpPathValidator.validatePathSegment(validatedDir)
+        val remotePath = if (currentPath.isEmpty()) {
+            safeDir
+        } else {
+            "${SftpPathValidator.buildSafeRemotePath(currentPath)}/$safeDir"
+        }
+        return listOf("mkdir \"$remotePath\"")
+    }
+
+    fun buildCreateDirectoryBatch(
+        currentPath: List<String> = emptyList(),
+        dirName: String,
+    ): String = buildCreateDirectoryBatchLines(currentPath, dirName)
+        .joinToString(separator = "\n", postfix = "\n")
+
     fun buildListDirectoryCommand(
         manifest: ToolManifest,
         baseValues: Map<String, Any?>,
@@ -301,6 +321,20 @@ object SftpActionBuilder {
     )
 
     fun buildDeleteCommand(
+        manifest: ToolManifest,
+        baseValues: Map<String, Any?>,
+        batchSidecar: SftpBatchFileSidecar,
+        isInstalled: (String) -> Boolean = { true },
+        useAskpass: Boolean = false,
+    ): List<String> = buildBatchCommand(
+        manifest = manifest,
+        baseValues = baseValues,
+        batchSidecar = batchSidecar,
+        isInstalled = isInstalled,
+        useAskpass = useAskpass,
+    )
+
+    fun buildCreateDirectoryCommand(
         manifest: ToolManifest,
         baseValues: Map<String, Any?>,
         batchSidecar: SftpBatchFileSidecar,

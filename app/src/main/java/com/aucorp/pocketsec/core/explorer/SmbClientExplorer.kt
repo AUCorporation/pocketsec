@@ -69,13 +69,18 @@ object SmbPathValidator {
 
     private fun unsafeReasonForToken(token: String, label: String): String? {
         if (token.isBlank()) return "$label must not be blank."
-        if (token.length > MAX_NAME_LENGTH) return "$label exceeds $MAX_NAME_LENGTH characters."
-        if (token == "." || token == "..") return "$label must not be '.' or '..'."
+        val trimmed = token.trim()
+        if (token == "." || token == ".." || trimmed == "." || trimmed == "..") {
+            return "$label must not be '.' or '..'."
+        }
         if (token.trimStart().startsWith("-")) return "$label must not start with '-'."
         for (ch in token) {
-            if (ch in FORBIDDEN_CHARS || ch.isISOControl()) {
+            if (ch in FORBIDDEN_CHARS || ch.code < 0x20 || ch.code == 0x7F || ch.isISOControl()) {
                 return "$label contains disallowed character for smbclient."
             }
+        }
+        if (token.length > MAX_NAME_LENGTH || token.toByteArray(Charsets.UTF_8).size > MAX_NAME_LENGTH) {
+            return "$label exceeds $MAX_NAME_LENGTH bytes."
         }
         return null
     }
@@ -317,6 +322,39 @@ object SmbClientActionBuilder {
         } else {
             val dirPath = safeSegments.joinToString("/")
             "cd \"$dirPath\"; $op \"$safeEntry\""
+        }
+
+        val args = ArrayList<String>(10)
+        args.add("smbclient")
+        args.add("//$safeHost/$safeShare")
+        appendPortIfPresent(args, port)
+        appendAuthFlags(args, noPass = noPass, user = user, authSidecar = authSidecar, defaultNoPass = true)
+        args.add("-c")
+        args.add(smbCmd)
+        return args.toList()
+    }
+
+    fun buildCreateDirectoryCommand(
+        host: String,
+        share: String,
+        pathSegments: List<String> = emptyList(),
+        dirName: String,
+        port: Int? = null,
+        noPass: Boolean = false,
+        user: String? = null,
+        authSidecar: SmbAuthFileSidecar? = null,
+    ): List<String> {
+        val safeHost = validateHost(host)
+        val safeShare = SmbPathValidator.validateShareName(share)
+        val safeSegments = pathSegments.map { SmbPathValidator.validatePathSegment(it) }
+        val validatedDir = RemoteDirectoryNameValidator.validate(dirName)
+        val safeDir = SmbPathValidator.validatePathSegment(validatedDir)
+
+        val smbCmd = if (safeSegments.isEmpty()) {
+            "mkdir \"$safeDir\""
+        } else {
+            val dirPath = safeSegments.joinToString("/")
+            "cd \"$dirPath\"; mkdir \"$safeDir\""
         }
 
         val args = ArrayList<String>(10)

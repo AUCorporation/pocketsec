@@ -881,6 +881,127 @@ class SftpFileExplorerTest {
         )
     }
 
+    @Test
+    fun createDirectoryValidatorBatchAndCommandsEnforceSingleLevelMkdirAskpassAndUtf8Cap(): Unit {
+        val rootfs = tempFolder.newFolder("rootfs-sftp-mkdir")
+
+        // Valid single-segment directory names including spaces and exact 255 UTF-8 byte boundary.
+        val exact255Ascii = "a".repeat(255)
+        val exact255Utf8 = "é".repeat(127) + "a" // 127 * 2 + 1 = 255 UTF-8 bytes
+        for (valid in listOf("lab reports", "2026_notes", exact255Ascii, exact255Utf8)) {
+            assertTrue("Expected '$valid' to be valid", RemoteDirectoryNameValidator.isValid(valid))
+            assertEquals(valid, RemoteDirectoryNameValidator.validate(valid))
+        }
+
+        // Root and subdirectory single-level mkdir (NO -p).
+        val rootLines = SftpActionBuilder.buildCreateDirectoryBatchLines(
+            currentPath = emptyList(),
+            dirName = "lab reports",
+        )
+        assertEquals(listOf("mkdir \"lab reports\""), rootLines)
+        assertEquals(
+            "mkdir \"lab reports\"\n",
+            SftpActionBuilder.buildCreateDirectoryBatch(currentPath = emptyList(), dirName = "lab reports"),
+        )
+        assertEquals(
+            listOf("mkdir \"var/uploads/2026_notes\""),
+            SftpActionBuilder.buildCreateDirectoryBatchLines(
+                currentPath = listOf("var", "uploads"),
+                dirName = "2026_notes",
+            ),
+        )
+        assertEquals(
+            "mkdir \"var/uploads/2026_notes\"\n",
+            SftpActionBuilder.buildCreateDirectoryBatch(
+                currentPath = listOf("var", "uploads"),
+                dirName = "2026_notes",
+            ),
+        )
+
+        // Reject blank, traversal, leading dash, shell/glob metacharacters, control chars, and > 255 UTF-8 bytes.
+        val invalidNames = listOf(
+            "",
+            "   ",
+            ".",
+            "..",
+            " . ",
+            " .. ",
+            "-p",
+            " -evil",
+            "a/b",
+            "a\\b",
+            "a;id",
+            "a\"b",
+            "a'b",
+            "a`id`",
+            "!id",
+            "*.txt",
+            "dir?",
+            "dir[0-9]",
+            "dir]",
+            "a\$HOME",
+            "a\rb",
+            "a\nb",
+            "a\tb",
+            "a\u007Fb",
+            "a\u0000b",
+            "a".repeat(256),
+            "é".repeat(128), // 256 UTF-8 bytes
+        )
+        for (bad in invalidNames) {
+            assertFalse("Expected RemoteDirectoryNameValidator to reject '$bad'", RemoteDirectoryNameValidator.isValid(bad))
+            assertNotNull(RemoteDirectoryNameValidator.unsafeReason(bad))
+            assertThrows(IllegalArgumentException::class.java) {
+                RemoteDirectoryNameValidator.validate(bad)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                SftpActionBuilder.buildCreateDirectoryBatchLines(currentPath = emptyList(), dirName = bad)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                SftpActionBuilder.buildCreateDirectoryBatchLines(currentPath = listOf("var"), dirName = bad)
+            }
+        }
+
+        // Command builder enforces BatchMode ordering for askpass and uninstalled module guard.
+        val batchSidecar = SftpBatchFileSidecar.create(rootfs, rootLines)
+        try {
+            val baseValues = mapOf("host" to "10.10.10.10", "user" to "demo", "port" to "2222")
+
+            val batchModeCmd = SftpActionBuilder.buildCreateDirectoryCommand(
+                manifest = sftpManifest,
+                baseValues = baseValues,
+                batchSidecar = batchSidecar,
+                useAskpass = false,
+            )
+            val batchFlagIdx = batchModeCmd.indexOf("-b")
+            val batchYesIdx = batchModeCmd.indexOf("BatchMode=yes")
+            assertTrue(batchFlagIdx > 0 && batchYesIdx > 0 && batchModeCmd[batchYesIdx - 1] == "-o" && batchYesIdx < batchFlagIdx)
+            assertFalse(batchModeCmd.contains("BatchMode=no"))
+
+            val askpassCmd = SftpActionBuilder.buildCreateDirectoryCommand(
+                manifest = sftpManifest,
+                baseValues = baseValues,
+                batchSidecar = batchSidecar,
+                useAskpass = true,
+            )
+            val askpassFlagIdx = askpassCmd.indexOf("-b")
+            val batchNoIdx = askpassCmd.indexOf("BatchMode=no")
+            assertTrue(askpassFlagIdx > 0 && batchNoIdx > 0 && askpassCmd[batchNoIdx - 1] == "-o" && batchNoIdx < askpassFlagIdx)
+            assertFalse(askpassCmd.contains("BatchMode=yes"))
+
+            assertThrows(ModuleNotInstalledException::class.java) {
+                SftpActionBuilder.buildCreateDirectoryCommand(
+                    manifest = sftpManifest,
+                    baseValues = baseValues,
+                    batchSidecar = batchSidecar,
+                    isInstalled = { false },
+                )
+            }
+        } finally {
+            batchSidecar.cleanup()
+        }
+    }
+
     private fun runAskpassHelper(sidecar: SftpAskpassSidecar, prompt: String): Pair<Int, String> {
         val pb = ProcessBuilder(sidecar.helperHostFile.absolutePath, prompt)
         pb.environment()[SftpAskpassSidecar.ENV_SFTP_PASS_FILE] = sidecar.hostFile.absolutePath

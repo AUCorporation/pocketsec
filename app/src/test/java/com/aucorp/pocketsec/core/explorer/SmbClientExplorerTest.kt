@@ -459,4 +459,146 @@ class SmbClientExplorerTest {
         assertFalse(auth.hostFile.exists())
         assertFalse(staged.hostFile.exists())
     }
+
+    @Test
+    fun createDirectoryCommandBuildsSafeArgvRedactsAuthAndRejectsUnsafeSharePathAndDirNames(): Unit {
+        val rootfs = tempFolder.newFolder("rootfs-smb-mkdir")
+        val auth = SmbAuthFileSidecar.create(rootfs, username = "alice", password = "S3cret!Pass", domain = "LAB")
+
+        try {
+            // Share root mkdir with -N.
+            val rootNoPass = SmbClientActionBuilder.buildCreateDirectoryCommand(
+                host = "10.10.10.10",
+                share = "public",
+                dirName = "lab reports",
+                noPass = true,
+            )
+            assertEquals(
+                listOf("smbclient", "//10.10.10.10/public", "-N", "-c", "mkdir \"lab reports\""),
+                rootNoPass,
+            )
+
+            // Subdirectory mkdir with -A auth sidecar and port, redacting auth file path in preview.
+            val subdirAuth = SmbClientActionBuilder.buildCreateDirectoryCommand(
+                host = "10.10.10.10",
+                share = "backups",
+                pathSegments = listOf("2026", "lab reports"),
+                dirName = "é".repeat(127) + "a", // exact 255 UTF-8 bytes
+                port = 445,
+                authSidecar = auth,
+            )
+            assertEquals(
+                listOf(
+                    "smbclient",
+                    "//10.10.10.10/backups",
+                    "-p",
+                    "445",
+                    "-A",
+                    auth.guestFilePath,
+                    "-c",
+                    "cd \"2026/lab reports\"; mkdir \"${"é".repeat(127) + "a"}\"",
+                ),
+                subdirAuth,
+            )
+            assertFalse("Password must never appear in argv", subdirAuth.any { it.contains("S3cret!Pass") })
+            val preview = SmbClientActionBuilder.formatDisplayCommand(subdirAuth, authSidecar = auth)
+            assertTrue(preview.contains(SmbAuthFileSidecar.REDACTED_AUTH_PATH))
+            assertFalse(preview.contains(auth.guestFilePath))
+
+            // Reject blank and invalid share names.
+            for (badShare in listOf("", "   ", ".", "..", "-evil", "bad;share", "a/b", "a\"b", "a'b", "share*", "a\nb")) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    SmbClientActionBuilder.buildCreateDirectoryCommand(
+                        host = "10.10.10.10",
+                        share = badShare,
+                        dirName = "valid_dir",
+                        noPass = true,
+                    )
+                }
+            }
+
+            // Reject full forbidden chars, traversal, control chars, and > 255 UTF-8 bytes for dirName.
+            val invalidDirNames = listOf(
+                "",
+                "   ",
+                ".",
+                "..",
+                " . ",
+                " .. ",
+                "-p",
+                " -evil",
+                "a/b",
+                "a\\b",
+                "a;id",
+                "a\"b",
+                "a'b",
+                "a`id`",
+                "!id",
+                "*.txt",
+                "dir?",
+                "dir[0-9]",
+                "dir]",
+                "a\$HOME",
+                "a\rb",
+                "a\nb",
+                "a\tb",
+                "a\u007Fb",
+                "a\u0000b",
+                "a".repeat(256),
+                "é".repeat(128), // 256 UTF-8 bytes
+            )
+            for (badDir in invalidDirNames) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    SmbClientActionBuilder.buildCreateDirectoryCommand(
+                        host = "10.10.10.10",
+                        share = "public",
+                        dirName = badDir,
+                        noPass = true,
+                    )
+                }
+            }
+
+            // Reject forbidden chars, traversal, control chars, and > 255 UTF-8 bytes for pathSegments.
+            val invalidPathSegments = listOf(
+                "",
+                "   ",
+                ".",
+                "..",
+                " . ",
+                " .. ",
+                "-evil",
+                "a/b",
+                "a\\b",
+                "a;id",
+                "a\"b",
+                "a'b",
+                "a`id`",
+                "!id",
+                "*.txt",
+                "dir?",
+                "a\$HOME",
+                "a\rb",
+                "a\nb",
+                "a\tb",
+                "a\u007Fb",
+                "a\u0000b",
+                "a".repeat(256),
+                "é".repeat(128), // 256 UTF-8 bytes
+            )
+            for (badSeg in invalidPathSegments) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    SmbClientActionBuilder.buildCreateDirectoryCommand(
+                        host = "10.10.10.10",
+                        share = "public",
+                        pathSegments = listOf(badSeg),
+                        dirName = "valid_dir",
+                        noPass = true,
+                    )
+                }
+            }
+        } finally {
+            auth.cleanup()
+        }
+        assertFalse(auth.hostFile.exists())
+    }
 }
