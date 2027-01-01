@@ -619,7 +619,12 @@ int pocketsec_pty_is_echo_disabled(int master_fd) {
     if (tcgetattr(master_fd, &tio) != 0) {
         return 0;
     }
-    return ((tio.c_lflag & ECHO) == 0) ? 1 : 0;
+    /*
+     * Canonical password prompts (readpassphrase/getpass/sudo/su/stty -echo) clear ECHO while
+     * keeping ICANON enabled. Interactive raw/line-editing prompts (libedit/readline/ssh raw
+     * mode) clear BOTH ECHO and ICANON and must NOT trigger password masking.
+     */
+    return ((tio.c_lflag & ECHO) == 0 && (tio.c_lflag & ICANON) != 0) ? 1 : 0;
 }
 
 int pocketsec_pty_set_window_size(int master_fd, int rows, int cols) {

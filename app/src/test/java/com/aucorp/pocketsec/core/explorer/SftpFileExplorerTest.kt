@@ -25,7 +25,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 
 class SftpFileExplorerTest {
 
@@ -236,5 +239,173 @@ class SftpFileExplorerTest {
         val capped = SftpListParser.parseLinesAsync(many, dispatcher = dispatcher)
         assertTrue(capped.truncated)
         assertEquals(RemoteFileExplorerCaps.MAX_ENTRIES, capped.entries.size)
+    }
+
+    @Test
+    fun askpassSidecarAndActionBuilderSupportPasswordModeWithoutLeakingSecrets(): Unit {
+        val rootfs = tempFolder.newFolder("rootfs-sftp-askpass")
+        val secretPassword = "Sftp#Pass 2026!$"
+        val batchSidecar = SftpBatchFileSidecar.create(rootfs, listOf("ls -la"))
+        val askpassSidecar = SftpAskpassSidecar.create(rootfs, secretPassword)
+
+        try {
+            assertTrue(askpassSidecar.hostFile.isFile)
+            assertTrue(askpassSidecar.helperHostFile.isFile)
+            assertTrue(SftpAskpassSidecar.VALID_GUEST_PASS_FILE_REGEX.matches(askpassSidecar.guestFilePath))
+            assertEquals(SftpAskpassSidecar.HELPER_CONTAINER_PATH, askpassSidecar.helperGuestPath)
+
+            // Verify POSIX 0600 on pass sidecar and 0700 on helper script.
+            val passPerms = runCatching { Files.getPosixFilePermissions(askpassSidecar.hostFile.toPath()) }.getOrNull()
+            if (passPerms != null) {
+                assertEquals(PosixFilePermissions.fromString("rw-------"), passPerms)
+            }
+            val helperPerms = runCatching { Files.getPosixFilePermissions(askpassSidecar.helperHostFile.toPath()) }.getOrNull()
+            if (helperPerms != null) {
+                assertEquals(PosixFilePermissions.fromString("rwx------"), helperPerms)
+            }
+
+            // Environment contains strictly the 4 allowlisted non-secret keys (never raw password).
+            val env = askpassSidecar.buildEnvironment()
+            assertEquals(
+                mapOf(
+                    SftpAskpassSidecar.ENV_SSH_ASKPASS to SftpAskpassSidecar.HELPER_CONTAINER_PATH,
+                    SftpAskpassSidecar.ENV_SSH_ASKPASS_REQUIRE to SftpAskpassSidecar.ENV_SSH_ASKPASS_REQUIRE_FORCE,
+                    SftpAskpassSidecar.ENV_DISPLAY to SftpAskpassSidecar.ENV_DISPLAY_VALUE,
+                    SftpAskpassSidecar.ENV_SFTP_PASS_FILE to askpassSidecar.guestFilePath,
+                ),
+                env,
+            )
+            assertTrue(env.values.none { it.contains(secretPassword) })
+
+            // useAskpass = true omits BatchMode=yes and sets NumberOfPasswordPrompts=1 + ConnectTimeout=10.
+            val askpassCmd = SftpActionBuilder.buildListDirectoryCommand(
+                manifest = sftpManifest,
+                baseValues = mapOf("host" to "10.10.10.10", "user" to "demo", "port" to "2222"),
+                batchSidecar = batchSidecar,
+                useAskpass = true,
+            )
+            assertFalse("useAskpass=true must omit BatchMode=yes", askpassCmd.contains("BatchMode=yes"))
+            assertTrue(askpassCmd.contains("StrictHostKeyChecking=accept-new"))
+            assertTrue(askpassCmd.contains("NumberOfPasswordPrompts=1"))
+            assertTrue(askpassCmd.contains("ConnectTimeout=10"))
+            assertTrue(askpassCmd.none { it.contains(secretPassword) })
+
+            // useAskpass = false preserves BatchMode=yes and ConnectTimeout=15.
+            val batchCmd = SftpActionBuilder.buildListDirectoryCommand(
+                manifest = sftpManifest,
+                baseValues = mapOf("host" to "10.10.10.10", "user" to "demo"),
+                batchSidecar = batchSidecar,
+                useAskpass = false,
+            )
+            assertTrue(batchCmd.contains("BatchMode=yes"))
+            assertTrue(batchCmd.contains("ConnectTimeout=15"))
+            assertFalse(batchCmd.contains("NumberOfPasswordPrompts=1"))
+
+            // Display command redacts both batch path and askpass prefix and never leaks raw password.
+            val display = SftpActionBuilder.buildDisplayCommand(
+                argv = askpassCmd,
+                batchSidecar = batchSidecar,
+                hasAskpass = true,
+            )
+            assertTrue(display.startsWith(SftpAskpassSidecar.REDACTED_ASKPASS_ENV))
+            assertTrue(display.contains(SftpBatchFileSidecar.REDACTED_BATCH_PATH))
+            assertFalse(display.contains(batchSidecar.guestFilePath))
+            assertFalse(display.contains(secretPassword))
+        } finally {
+            batchSidecar.cleanup()
+            askpassSidecar.cleanup()
+        }
+        assertFalse("Askpass password file must be deleted on cleanup()", askpassSidecar.hostFile.exists())
+        assertTrue("Reusable static askpass helper stays staged", askpassSidecar.helperHostFile.isFile)
+
+        // Reject empty password and control characters (without echoing secret in exception).
+        assertThrows(IllegalArgumentException::class.java) {
+            SftpAskpassSidecar.create(rootfs, "")
+        }
+        for (bad in listOf("abc\ndef", "abc\rdef", "abc\u0000def", "abc\u0007def")) {
+            val ex = assertThrows(IllegalArgumentException::class.java) {
+                SftpAskpassSidecar.create(rootfs, bad)
+            }
+            assertFalse(ex.message.orEmpty().contains("abc"))
+        }
+
+        // Reject symlinked /tmp and symlinked helper path.
+        val outside = tempFolder.newFolder("outside-askpass")
+        val symTmpRootfs = tempFolder.newFolder("rootfs-sym-tmp")
+        Files.createSymbolicLink(File(symTmpRootfs, "tmp").toPath(), outside.toPath())
+        assertThrows(SecurityException::class.java) {
+            SftpAskpassSidecar.create(symTmpRootfs, "valid-pass")
+        }
+
+        val symHelperRootfs = tempFolder.newFolder("rootfs-sym-helper")
+        File(symHelperRootfs, "usr/local/bin").mkdirs()
+        val outsideTarget = File(outside, "fake-helper").apply { writeText("nope") }
+        Files.createSymbolicLink(
+            File(symHelperRootfs, SftpAskpassSidecar.HELPER_RELATIVE_PATH).toPath(),
+            outsideTarget.toPath(),
+        )
+        assertThrows(SecurityException::class.java) {
+            SftpAskpassSidecar.create(symHelperRootfs, "valid-pass")
+        }
+        assertEquals("nope", outsideTarget.readText())
+    }
+
+    @Test
+    fun askpassHelperScriptPrintsPasswordOnceAndRefusesHostKeyAndOtpPrompts(): Unit {
+        val rootfs = tempFolder.newFolder("rootfs-sftp-helper-exec")
+        val trickyPassword = "p@ss w0rd!#\$%^&*()'\"\\"
+
+        // 1. Standard SSH password prompt prints exact password and unlinks sidecar immediately.
+        val sidecar1 = SftpAskpassSidecar.create(rootfs, trickyPassword)
+        try {
+            val (rc1, out1) = runAskpassHelper(sidecar1, "u0_a194@127.0.0.1's password: ")
+            assertEquals(0, rc1)
+            assertEquals("$trickyPassword\n", out1)
+            assertFalse("Password sidecar must be unlinked after single read", sidecar1.hostFile.exists())
+
+            // Re-running after consumption fails closed with empty output.
+            val (rcAgain, outAgain) = runAskpassHelper(sidecar1, "u0_a194@127.0.0.1's password: ")
+            assertTrue(rcAgain != 0)
+            assertEquals("", outAgain)
+        } finally {
+            sidecar1.cleanup()
+        }
+
+        // 2. Key passphrase prompt prints exact password and unlinks sidecar.
+        val sidecar2 = SftpAskpassSidecar.create(rootfs, trickyPassword)
+        try {
+            val (rc2, out2) = runAskpassHelper(sidecar2, "Enter passphrase for key '/work/id_ed25519': ")
+            assertEquals(0, rc2)
+            assertEquals("$trickyPassword\n", out2)
+            assertFalse(sidecar2.hostFile.exists())
+        } finally {
+            sidecar2.cleanup()
+        }
+
+        // 3. Host-key confirmation and OTP/unknown prompts MUST exit non-zero with empty stdout.
+        for (refusedPrompt in listOf(
+            "Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
+            "The authenticity of host '10.10.10.10 (10.10.10.10)' can't be established.",
+            "ED25519 key fingerprint is SHA256:abcdef123456.",
+            "Verification code: ",
+        )) {
+            val sidecar = SftpAskpassSidecar.create(rootfs, trickyPassword)
+            try {
+                val (rc, out) = runAskpassHelper(sidecar, refusedPrompt)
+                assertTrue("Helper must exit non-zero for '$refusedPrompt'", rc != 0)
+                assertEquals("Helper must never leak password for '$refusedPrompt'", "", out)
+            } finally {
+                sidecar.cleanup()
+            }
+        }
+    }
+
+    private fun runAskpassHelper(sidecar: SftpAskpassSidecar, prompt: String): Pair<Int, String> {
+        val pb = ProcessBuilder(sidecar.helperHostFile.absolutePath, prompt)
+        pb.environment()[SftpAskpassSidecar.ENV_SFTP_PASS_FILE] = sidecar.hostFile.absolutePath
+        val proc = pb.start()
+        val stdout = proc.inputStream.readBytes().toString(Charsets.UTF_8)
+        val exitCode = proc.waitFor()
+        return exitCode to stdout
     }
 }

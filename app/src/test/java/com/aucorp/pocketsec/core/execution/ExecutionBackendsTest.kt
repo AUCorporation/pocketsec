@@ -2,6 +2,7 @@ package com.aucorp.pocketsec.core.execution
 
 import com.aucorp.pocketsec.core.ExecutionConfig
 import com.aucorp.pocketsec.core.ExecutionMode
+import com.aucorp.pocketsec.core.explorer.SftpAskpassSidecar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -549,6 +550,92 @@ class ExecutionBackendsTest {
                 attempts += 1
             }
             assertFalse("Cancelled child PID $pid must not remain alive", alive)
+        }
+    }
+
+    @Test
+    fun bothBackendsAcceptValidSftpAskpassEnvAndRejectInvalidValues(): Unit {
+        val nativeLibDir = tempFolder.newFolder("nativeLibs-sftp-env")
+        val cacheDir = tempFolder.newFolder("cache-sftp-env")
+        val rootfsDir = tempFolder.newFolder("rootfs-sftp-env")
+        File(nativeLibDir, ProotExecutionBackend.PROOT_BINARY_NAME).apply {
+            writeText("#!/bin/sh\n")
+            setExecutable(true, true)
+        }
+        val fakeSu = tempFolder.newFile("fake-su-sftp-env").apply {
+            writeText("#!/bin/sh\n")
+            setExecutable(true, true)
+        }
+
+        val prootBackend = ProotExecutionBackend(
+            nativeLibraryDir = nativeLibDir,
+            cacheDir = cacheDir,
+            defaultRootfsDir = rootfsDir,
+        )
+        val rootBackend = RootChrootExecutionBackend(
+            isRootModeEnabled = { true },
+            suBinaryPath = { fakeSu.absolutePath },
+            defaultRootfsDir = rootfsDir,
+        )
+
+        val secretPassword = "NeverInEnvOrArgv!99"
+        val askpassSidecar = SftpAskpassSidecar.create(rootfsDir, secretPassword)
+        try {
+            val askpassEnv = askpassSidecar.buildEnvironment()
+
+            // Proot backend passes validated askpass env strictly via envp (never argv).
+            val prootInv = prootBackend.buildInvocation(
+                command = listOf("sftp", "-b", "/tmp/pocketsec-sftp-test.batch", "10.10.10.10"),
+                config = ExecutionConfig(
+                    mode = ExecutionMode.PROOT,
+                    rootfsPath = rootfsDir.absolutePath,
+                    extraEnvironment = askpassEnv,
+                ),
+            )
+            assertEquals(SftpAskpassSidecar.HELPER_CONTAINER_PATH, prootInv.environment["SSH_ASKPASS"])
+            assertEquals("force", prootInv.environment["SSH_ASKPASS_REQUIRE"])
+            assertEquals("pocketsec:0", prootInv.environment["DISPLAY"])
+            assertEquals(askpassSidecar.guestFilePath, prootInv.environment["POCKETSEC_SFTP_PASS_FILE"])
+            assertTrue(prootInv.command.none { it.contains(secretPassword) })
+            assertTrue(prootInv.environment.values.none { it.contains(secretPassword) })
+
+            // Root backend passes the 4 non-secret askpass keys via env -i without ever containing password.
+            val rootInv = rootBackend.buildInvocation(
+                command = listOf("sftp", "-b", "/tmp/pocketsec-sftp-test.batch", "10.10.10.10"),
+                config = ExecutionConfig(
+                    mode = ExecutionMode.ROOT,
+                    rootfsPath = rootfsDir.absolutePath,
+                    extraEnvironment = askpassEnv,
+                ),
+            )
+            assertTrue(rootInv.command.contains("SSH_ASKPASS=${SftpAskpassSidecar.HELPER_CONTAINER_PATH}"))
+            assertTrue(rootInv.command.contains("SSH_ASKPASS_REQUIRE=force"))
+            assertTrue(rootInv.command.contains("DISPLAY=pocketsec:0"))
+            assertTrue(rootInv.command.contains("POCKETSEC_SFTP_PASS_FILE=${askpassSidecar.guestFilePath}"))
+            assertTrue(rootInv.command.none { it.contains(secretPassword) })
+        } finally {
+            askpassSidecar.cleanup()
+        }
+
+        // Invalid askpass env values must be rejected without echoing bad values.
+        for ((key, badValue) in listOf(
+            "SSH_ASKPASS" to "/tmp/evil.sh",
+            "SSH_ASKPASS_REQUIRE" to "prefer",
+            "DISPLAY" to ":0",
+            "POCKETSEC_SFTP_PASS_FILE" to "/etc/shadow",
+            "POCKETSEC_SFTP_PASS_FILE" to "/tmp/pocketsec-sftp-pass-../etc/passwd",
+        )) {
+            val ex = assertThrows(
+                "Expected rejection for $key=$badValue",
+                IllegalArgumentException::class.java,
+            ) {
+                ExecutionConfig(
+                    mode = ExecutionMode.PROOT,
+                    rootfsPath = rootfsDir.absolutePath,
+                    extraEnvironment = mapOf(key to badValue),
+                )
+            }
+            assertFalse("Error message must not echo '$badValue'", ex.message.orEmpty().contains(badValue))
         }
     }
 }

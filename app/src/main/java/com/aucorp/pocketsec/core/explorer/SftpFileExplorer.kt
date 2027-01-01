@@ -208,11 +208,13 @@ object SftpActionBuilder {
         baseValues: Map<String, Any?>,
         batchSidecar: SftpBatchFileSidecar,
         isInstalled: (String) -> Boolean = { true },
+        useAskpass: Boolean = false,
     ): List<String> = buildBatchCommand(
         manifest = manifest,
         baseValues = baseValues,
         batchSidecar = batchSidecar,
         isInstalled = isInstalled,
+        useAskpass = useAskpass,
     )
 
     fun buildDownloadCommand(
@@ -220,11 +222,13 @@ object SftpActionBuilder {
         baseValues: Map<String, Any?>,
         batchSidecar: SftpBatchFileSidecar,
         isInstalled: (String) -> Boolean = { true },
+        useAskpass: Boolean = false,
     ): List<String> = buildBatchCommand(
         manifest = manifest,
         baseValues = baseValues,
         batchSidecar = batchSidecar,
         isInstalled = isInstalled,
+        useAskpass = useAskpass,
     )
 
     fun buildBatchCommand(
@@ -232,6 +236,7 @@ object SftpActionBuilder {
         baseValues: Map<String, Any?>,
         batchSidecar: SftpBatchFileSidecar,
         isInstalled: (String) -> Boolean = { true },
+        useAskpass: Boolean = false,
     ): List<String> {
         ToolExecutionGuard.requireInstalled(manifest, isInstalled)
         require(manifest.id == "sftp") {
@@ -249,12 +254,21 @@ object SftpActionBuilder {
 
         val args = ArrayList<String>(16)
         args.add("sftp")
-        args.add("-o")
-        args.add("BatchMode=yes")
-        args.add("-o")
-        args.add("StrictHostKeyChecking=accept-new")
-        args.add("-o")
-        args.add("ConnectTimeout=15")
+        if (useAskpass) {
+            args.add("-o")
+            args.add("StrictHostKeyChecking=accept-new")
+            args.add("-o")
+            args.add("NumberOfPasswordPrompts=1")
+            args.add("-o")
+            args.add("ConnectTimeout=10")
+        } else {
+            args.add("-o")
+            args.add("BatchMode=yes")
+            args.add("-o")
+            args.add("StrictHostKeyChecking=accept-new")
+            args.add("-o")
+            args.add("ConnectTimeout=15")
+        }
         args.add("-b")
         args.add(batchSidecar.guestFilePath)
         if (port != null) {
@@ -281,15 +295,17 @@ object SftpActionBuilder {
     fun buildDisplayCommand(
         argv: List<String>,
         batchSidecar: SftpBatchFileSidecar? = null,
+        hasAskpass: Boolean = false,
     ): String {
         val secretBatchPath = batchSidecar?.guestFilePath
-        return argv.joinToString(" ") { token ->
+        val rendered = argv.joinToString(" ") { token ->
             if (secretBatchPath != null && token == secretBatchPath) {
                 SftpBatchFileSidecar.REDACTED_BATCH_PATH
             } else {
                 token
             }
         }
+        return if (hasAskpass) SftpAskpassSidecar.formatPreview(rendered) else rendered
     }
 
     private fun validateHost(host: String): String {

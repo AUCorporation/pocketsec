@@ -55,8 +55,17 @@ data class InteractiveSessionUiState(
     val lines: List<LogLine> = emptyList(),
     val totalDroppedLines: Long = 0L,
     val isEchoDisabled: Boolean = false,
+    val isPasswordPromptActive: Boolean = false,
     val readiness: TerminalReadiness = TerminalReadiness.NOT_APPLICABLE,
 ) {
+    /**
+     * True whenever the session is currently awaiting a secret/password input via either
+     * canonical PTY `ECHO=0 && ICANON=1` (`isEchoDisabled`) or an active trailing password
+     * prompt line (`isPasswordPromptActive`).
+     */
+    val isSecretInputActive: Boolean
+        get() = isEchoDisabled || isPasswordPromptActive
+
     /**
      * True only while the interactive PTY session is alive and confirmed ready for terminal input.
      */
@@ -234,10 +243,16 @@ class InteractiveToolSessionManager(
         val handleEchoDisabled = runCatching {
             currentSession?.handle?.isEchoDisabled() == true
         }.getOrDefault(false)
-        val effectiveMasked = masked || _state.value.isEchoDisabled || handleEchoDisabled
+        val effectiveMasked = masked ||
+            _state.value.isEchoDisabled ||
+            _state.value.isPasswordPromptActive ||
+            handleEchoDisabled
 
         if (!effectiveMasked && cleaned.isNotBlank()) {
             recordHistory(cleaned)
+        }
+        if (_state.value.isPasswordPromptActive) {
+            _state.update { it.copy(isPasswordPromptActive = false) }
         }
 
         val payload = "$cleaned\r".toByteArray(Charsets.UTF_8)
@@ -296,7 +311,7 @@ class InteractiveToolSessionManager(
         val handleEchoDisabled = runCatching {
             currentSession.handle.isEchoDisabled()
         }.getOrDefault(false)
-        if (masked || _state.value.isEchoDisabled || handleEchoDisabled) {
+        if (masked || _state.value.isEchoDisabled || _state.value.isPasswordPromptActive || handleEchoDisabled) {
             return false
         }
         sendRawBytes(key.sequence.toByteArray(Charsets.UTF_8))
@@ -339,6 +354,7 @@ class InteractiveToolSessionManager(
                     lines = emptyList(),
                     totalDroppedLines = 0L,
                     errorMessage = null,
+                    isPasswordPromptActive = false,
                     readiness = if (it.isRunning) it.readiness else TerminalReadiness.NOT_APPLICABLE,
                 )
             }
@@ -523,6 +539,7 @@ class InteractiveToolSessionManager(
             lines = emptyList(),
             totalDroppedLines = 0L,
             isEchoDisabled = false,
+            isPasswordPromptActive = false,
             readiness = TerminalReadiness.CONNECTING,
         )
 
@@ -572,6 +589,7 @@ class InteractiveToolSessionManager(
                             errorMessage = null,
                             exitCode = null,
                             isEchoDisabled = initialEchoDisabled,
+                            isPasswordPromptActive = false,
                             readiness = initialReadiness,
                         )
                     }
@@ -621,6 +639,7 @@ class InteractiveToolSessionManager(
                                                 isRunning = false,
                                                 exitCode = normalizedCode,
                                                 isEchoDisabled = false,
+                                                isPasswordPromptActive = false,
                                                 readiness = TerminalReadiness.ENDED,
                                             )
                                         }
@@ -653,6 +672,7 @@ class InteractiveToolSessionManager(
                                     it.copy(
                                         isRunning = false,
                                         isEchoDisabled = false,
+                                        isPasswordPromptActive = false,
                                         readiness = TerminalReadiness.ENDED,
                                     )
                                 }
@@ -671,6 +691,7 @@ class InteractiveToolSessionManager(
                         isRunning = false,
                         errorMessage = message,
                         isEchoDisabled = false,
+                        isPasswordPromptActive = false,
                         readiness = TerminalReadiness.ENDED,
                     )
                 }
@@ -717,6 +738,7 @@ class InteractiveToolSessionManager(
             state.copy(
                 isRunning = false,
                 isEchoDisabled = false,
+                isPasswordPromptActive = false,
                 exitCode = resolvedExitCode,
                 readiness = if (session != null || state.readiness != TerminalReadiness.NOT_APPLICABLE) {
                     TerminalReadiness.ENDED
@@ -777,6 +799,7 @@ class InteractiveToolSessionManager(
                         text = text,
                     )
                 )
+                updatePasswordPromptActive(session, false)
                 evaluateOutputReadiness(session, text)
                 markLineDirtyAndMaybeFlush()
             },
@@ -788,11 +811,16 @@ class InteractiveToolSessionManager(
                         text = text,
                     )
                 )
+                updatePasswordPromptActive(
+                    session = session,
+                    active = InteractivePasswordPromptDetector.isPasswordPromptLine(text),
+                )
                 evaluateOutputReadiness(session, text)
                 markLineDirtyAndMaybeFlush()
             },
             onFinalizeProgress = {
                 logStore.finalizeTransient(StreamType.STDOUT)
+                updatePasswordPromptActive(session, false)
             },
         )
 
@@ -899,10 +927,26 @@ class InteractiveToolSessionManager(
         }
     }
 
+    private fun updatePasswordPromptActive(session: ActiveSession, active: Boolean) {
+        if (session.stopRequested.get() || session.streamEnded.get() || activeSession !== session) return
+        if (_state.value.isPasswordPromptActive == active) return
+        _state.update { current ->
+            if (!current.isRunning ||
+                current.sessionId != session.sessionId ||
+                session.stopRequested.get() ||
+                session.streamEnded.get() ||
+                activeSession !== session
+            ) {
+                current
+            } else {
+                current.copy(isPasswordPromptActive = active)
+            }
+        }
+    }
+
     private fun evaluateOutputReadiness(session: ActiveSession, line: String) {
         if (session.stopRequested.get() || session.streamEnded.get() || activeSession !== session) return
-        val echoDisabled = _state.value.isEchoDisabled ||
-            runCatching { session.handle.isEchoDisabled() }.getOrDefault(false)
+        val echoDisabled = runCatching { session.handle.isEchoDisabled() }.getOrDefault(false)
         val updatedReadiness = synchronized(session.readinessLock) {
             if (session.stopRequested.get() || session.streamEnded.get() || session.reaped.get() || activeSession !== session) {
                 return

@@ -468,7 +468,14 @@ class RootChrootExecutionBackend(
         const val REDIS_AUTH_HELPER_CONTAINER_PATH: String = "/usr/local/bin/pocketsec-redis-auth"
         private const val REDIS_AUTH_HELPER_FILE_NAME: String = "pocketsec-redis-auth"
         private const val REDIS_AUTH_ENV_KEY: String = "REDISCLI_AUTH"
-        private val NON_SECRET_CHROOT_ENV_KEYS: Set<String> = setOf("PGPASSFILE", "PGOPTIONS")
+        private val NON_SECRET_CHROOT_ENV_KEYS: Set<String> = setOf(
+            "PGPASSFILE",
+            "PGOPTIONS",
+            "SSH_ASKPASS",
+            "SSH_ASKPASS_REQUIRE",
+            "DISPLAY",
+            "POCKETSEC_SFTP_PASS_FILE",
+        )
         private const val REDIS_AUTH_HELPER_SCRIPT: String =
             "#!/bin/sh\nIFS= read -r REDISCLI_AUTH < \"\$1\"\nexport REDISCLI_AUTH\nrm -f -- \"\$1\"\nshift\nexec \"\$@\"\n"
     }

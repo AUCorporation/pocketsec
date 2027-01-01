@@ -247,6 +247,7 @@ static int helper_echo_toggle(void) {
     }
     struct termios noecho = orig;
     noecho.c_lflag &= ~(tcflag_t)ECHO;
+    noecho.c_lflag |= (tcflag_t)ICANON;
     if (tcsetattr(STDIN_FILENO, TCSANOW, &noecho) != 0) {
         return 31;
     }
@@ -261,6 +262,22 @@ static int helper_echo_toggle(void) {
     }
     if (strcmp(secret, "secret") != 0) {
         return 34;
+    }
+
+    /* Enter raw/non-canonical mode (~(ECHO | ICANON)) like libedit/readline/ssh interactive mode. */
+    struct termios raw = orig;
+    raw.c_lflag &= ~(tcflag_t)(ECHO | ICANON);
+    raw.c_cc[VMIN] = 1;
+    raw.c_cc[VTIME] = 0;
+    if (tcsetattr(STDIN_FILENO, TCSANOW, &raw) != 0) {
+        return 38;
+    }
+    if (write_all_fd(STDOUT_FILENO, "RAW_MODE_READY\n") != 0) {
+        return 39;
+    }
+    char raw_ack[64];
+    if (read_line_with_timeout(STDIN_FILENO, raw_ack, sizeof(raw_ack), 5000) != 0) {
+        return 40;
     }
 
     if (tcsetattr(STDIN_FILENO, TCSANOW, &orig) != 0) {
@@ -473,6 +490,21 @@ static int test_4_termios_echo_off_and_on_detection(const char *self_exe) {
     ASSERT_TRUE(
         pocketsec_pty_write(res.master_fd, res.wakeup_fd, secret_line, strlen(secret_line), &write_err) == (ssize_t)strlen(secret_line),
         "failed to write secret line"
+    );
+
+    ASSERT_TRUE(
+        read_until_substr(res.master_fd, res.wakeup_fd, out_buf, sizeof(out_buf), &out_len, "RAW_MODE_READY", 5000) == 0,
+        "did not receive RAW_MODE_READY"
+    );
+    ASSERT_TRUE(
+        pocketsec_pty_is_echo_disabled(res.master_fd) == 0,
+        "raw/non-canonical mode (~ECHO & ~ICANON) must NOT report echo-disabled password masking"
+    );
+
+    const char *raw_ack = "raw\n";
+    ASSERT_TRUE(
+        pocketsec_pty_write(res.master_fd, res.wakeup_fd, raw_ack, strlen(raw_ack), &write_err) == (ssize_t)strlen(raw_ack),
+        "failed to write raw mode ack"
     );
 
     ASSERT_TRUE(

@@ -39,7 +39,17 @@ data class ExecutionConfig(
             "PGPASSFILE",
             "PGOPTIONS",
             "REDISCLI_AUTH",
+            "SSH_ASKPASS",
+            "SSH_ASKPASS_REQUIRE",
+            "DISPLAY",
+            "POCKETSEC_SFTP_PASS_FILE",
         )
+
+        private const val EXPECTED_SSH_ASKPASS: String = "/usr/local/bin/pocketsec-ssh-askpass"
+        private const val EXPECTED_SSH_ASKPASS_REQUIRE: String = "force"
+        private const val EXPECTED_DISPLAY: String = "pocketsec:0"
+        private val VALID_SFTP_PASS_FILE_REGEX: Regex =
+            Regex("^/tmp/pocketsec-sftp-pass-[a-fA-F0-9-]+$")
 
         /**
          * Validates that every key in [extraEnv] belongs to [ALLOWED_EXTRA_ENV_KEYS] and every
@@ -57,6 +67,20 @@ data class ExecutionConfig(
                     value.none { ch -> ch == '\u0000' || ch == '\r' || ch == '\n' || ch.isISOControl() }
                 ) {
                     "Guest environment variable '$key' contains forbidden control characters or newlines."
+                }
+                when (key) {
+                    "SSH_ASKPASS" -> require(value == EXPECTED_SSH_ASKPASS) {
+                        "Guest environment variable 'SSH_ASKPASS' must point to the confined PocketSec askpass helper."
+                    }
+                    "SSH_ASKPASS_REQUIRE" -> require(value == EXPECTED_SSH_ASKPASS_REQUIRE) {
+                        "Guest environment variable 'SSH_ASKPASS_REQUIRE' has an unsupported value."
+                    }
+                    "DISPLAY" -> require(value == EXPECTED_DISPLAY) {
+                        "Guest environment variable 'DISPLAY' has an unsupported value."
+                    }
+                    "POCKETSEC_SFTP_PASS_FILE" -> require(VALID_SFTP_PASS_FILE_REGEX.matches(value)) {
+                        "Guest environment variable 'POCKETSEC_SFTP_PASS_FILE' must be a confined PocketSec pass sidecar path."
+                    }
                 }
                 validated[key] = value
             }

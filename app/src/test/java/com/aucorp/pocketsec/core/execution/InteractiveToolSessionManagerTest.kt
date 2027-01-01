@@ -539,6 +539,123 @@ class InteractiveToolSessionManagerTest {
         }
     }
 
+    @Test
+    fun passwordPromptDetectionUnmasksOnNormalPromptsAcrossToolsAndProtectsSecretsAndF12(): Unit = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val rootfsDir = tempFolder.newFolder("rootfs-secret-mask")
+        val logsDir = tempFolder.newFolder("logs-secret-mask")
+        val archiver = OutputArchiver(logsDir)
+
+        val handle = FakePtyProcessHandle(pid = 6101)
+        val manager = InteractiveToolSessionManager(
+            scope = scope,
+            backendProvider = { RecordingBackend() },
+            rootfsDir = rootfsDir,
+            outputArchiver = archiver,
+            ptyBridge = FakePtyProcessBridge(handle),
+            ioDispatcher = Dispatchers.IO,
+            flushIntervalMs = 20L,
+            terminateGraceMs = 150L,
+        )
+
+        try {
+            manager.start(
+                manifest = sshManifest(),
+                argv = listOf("sftp", "u0_a194@127.0.0.1"),
+                displayCommand = "sftp u0_a194@127.0.0.1",
+            )
+            awaitCondition("Session did not start") { manager.state.value.isRunning }
+
+            // 1. SFTP password prompt while handle.isEchoDisabled == false (raw-mode / nested SSH).
+            handle.echoDisabled.set(false)
+            handle.pushOutput("u0_a194@127.0.0.1's password: ")
+            awaitCondition("Expected isPasswordPromptActive and isSecretInputActive on SFTP prompt") {
+                manager.state.value.isPasswordPromptActive && manager.state.value.isSecretInputActive
+            }
+            assertFalse("F12 must be blocked while password prompt is active", manager.sendControlKey(InteractiveControlKey.F12))
+
+            val promptDetectedSecret = "SftpPromptSecret#11"
+            manager.sendInputLine(promptDetectedSecret, masked = false)
+            awaitCondition("Expected password written to PTY") {
+                handle.writtenUtf8().contains("$promptDetectedSecret\r")
+            }
+            assertFalse("Prompt-masked secret must never enter command history", manager.historySnapshot().contains(promptDetectedSecret))
+            assertFalse("Submitting password clears prompt-based masking", manager.state.value.isPasswordPromptActive)
+
+            // Normal post-auth SFTP prompt must keep isSecretInputActive == false (never stuck!).
+            handle.pushOutput("\r\nConnected to 127.0.0.1.\r\nsftp> ")
+            awaitCondition("Expected sftp> prompt with isSecretInputActive == false") {
+                manager.state.value.lines.any { it.text == "sftp> " } &&
+                    !manager.state.value.isSecretInputActive
+            }
+
+            // 2. Round-trips across ssh/sudo/psql/mariadb/smbclient + ANSI-colored prompt -> normal prompts.
+            val roundTrips = listOf(
+                "\u001B[1;33m[sudo] password for demo: \u001B[0m" to "\r\ndemo@lab:~$ ",
+                "Password for user postgres: " to "\r\npostgres=# ",
+                "Enter password: " to "\r\nMariaDB [(none)]> ",
+                "Password for [WORKGROUP\\user]: " to "\r\nsmb: \\> ",
+                "u0_a194@127.0.0.1's password: " to "\r\nsqlite> ",
+            )
+            for ((pwPrompt, normalPrompt) in roundTrips) {
+                handle.pushOutput(pwPrompt)
+                awaitCondition("Expected isSecretInputActive for '$pwPrompt'") {
+                    manager.state.value.isPasswordPromptActive && manager.state.value.isSecretInputActive
+                }
+                handle.pushOutput(normalPrompt)
+                val expectedNormal = normalPrompt.substringAfterLast("\r\n")
+                awaitCondition("Expected unmasking on '$expectedNormal'") {
+                    manager.state.value.lines.any { it.text == expectedNormal } &&
+                        !manager.state.value.isPasswordPromptActive &&
+                        !manager.state.value.isSecretInputActive
+                }
+            }
+
+            // Historical committed password-prompt lines must NOT re-trigger masking on normal output.
+            handle.pushOutput("ls\r\nREADME.md\r\ndemo@lab:~$ ")
+            awaitCondition("Historical password lines must not stick masking") {
+                manager.state.value.lines.any { it.text == "README.md" } &&
+                    !manager.state.value.isSecretInputActive
+            }
+
+            // 3. Silent canonical isEchoDisabled == true (no password text on screen) keeps isSecretInputActive == true,
+            // excludes secret from history & saved log, and gates Penelope F12 until unmasked.
+            handle.echoDisabled.set(true)
+            handle.pushOutput(" ")
+            awaitCondition("Expected silent isEchoDisabled to activate isSecretInputActive") {
+                manager.state.value.isEchoDisabled && manager.state.value.isSecretInputActive
+            }
+            assertFalse("F12 must be blocked while isEchoDisabled is true", manager.sendControlKey(InteractiveControlKey.F12))
+
+            val silentSecret = "SilentEchoOffPass!88"
+            manager.sendInputLine(silentSecret, masked = false)
+            awaitCondition("Expected silent secret written to PTY") {
+                handle.writtenUtf8().contains("$silentSecret\r")
+            }
+            assertFalse(manager.historySnapshot().contains(silentSecret))
+
+            // Once echo is restored, isSecretInputActive clears and F12 sends ESC[24~.
+            handle.echoDisabled.set(false)
+            handle.pushOutput("\r\npenelope> ")
+            awaitCondition("Expected unmasking after echo restored") {
+                !manager.state.value.isEchoDisabled && !manager.state.value.isSecretInputActive
+            }
+            val beforeF12 = handle.writtenUtf8()
+            assertTrue("F12 must succeed once unmasked", manager.sendControlKey(InteractiveControlKey.F12))
+            awaitCondition("Expected F12 sequence written to PTY") {
+                handle.writtenUtf8().removePrefix(beforeF12).contains(InteractiveControlKey.F12.sequence)
+            }
+
+            // Saved log must never contain either secret.
+            val savedLog = manager.saveLog().readText(Charsets.UTF_8)
+            assertFalse(savedLog.contains(promptDetectedSecret))
+            assertFalse(savedLog.contains(silentSecret))
+        } finally {
+            manager.terminate()
+            scope.cancel()
+        }
+    }
+
     private fun sshManifest(): ToolManifest = ToolManifest(
         id = "ssh",
         name = "SSH Client",

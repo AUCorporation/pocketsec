@@ -391,3 +391,169 @@ class RedisAuthEnvSidecar private constructor(
         }
     }
 }
+
+/**
+ * Zero-CLI-leak OpenSSH `SSH_ASKPASS` sidecar (`SSH_ASKPASS_REQUIRE=force`) staging a one-time
+ * `0600` password file under `/tmp/pocketsec-sftp-pass-<uuid>` and a confined static `0700`
+ * askpass helper at `/usr/local/bin/pocketsec-ssh-askpass`.
+ *
+ * The helper only responds to password/passphrase prompts, refuses host-key `yes/no` /
+ * `authenticity` / `fingerprint` / `continue connecting` and unknown/OTP prompts, and immediately
+ * unlinks the `0600` password file on first read.
+ */
+class SftpAskpassSidecar private constructor(
+    val hostFile: File,
+    val guestFilePath: String,
+    val helperHostFile: File,
+    val helperGuestPath: String,
+) : Closeable {
+
+    fun buildEnvironment(): Map<String, String> = mapOf(
+        ENV_SSH_ASKPASS to helperGuestPath,
+        ENV_SSH_ASKPASS_REQUIRE to ENV_SSH_ASKPASS_REQUIRE_FORCE,
+        ENV_DISPLAY to ENV_DISPLAY_VALUE,
+        ENV_SFTP_PASS_FILE to guestFilePath,
+    )
+
+    fun cleanup() {
+        ConfinedTmpSidecarHelper.deleteFileSafely(hostFile)
+    }
+
+    override fun close() {
+        cleanup()
+    }
+
+    companion object {
+        private const val GUEST_TMP_DIR: String = "/tmp"
+        private const val FILE_PREFIX: String = "pocketsec-sftp-pass-"
+        private const val HELPER_FILE_NAME: String = "pocketsec-ssh-askpass"
+
+        const val HELPER_RELATIVE_PATH: String = "usr/local/bin/pocketsec-ssh-askpass"
+        const val HELPER_CONTAINER_PATH: String = "/usr/local/bin/pocketsec-ssh-askpass"
+        const val ENV_SSH_ASKPASS: String = "SSH_ASKPASS"
+        const val ENV_SSH_ASKPASS_REQUIRE: String = "SSH_ASKPASS_REQUIRE"
+        const val ENV_SSH_ASKPASS_REQUIRE_FORCE: String = "force"
+        const val ENV_DISPLAY: String = "DISPLAY"
+        const val ENV_DISPLAY_VALUE: String = "pocketsec:0"
+        const val ENV_SFTP_PASS_FILE: String = "POCKETSEC_SFTP_PASS_FILE"
+        const val REDACTED_ASKPASS_ENV: String = "SSH_ASKPASS=[redacted sftp askpass]"
+        val VALID_GUEST_PASS_FILE_REGEX: Regex = Regex("^/tmp/pocketsec-sftp-pass-[a-fA-F0-9-]+$")
+
+        private const val HELPER_SCRIPT: String =
+            "#!/bin/sh\n" +
+                "prompt=\$(printf '%s' \"\$1\" | tr '[:upper:]' '[:lower:]')\n" +
+                "case \"\$prompt\" in\n" +
+                "  *yes/no*|*authenticity*|*fingerprint*|*\"continue connecting\"*)\n" +
+                "    exit 1\n" +
+                "    ;;\n" +
+                "  *password*|*passphrase*)\n" +
+                "    ;;\n" +
+                "  *)\n" +
+                "    exit 1\n" +
+                "    ;;\n" +
+                "esac\n" +
+                "case \"\${POCKETSEC_SFTP_PASS_FILE:-}\" in\n" +
+                "  */pocketsec-sftp-pass-*)\n" +
+                "    ;;\n" +
+                "  *)\n" +
+                "    exit 1\n" +
+                "    ;;\n" +
+                "esac\n" +
+                "if [ -L \"\$POCKETSEC_SFTP_PASS_FILE\" ] || [ ! -f \"\$POCKETSEC_SFTP_PASS_FILE\" ]; then\n" +
+                "  exit 1\n" +
+                "fi\n" +
+                "IFS= read -r pw < \"\$POCKETSEC_SFTP_PASS_FILE\" || { rm -f -- \"\$POCKETSEC_SFTP_PASS_FILE\"; exit 1; }\n" +
+                "rm -f -- \"\$POCKETSEC_SFTP_PASS_FILE\"\n" +
+                "printf '%s\\n' \"\$pw\"\n"
+
+        fun formatPreview(baseCommand: String): String =
+            if (baseCommand.isBlank()) REDACTED_ASKPASS_ENV else "$REDACTED_ASKPASS_ENV $baseCommand"
+
+        fun create(
+            rootfsDir: File,
+            password: String,
+        ): SftpAskpassSidecar {
+            require(password.isNotEmpty()) {
+                "SFTP password must not be empty when creating an askpass sidecar."
+            }
+            ConfinedTmpSidecarHelper.requireNoControlChars(password, "SFTP password")
+
+            val tmpDir = ConfinedTmpSidecarHelper.prepareTmpDir(rootfsDir, "SFTP askpass sidecar")
+            val canonicalRootfs = rootfsDir.canonicalFile
+            val helperHostFile = ensureAskpassHelper(canonicalRootfs)
+
+            val fileName = "$FILE_PREFIX${UUID.randomUUID()}"
+            val hostFile = File(tmpDir, fileName)
+            val guestPath = "$GUEST_TMP_DIR/$fileName"
+
+            ConfinedTmpSidecarHelper.writePrivateFile0600(hostFile, "$password\n")
+            return SftpAskpassSidecar(
+                hostFile = hostFile,
+                guestFilePath = guestPath,
+                helperHostFile = helperHostFile,
+                helperGuestPath = HELPER_CONTAINER_PATH,
+            )
+        }
+
+        private fun ensureAskpassHelper(canonicalRootfs: File): File {
+            val expectedPrefix = canonicalRootfs.path + File.separator
+            var currentDir = canonicalRootfs
+            for (segment in listOf("usr", "local", "bin")) {
+                val next = File(currentDir, segment)
+                val nextPath = next.toPath()
+                if (Files.isSymbolicLink(nextPath)) {
+                    throw SecurityException(
+                        "Refusing to traverse symbolic link while staging SFTP askpass helper: ${next.path}"
+                    )
+                }
+                if (!next.exists()) {
+                    next.mkdir()
+                }
+                if (Files.isSymbolicLink(nextPath) || !Files.isDirectory(nextPath, LinkOption.NOFOLLOW_LINKS)) {
+                    throw IOException("Failed to prepare directory for SFTP askpass helper: ${next.path}")
+                }
+                val canonicalNext = next.canonicalFile
+                if (!canonicalNext.path.startsWith(expectedPrefix)) {
+                    throw SecurityException(
+                        "SFTP askpass helper directory '${canonicalNext.path}' escapes rootfs."
+                    )
+                }
+                currentDir = canonicalNext
+            }
+
+            val helperFile = File(currentDir, HELPER_FILE_NAME)
+            val helperPath = helperFile.toPath()
+            if (Files.isSymbolicLink(helperPath)) {
+                throw SecurityException("Refusing to overwrite symbolic link at ${helperFile.path}")
+            }
+            val canonicalHelper = helperFile.canonicalFile
+            if (!canonicalHelper.path.startsWith(expectedPrefix)) {
+                throw SecurityException("SFTP askpass helper path '${canonicalHelper.path}' escapes rootfs.")
+            }
+
+            val desiredBytes = HELPER_SCRIPT.toByteArray(Charsets.UTF_8)
+            val needsWrite = !Files.isRegularFile(helperPath, LinkOption.NOFOLLOW_LINKS) ||
+                !runCatching { Files.readAllBytes(helperPath).contentEquals(desiredBytes) }.getOrDefault(false)
+
+            if (needsWrite) {
+                Files.deleteIfExists(helperPath)
+                val createdAtomically = runCatching {
+                    val attrs = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
+                    Files.createFile(helperPath, attrs)
+                }.isSuccess
+                if (!createdAtomically) {
+                    Files.createFile(helperPath)
+                }
+                Files.write(helperPath, desiredBytes)
+            }
+
+            helperFile.setReadable(false, false)
+            helperFile.setReadable(true, true)
+            helperFile.setWritable(false, false)
+            helperFile.setWritable(true, true)
+            helperFile.setExecutable(false, false)
+            helperFile.setExecutable(true, true)
+            return helperFile
+        }
+    }
+}
