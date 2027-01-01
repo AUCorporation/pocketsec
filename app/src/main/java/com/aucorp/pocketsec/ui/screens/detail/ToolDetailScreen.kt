@@ -608,8 +608,9 @@ fun ToolDetailScreen(
             return@rememberLauncherForActivityResult
         }
 
+        if (isInteractiveRunning) return@rememberLauncherForActivityResult
+
         if (isSftp) {
-            if (isInteractiveRunning) return@rememberLauncherForActivityResult
             val baseValuesSnapshot = formState.values
             val passwordSnapshot = credentialPassword
             val previousJob = runningJob
