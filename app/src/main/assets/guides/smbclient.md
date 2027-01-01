@@ -34,7 +34,10 @@ smbclient -L 10.10.10.10 -U guest -p 445
 PocketSec keeps SMB credentials off the command line and offers three ways to inspect shares:
 
 - **Ephemeral Credentials:** Any username, password, or domain is written only to an owner-only (`0600`) temporary `-A` authentication file that is deleted immediately after execution. Anonymous (`-N`) null sessions do not create an auth file.
-- **Explorer Mode:** Navigate **Shares** → **`<share>`** → **`<dir>`** visually and use one-tap **Save to Device…** to perform a bounded download through Android's Storage Access Framework (SAF).
+- **Explorer Mode:** Navigate **Shares** → **`<share>`** → **`<dir>`** visually:
+  - **Save to Device…:** One-tap bounded download through Android's Storage Access Framework (SAF).
+  - **Upload File…:** Inside a selected share (`<share>` → `<dir>`), bounded upload (up to 25 MiB) via Android SAF, staged in a temporary `0600` file deleted immediately after transfer, using `-N` or the temporary `0600` `-A` auth file.
+  - **Delete:** Confirmation-gated, non-recursive removal (`del` for files; `rmdir` for empty directories only, unavailable at the top-level share list), refreshing the directory automatically on success.
 - **Raw Output:** Inspect the full original `smbclient` output; **Save Log** always exports the complete raw log.
 - **Interactive Terminal Mode:** Opens a live `smb: \>` PTY session directly on a target share.
 

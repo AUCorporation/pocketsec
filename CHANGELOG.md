@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **SFTP & SMB File Explorer 25 MiB SAF Upload & Confirmation-Gated Non-Recursive Delete:** Added `Upload File…` (bounded 25 MiB SAF streaming into confined symlink-safe `0600` `RemoteUploadSidecar` files with immediate `NonCancellable` cleanup, strict basename validation, and automatic directory refresh) and confirmation-gated `Delete` (`AlertDialog` + non-recursive `rm`/`del` for files/symlinks and `rmdir` for empty directories only, disabled during active runs/interactive sessions and at the SMB share root) across both `sftp` (reusing `SftpAskpassSidecar` / `-o BatchMode=no` before `-b`) and `smbclient` (reusing `0600` `-A` auth sidecars), while keeping `DbExplorer` tools (`mariadb`, `psql`, `sqlite3`) strictly read-only.
 - **SFTP Standard Explorer & 25 MiB SAF Download Password Support:** Enabled the memory-only `Session Credentials` password card for `sftp` backed by `SftpAskpassSidecar` (`SSH_ASKPASS_REQUIRE=force`, atomic symlink-safe `0600` password sidecar, and one-time `0700` `/usr/local/bin/pocketsec-ssh-askpass` helper that responds strictly to `password`/`passphrase` prompts and rejects host-key/OTP prompts without printing), replacing `BatchMode=yes` with `NumberOfPasswordPrompts=1` and `ConnectTimeout=10` only when a password is supplied while keeping raw secrets out of `argv`, Live Command Preview (`SSH_ASKPASS=[redacted sftp askpass]`), and logs across both Proot and Root backends.
 
 ### Fixed

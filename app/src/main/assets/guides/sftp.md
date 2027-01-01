@@ -33,8 +33,12 @@ sftp -P 22 -v 10.10.10.10
 
 ## Interactive Terminal & Visual Explorer
 
-- **Batch Mode vs Interactive Password Mode:** In Standard **File Explorer** and bounded **25 MiB SAF downloads**, you can authenticate with either an SSH private key (`-i`) or an optional memory-only password entered in the **Session Credentials** card. That password is staged via a confined, temporary owner-only (`0600`) sidecar file and an `SSH_ASKPASS_REQUIRE=force` helper—never placed in `argv`, Live Command Preview, or saved logs—and is deleted immediately after execution. For 2FA, `keyboard-interactive` authentication, or manual first-connect host-key verification, enable **Interactive Terminal Mode**.
-- **Explorer Mode:** Browse remote directories visually and download files with a bounded **Save to Device…** action (up to 25 MiB) via Android SAF. **Save Log** always exports the full raw output.
+- **Batch Mode vs Interactive Password Mode:** In Standard **File Explorer**, bounded **25 MiB SAF downloads/uploads**, and **Delete** operations, you can authenticate with either an SSH private key (`-i`) or an optional memory-only password entered in the **Session Credentials** card. That password is staged via a confined, temporary owner-only (`0600`) sidecar file and an `SSH_ASKPASS_REQUIRE=force` helper—never placed in `argv`, Live Command Preview, or saved logs—and is deleted immediately after execution. For 2FA, `keyboard-interactive` authentication, or manual first-connect host-key verification, enable **Interactive Terminal Mode**.
+- **Explorer Mode:** Browse remote directories visually and use:
+  - **Save to Device…:** Bounded download (up to 25 MiB) via Android SAF.
+  - **Upload File…:** Bounded upload (up to 25 MiB) via Android SAF, staged in a temporary `0600` file that is deleted immediately after transfer, supporting SSH key (`-i`) or memory-only **Session Credentials** password via `SSH_ASKPASS`.
+  - **Delete:** Confirmation-gated, non-recursive removal (`rm` for files and symlinks without following targets; `rmdir` for empty directories only), refreshing the directory automatically on success.
+  - **Save Log** always exports the full raw output.
 - **Interactive Terminal Mode:** Opens a live `sftp>` PTY session (`ls -la`, `pwd`, `cd <dir>`, `get <file>`, `lpwd`, `exit`).
 
 **Quick Commands:** Use the collapsible **`Quick`** button in the interactive terminal toolbar to run directory commands immediately or pre-fill templates like `cd ` and `get ` (disabled during hidden password prompts).
