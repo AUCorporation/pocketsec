@@ -277,33 +277,54 @@ class SftpFileExplorerTest {
             )
             assertTrue(env.values.none { it.contains(secretPassword) })
 
-            // useAskpass = true omits BatchMode=yes and sets NumberOfPasswordPrompts=1 + ConnectTimeout=10.
-            val askpassCmd = SftpActionBuilder.buildListDirectoryCommand(
+            // useAskpass = true MUST emit `-o BatchMode=no` strictly BEFORE `-b` for both list and download,
+            // omitting BatchMode=yes and setting NumberOfPasswordPrompts=1 + ConnectTimeout=10.
+            val askpassListCmd = SftpActionBuilder.buildListDirectoryCommand(
                 manifest = sftpManifest,
                 baseValues = mapOf("host" to "10.10.10.10", "user" to "demo", "port" to "2222"),
                 batchSidecar = batchSidecar,
                 useAskpass = true,
             )
-            assertFalse("useAskpass=true must omit BatchMode=yes", askpassCmd.contains("BatchMode=yes"))
-            assertTrue(askpassCmd.contains("StrictHostKeyChecking=accept-new"))
-            assertTrue(askpassCmd.contains("NumberOfPasswordPrompts=1"))
-            assertTrue(askpassCmd.contains("ConnectTimeout=10"))
-            assertTrue(askpassCmd.none { it.contains(secretPassword) })
+            val askpassDownloadCmd = SftpActionBuilder.buildDownloadCommand(
+                manifest = sftpManifest,
+                baseValues = mapOf("host" to "10.10.10.10", "user" to "demo", "port" to "2222"),
+                batchSidecar = batchSidecar,
+                useAskpass = true,
+            )
+            for (askpassCmd in listOf(askpassListCmd, askpassDownloadCmd)) {
+                val batchFlagIdx = askpassCmd.indexOf("-b")
+                assertTrue("Expected '-b' flag in askpass argv", batchFlagIdx > 0)
+                val batchModeNoIdx = askpassCmd.indexOf("BatchMode=no")
+                assertTrue("Expected '-o BatchMode=no' adjacent pair in askpass argv", batchModeNoIdx > 0 && askpassCmd[batchModeNoIdx - 1] == "-o")
+                assertTrue(
+                    "'-o BatchMode=no' MUST appear strictly before '-b' (got $batchModeNoIdx vs $batchFlagIdx)",
+                    batchModeNoIdx < batchFlagIdx,
+                )
+                assertFalse("useAskpass=true must omit BatchMode=yes", askpassCmd.contains("BatchMode=yes"))
+                assertTrue(askpassCmd.contains("StrictHostKeyChecking=accept-new"))
+                assertTrue(askpassCmd.contains("NumberOfPasswordPrompts=1"))
+                assertTrue(askpassCmd.contains("ConnectTimeout=10"))
+                assertTrue(askpassCmd.none { it.contains(secretPassword) })
+            }
 
-            // useAskpass = false preserves BatchMode=yes and ConnectTimeout=15.
+            // useAskpass = false preserves `-o BatchMode=yes` before `-b` and ConnectTimeout=15, omitting BatchMode=no.
             val batchCmd = SftpActionBuilder.buildListDirectoryCommand(
                 manifest = sftpManifest,
                 baseValues = mapOf("host" to "10.10.10.10", "user" to "demo"),
                 batchSidecar = batchSidecar,
                 useAskpass = false,
             )
-            assertTrue(batchCmd.contains("BatchMode=yes"))
+            val batchCmdFlagIdx = batchCmd.indexOf("-b")
+            val batchModeYesIdx = batchCmd.indexOf("BatchMode=yes")
+            assertTrue("Expected '-o BatchMode=yes' adjacent pair", batchModeYesIdx > 0 && batchCmd[batchModeYesIdx - 1] == "-o")
+            assertTrue("'-o BatchMode=yes' must appear before '-b'", batchModeYesIdx < batchCmdFlagIdx)
+            assertFalse("useAskpass=false must omit BatchMode=no", batchCmd.contains("BatchMode=no"))
             assertTrue(batchCmd.contains("ConnectTimeout=15"))
             assertFalse(batchCmd.contains("NumberOfPasswordPrompts=1"))
 
             // Display command redacts both batch path and askpass prefix and never leaks raw password.
             val display = SftpActionBuilder.buildDisplayCommand(
-                argv = askpassCmd,
+                argv = askpassListCmd,
                 batchSidecar = batchSidecar,
                 hasAskpass = true,
             )

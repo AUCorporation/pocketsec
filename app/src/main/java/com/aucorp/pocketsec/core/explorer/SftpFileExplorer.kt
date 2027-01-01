@@ -163,7 +163,8 @@ class SftpDownloadSidecar private constructor(
 
 /**
  * Builds injection-safe OpenSSH `sftp -b` batch files and argv vectors for read-only directory
- * browsing and bounded file downloads (zero `sh -c`, strict `BatchMode=yes`).
+ * browsing and bounded file downloads (zero `sh -c`; uses `BatchMode=yes` when no password is
+ * supplied and explicit `-o BatchMode=no` before `-b` when paired with `SSH_ASKPASS_REQUIRE=force`).
  */
 object SftpActionBuilder {
 
@@ -252,9 +253,14 @@ object SftpActionBuilder {
         val compression = extractBoolean(baseValues["compression"])
         val verbose = extractBoolean(baseValues["verbose"])
 
-        val args = ArrayList<String>(16)
+        val args = ArrayList<String>(18)
         args.add("sftp")
         if (useAskpass) {
+            // OpenSSH `sftp -b` implicitly enables BatchMode=yes when parsing `-b`, which suppresses
+            // SSH_ASKPASS even under SSH_ASKPASS_REQUIRE=force. Because ssh_config is first-match-wins,
+            // `-o BatchMode=no` MUST precede `-b`.
+            args.add("-o")
+            args.add("BatchMode=no")
             args.add("-o")
             args.add("StrictHostKeyChecking=accept-new")
             args.add("-o")

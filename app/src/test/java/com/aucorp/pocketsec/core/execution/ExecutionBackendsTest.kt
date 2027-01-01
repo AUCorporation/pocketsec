@@ -582,26 +582,42 @@ class ExecutionBackendsTest {
         val askpassSidecar = SftpAskpassSidecar.create(rootfsDir, secretPassword)
         try {
             val askpassEnv = askpassSidecar.buildEnvironment()
+            val sftpAskpassArgv = listOf(
+                "sftp",
+                "-o",
+                "BatchMode=no",
+                "-o",
+                "StrictHostKeyChecking=accept-new",
+                "-o",
+                "NumberOfPasswordPrompts=1",
+                "-o",
+                "ConnectTimeout=10",
+                "-b",
+                "/tmp/pocketsec-sftp-test.batch",
+                "10.10.10.10",
+            )
 
-            // Proot backend passes validated askpass env strictly via envp (never argv).
+            // Proot backend passes validated askpass env strictly via envp (never argv) with clearEnvironment = true.
             val prootInv = prootBackend.buildInvocation(
-                command = listOf("sftp", "-b", "/tmp/pocketsec-sftp-test.batch", "10.10.10.10"),
+                command = sftpAskpassArgv,
                 config = ExecutionConfig(
                     mode = ExecutionMode.PROOT,
                     rootfsPath = rootfsDir.absolutePath,
                     extraEnvironment = askpassEnv,
                 ),
             )
+            assertTrue("ProotInvocation must clear inherited host env", prootInv.clearEnvironment)
             assertEquals(SftpAskpassSidecar.HELPER_CONTAINER_PATH, prootInv.environment["SSH_ASKPASS"])
             assertEquals("force", prootInv.environment["SSH_ASKPASS_REQUIRE"])
             assertEquals("pocketsec:0", prootInv.environment["DISPLAY"])
             assertEquals(askpassSidecar.guestFilePath, prootInv.environment["POCKETSEC_SFTP_PASS_FILE"])
+            assertEquals(sftpAskpassArgv, prootInv.command.takeLast(sftpAskpassArgv.size))
             assertTrue(prootInv.command.none { it.contains(secretPassword) })
             assertTrue(prootInv.environment.values.none { it.contains(secretPassword) })
 
             // Root backend passes the 4 non-secret askpass keys via env -i without ever containing password.
             val rootInv = rootBackend.buildInvocation(
-                command = listOf("sftp", "-b", "/tmp/pocketsec-sftp-test.batch", "10.10.10.10"),
+                command = sftpAskpassArgv,
                 config = ExecutionConfig(
                     mode = ExecutionMode.ROOT,
                     rootfsPath = rootfsDir.absolutePath,
@@ -612,6 +628,7 @@ class ExecutionBackendsTest {
             assertTrue(rootInv.command.contains("SSH_ASKPASS_REQUIRE=force"))
             assertTrue(rootInv.command.contains("DISPLAY=pocketsec:0"))
             assertTrue(rootInv.command.contains("POCKETSEC_SFTP_PASS_FILE=${askpassSidecar.guestFilePath}"))
+            assertEquals(sftpAskpassArgv, rootInv.command.takeLast(sftpAskpassArgv.size))
             assertTrue(rootInv.command.none { it.contains(secretPassword) })
         } finally {
             askpassSidecar.cleanup()
