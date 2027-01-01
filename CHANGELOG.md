@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **SFTP Standard Explorer & 25 MiB SAF Download Password Support:** Enabled the memory-only `Session Credentials` password card for `sftp` backed by `SftpAskpassSidecar` (`SSH_ASKPASS_REQUIRE=force`, atomic symlink-safe `0600` password sidecar, and one-time `0700` `/usr/local/bin/pocketsec-ssh-askpass` helper that responds strictly to `password`/`passphrase` prompts and rejects host-key/OTP prompts without printing), replacing `BatchMode=yes` with `NumberOfPasswordPrompts=1` and `ConnectTimeout=10` only when a password is supplied while keeping raw secrets out of `argv`, Live Command Preview (`SSH_ASKPASS=[redacted sftp askpass]`), and logs across both Proot and Root backends.
+
+### Fixed
+- **Stuck `Hidden input mode active` After Password Entry:** Refined `pocketsec_pty_is_echo_disabled` to distinguish canonical no-echo password entry (`ICANON != 0 && ECHO == 0`) from raw/line-editing PTY modes (`~ECHO & ~ICANON` used by `sftp` `libedit`, `ssh`, `psql`, `mariadb`, `sqlite3`, `radare2`, `smbclient`, and `penelope`), paired with `InteractivePasswordPromptDetector` evaluating strictly the active ANSI-stripped trailing prompt line so hidden-input masking clears immediately once a normal prompt (`sftp>`, shell, SQL, SMB) appears while preserving silent `ECHO`-off protection, history/log exclusion, and Penelope `F12` gating.
+- **Live-Session Visual Explorer Guidance (`sftp`, `smbclient`, `mariadb`, `psql`, `sqlite3`):** Replaced misleading empty-state prompts under disabled Explorer buttons with a uniform Material 3 `ExplorerPausedForInteractiveSessionCard` (`Open Terminal` + `View Raw Output`) whenever an interactive terminal session is running for a hybrid explorer tool.
+
 ## [0.3.0] - 2026-12-31
 
 ### Added
