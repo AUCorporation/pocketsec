@@ -218,6 +218,9 @@ fun ToolDetailScreen(
     onInstallNucleiTemplates: () -> Unit = onGoToStore,
     busyOperation: ModuleBusyOperation? = null,
     installProgressFlow: StateFlow<Map<String, ModuleInstallProgress>> = EmptyInstallProgressFlow,
+    retainedState: ToolDetailRetainedState? = null,
+    savedFormValues: Map<String, Any> = emptyMap(),
+    onSavedFormValuesChange: (Map<String, Any>) -> Unit = {},
 ) {
     if (manifest.moduleType == ModuleType.RESOURCE) {
         BackHandler(onBack = onBack)
@@ -236,6 +239,7 @@ fun ToolDetailScreen(
         return
     }
 
+    val scopedRetainedState = retainedState?.takeIf { it.toolId == manifest.id }
     val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
@@ -246,30 +250,57 @@ fun ToolDetailScreen(
     }
     var interactiveToggleEnabled by rememberSaveable(manifest.id) {
         mutableStateOf(
-            interactiveSessionManager != null &&
-                InteractiveSessionUiPolicy.initialInteractiveToggleEnabled(manifest, interactiveState)
+            scopedRetainedState?.interactiveToggleEnabled
+                ?: (interactiveSessionManager != null &&
+                    InteractiveSessionUiPolicy.initialInteractiveToggleEnabled(manifest, interactiveState))
         )
     }
     var lastRunWasInteractive by rememberSaveable(manifest.id) {
         mutableStateOf(
-            manifest.executionMode == ToolExecutionMode.INTERACTIVE ||
-                (interactiveSessionManager != null &&
-                    InteractiveSessionUiPolicy.initialLastRunWasInteractive(manifest, interactiveState))
+            scopedRetainedState?.lastRunWasInteractive
+                ?: (manifest.executionMode == ToolExecutionMode.INTERACTIVE ||
+                    (interactiveSessionManager != null &&
+                        InteractiveSessionUiPolicy.initialLastRunWasInteractive(manifest, interactiveState)))
         )
     }
 
     val clipboard = LocalClipboard.current
     val reducer = remember { ToolFormStateReducer(SafeCommandBuilder) }
 
-    var selectedTabIndex by remember { mutableIntStateOf(0) }
+    var selectedTabIndex by remember(manifest.id) {
+        mutableIntStateOf(scopedRetainedState?.selectedTabIndex ?: 0)
+    }
     var formState by remember(manifest.id) {
-        mutableStateOf(
-            reducer.initialState(
-                manifest = manifest,
-                executionMode = executionMode,
-                isLowRamDevice = isLowRamDevice,
-            )
-        )
+        val restored = scopedRetainedState?.formState
+            ?: if (savedFormValues.isNotEmpty()) {
+                reducer.restoreValues(
+                    manifest = manifest,
+                    savedValues = savedFormValues,
+                    executionMode = executionMode,
+                    isLowRamDevice = isLowRamDevice,
+                )
+            } else {
+                reducer.initialState(
+                    manifest = manifest,
+                    executionMode = executionMode,
+                    isLowRamDevice = isLowRamDevice,
+                )
+            }
+        mutableStateOf(restored)
+    }
+
+    LaunchedEffect(manifest.id, formState) {
+        scopedRetainedState?.formState = formState
+        onSavedFormValuesChange(formState.values)
+    }
+    LaunchedEffect(manifest.id, selectedTabIndex) {
+        scopedRetainedState?.selectedTabIndex = selectedTabIndex
+    }
+    LaunchedEffect(manifest.id, interactiveToggleEnabled) {
+        scopedRetainedState?.interactiveToggleEnabled = interactiveToggleEnabled
+    }
+    LaunchedEffect(manifest.id, lastRunWasInteractive) {
+        scopedRetainedState?.lastRunWasInteractive = lastRunWasInteractive
     }
 
     val interactiveDecision = remember(manifest, formState.values, interactiveToggleEnabled) {
@@ -296,6 +327,7 @@ fun ToolDetailScreen(
             isInstalled = isInstalled,
         )
     var showTerminateDialog by remember(manifest.id) { mutableStateOf(false) }
+    var isTerminating by remember(manifest.id) { mutableStateOf(false) }
 
     // Keep live command preview and DynamicManifestForm suppressed parameters strictly in sync.
     LaunchedEffect(manifest.id, interactiveDecision.suppressedParameterIds) {
@@ -308,6 +340,7 @@ fun ToolDetailScreen(
     }
 
     fun requestBack() {
+        if (isTerminating) return
         if (isInteractiveRunning &&
             InteractiveSessionUiPolicy.resolveInteractiveBackAction(isInteractiveRunning) ==
             InteractiveBackAction.SHOW_TERMINATE_CONFIRM
@@ -322,16 +355,23 @@ fun ToolDetailScreen(
 
     if (showTerminateDialog && interactiveSessionManager != null) {
         AlertDialog(
-            onDismissRequest = { showTerminateDialog = false },
+            onDismissRequest = { if (!isTerminating) showTerminateDialog = false },
             title = { Text(text = stringResource(R.string.interactive_terminate_title)) },
             text = { Text(text = stringResource(R.string.interactive_detail_terminate_body)) },
             confirmButton = {
                 Button(
+                    enabled = !isTerminating,
                     onClick = {
+                        if (isTerminating) return@Button
+                        isTerminating = true
                         showTerminateDialog = false
                         scope.launch {
-                            interactiveSessionManager.terminate()
-                            onBack()
+                            try {
+                                interactiveSessionManager.terminate()
+                                onBack()
+                            } finally {
+                                isTerminating = false
+                            }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -343,7 +383,10 @@ fun ToolDetailScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showTerminateDialog = false }) {
+                TextButton(
+                    enabled = !isTerminating,
+                    onClick = { showTerminateDialog = false },
+                ) {
                     Text(text = stringResource(R.string.interactive_terminate_stay))
                 }
             },
@@ -449,24 +492,36 @@ fun ToolDetailScreen(
     }
 
     val logStore = remember(manifest.id) { RingBufferLogStore(maxLines = RingBufferLogStore.DEFAULT_MAX_LINES) }
-    var outputLines by remember(manifest.id) { mutableStateOf<List<LogLine>>(emptyList()) }
+    var outputLines by remember(manifest.id) { mutableStateOf(scopedRetainedState?.outputLines ?: emptyList()) }
     var runningJob by remember(manifest.id) { mutableStateOf<Job?>(null) }
     val outputDirty = remember(manifest.id) { AtomicBoolean(false) }
 
     var outputViewMode by remember(manifest.id) {
-        mutableStateOf(VisualExplorerUiPolicy.defaultOutputViewMode(manifest))
+        mutableStateOf(scopedRetainedState?.outputViewMode ?: VisualExplorerUiPolicy.defaultOutputViewMode(manifest))
     }
-    var nmapSummary by remember(manifest.id) { mutableStateOf<NmapScanSummary?>(null) }
-    var sqlmapGuidedState by remember(manifest.id) { mutableStateOf(SqlmapGuidedUiState()) }
-    var dbExplorerState by remember(manifest.id) { mutableStateOf(DbExplorerState()) }
-    var fileExplorerState by remember(manifest.id) { mutableStateOf(RemoteFileExplorerState()) }
-    var radare2ExplorerState by remember(manifest.id) { mutableStateOf(Radare2ExplorerState()) }
+    var nmapSummary by remember(manifest.id) { mutableStateOf(scopedRetainedState?.nmapSummary) }
+    var sqlmapGuidedState by remember(manifest.id) {
+        mutableStateOf(scopedRetainedState?.sqlmapGuidedState ?: SqlmapGuidedUiState())
+    }
+    var dbExplorerState by remember(manifest.id) {
+        mutableStateOf(scopedRetainedState?.dbExplorerState ?: DbExplorerState())
+    }
+    var fileExplorerState by remember(manifest.id) {
+        mutableStateOf(scopedRetainedState?.fileExplorerState ?: RemoteFileExplorerState())
+    }
+    var radare2ExplorerState by remember(manifest.id) {
+        mutableStateOf(scopedRetainedState?.radare2ExplorerState ?: Radare2ExplorerState())
+    }
     var searchSploitResult by remember(manifest.id) {
         mutableStateOf(SearchSploitExplorerResult(entries = emptyList(), totalReported = null, truncated = false))
     }
-    var searchSploitFilterState by remember(manifest.id) { mutableStateOf(SearchSploitFilterState()) }
+    var searchSploitFilterState by remember(manifest.id) {
+        mutableStateOf(scopedRetainedState?.searchSploitFilterState ?: SearchSploitFilterState())
+    }
     var nucleiParseSummary by remember(manifest.id) { mutableStateOf(NucleiParseSummary()) }
-    var nucleiFilterState by remember(manifest.id) { mutableStateOf(NucleiExplorerFilterState()) }
+    var nucleiFilterState by remember(manifest.id) {
+        mutableStateOf(scopedRetainedState?.nucleiFilterState ?: NucleiExplorerFilterState())
+    }
     var r2SearchQuery by remember(manifest.id, radare2ExplorerState.activeTab, radare2ExplorerState.targetBinaryPath) {
         mutableStateOf("")
     }
@@ -475,13 +530,33 @@ fun ToolDetailScreen(
         r2DisasmHorizontalScroll.scrollTo(0)
     }
     var pendingDownloadEntry by remember(manifest.id) { mutableStateOf<RemoteFileEntry?>(null) }
-    var sftpAuthInteractiveHint by remember(manifest.id) { mutableStateOf<String?>(null) }
+    var sftpAuthInteractiveHint by remember(manifest.id) {
+        mutableStateOf(scopedRetainedState?.sftpAuthInteractiveHint)
+    }
 
     // Non-saveable transient credential inputs (never persisted to Android Bundle or logs).
-    var credentialPassword by remember(manifest.id) { mutableStateOf("") }
-    var smbDomain by remember(manifest.id) { mutableStateOf("") }
-    var smbShareName by remember(manifest.id) { mutableStateOf("") }
+    var credentialPassword by remember(manifest.id) { mutableStateOf(scopedRetainedState?.credentialPassword.orEmpty()) }
+    var smbDomain by remember(manifest.id) { mutableStateOf(scopedRetainedState?.smbDomain.orEmpty()) }
+    var smbShareName by remember(manifest.id) { mutableStateOf(scopedRetainedState?.smbShareName.orEmpty()) }
     var showPassword by remember(manifest.id) { mutableStateOf(false) }
+
+    LaunchedEffect(manifest.id, outputViewMode) { scopedRetainedState?.outputViewMode = outputViewMode }
+    LaunchedEffect(manifest.id, outputLines) { scopedRetainedState?.outputLines = outputLines }
+    LaunchedEffect(manifest.id, nmapSummary) { scopedRetainedState?.nmapSummary = nmapSummary }
+    LaunchedEffect(manifest.id, sqlmapGuidedState) { scopedRetainedState?.sqlmapGuidedState = sqlmapGuidedState }
+    LaunchedEffect(manifest.id, dbExplorerState) { scopedRetainedState?.dbExplorerState = dbExplorerState }
+    LaunchedEffect(manifest.id, fileExplorerState) { scopedRetainedState?.fileExplorerState = fileExplorerState }
+    LaunchedEffect(manifest.id, radare2ExplorerState) { scopedRetainedState?.radare2ExplorerState = radare2ExplorerState }
+    LaunchedEffect(manifest.id, searchSploitFilterState) {
+        scopedRetainedState?.searchSploitFilterState = searchSploitFilterState
+    }
+    LaunchedEffect(manifest.id, nucleiFilterState) { scopedRetainedState?.nucleiFilterState = nucleiFilterState }
+    LaunchedEffect(manifest.id, sftpAuthInteractiveHint) {
+        scopedRetainedState?.sftpAuthInteractiveHint = sftpAuthInteractiveHint
+    }
+    LaunchedEffect(manifest.id, credentialPassword) { scopedRetainedState?.credentialPassword = credentialPassword }
+    LaunchedEffect(manifest.id, smbDomain) { scopedRetainedState?.smbDomain = smbDomain }
+    LaunchedEffect(manifest.id, smbShareName) { scopedRetainedState?.smbShareName = smbShareName }
 
     val isDbExplorer = manifest.explorerMode == ExplorerMode.DB_EXPLORER
     val isFileExplorer = manifest.explorerMode == ExplorerMode.FILE_EXPLORER
@@ -500,9 +575,13 @@ fun ToolDetailScreen(
     val currentTargetUrl = (formState.values["url"] as? String).orEmpty()
     LaunchedEffect(manifest.id, currentTargetUrl) {
         if (manifest.explorerMode == ExplorerMode.GUIDED_DB) {
-            runningJob?.cancel()
-            runningJob = null
-            sqlmapGuidedState = SqlmapGuidedUiState()
+            val previousUrl = scopedRetainedState?.sqlmapTrackedUrl
+            if (scopedRetainedState == null || (previousUrl != null && previousUrl != currentTargetUrl)) {
+                runningJob?.cancel()
+                runningJob = null
+                sqlmapGuidedState = SqlmapGuidedUiState()
+            }
+            scopedRetainedState?.sqlmapTrackedUrl = currentTargetUrl
         }
     }
 
@@ -524,19 +603,27 @@ fun ToolDetailScreen(
     val currentDbConnectionKey = VisualExplorerUiPolicy.dbConnectionKey(formState.values, manifest.id)
     LaunchedEffect(manifest.id, currentDbConnectionKey) {
         if (isDbExplorer) {
-            runningJob?.cancel()
-            runningJob = null
-            dbExplorerState = DbExplorerState()
+            val previousKey = scopedRetainedState?.dbTrackedConnectionKey
+            if (scopedRetainedState == null || (previousKey != null && previousKey != currentDbConnectionKey)) {
+                runningJob?.cancel()
+                runningJob = null
+                dbExplorerState = DbExplorerState()
+            }
+            scopedRetainedState?.dbTrackedConnectionKey = currentDbConnectionKey
         }
     }
 
     val currentSmbConnectionKey = VisualExplorerUiPolicy.fileConnectionKey(manifest.id, formState.values, smbDomain)
     LaunchedEffect(manifest.id, currentSmbConnectionKey) {
         if (isFileExplorer) {
-            runningJob?.cancel()
-            runningJob = null
-            fileExplorerState = RemoteFileExplorerState()
-            sftpAuthInteractiveHint = null
+            val previousKey = scopedRetainedState?.fileTrackedConnectionKey
+            if (scopedRetainedState == null || (previousKey != null && previousKey != currentSmbConnectionKey)) {
+                runningJob?.cancel()
+                runningJob = null
+                fileExplorerState = RemoteFileExplorerState()
+                sftpAuthInteractiveHint = null
+            }
+            scopedRetainedState?.fileTrackedConnectionKey = currentSmbConnectionKey
         }
     }
 
@@ -900,6 +987,8 @@ fun ToolDetailScreen(
             }
             return
         }
+        lastRunWasInteractive = false
+        scopedRetainedState?.lastRunWasInteractive = false
         val runTargetUrl = currentTargetUrl
         val isSqlmapRun = manifest.explorerMode == ExplorerMode.GUIDED_DB
         val previousJob = runningJob
@@ -1055,7 +1144,10 @@ fun ToolDetailScreen(
         if (!Radare2ExplorerUiPolicy.canRunInspectorAction(
                 isInstalled = isInstalled,
                 isBusy = radare2ExplorerState.isBusy,
-                isAnyRunActive = runningJob?.isActive == true,
+                isAnyRunActive = InteractiveSessionUiPolicy.isAnyExecutionActive(
+                    isInteractiveRunning = isInteractiveRunning,
+                    isStandardJobActive = runningJob?.isActive == true,
+                ),
                 isInteractiveMode = interactiveDecision.useInteractivePty,
                 hasTargetPath = currentRadare2FilePath.isNotBlank(),
             )
@@ -1166,7 +1258,10 @@ fun ToolDetailScreen(
         if (!linearFallback && !Radare2ExplorerUiPolicy.canRunInspectorAction(
                 isInstalled = isInstalled,
                 isBusy = radare2ExplorerState.isBusy,
-                isAnyRunActive = runningJob?.isActive == true,
+                isAnyRunActive = InteractiveSessionUiPolicy.isAnyExecutionActive(
+                    isInteractiveRunning = isInteractiveRunning,
+                    isStandardJobActive = runningJob?.isActive == true,
+                ),
                 isInteractiveMode = interactiveDecision.useInteractivePty,
                 hasTargetPath = currentRadare2FilePath.isNotBlank(),
             )
@@ -2856,13 +2951,13 @@ fun ToolDetailScreen(
                         }
 
                         item(key = "run_controls") {
+                            val isStandardRunning = runningJob?.isActive == true
+                            val isAnyRunActive = InteractiveSessionUiPolicy.isAnyExecutionActive(
+                                isInteractiveRunning = isInteractiveRunning,
+                                isStandardJobActive = isStandardRunning,
+                            )
                             val showInteractiveOutput = isInteractiveRunning ||
                                 (lastRunWasInteractive && isMatchingInteractiveSession)
-                            val isRunning = if (showInteractiveOutput) {
-                                isInteractiveRunning
-                            } else {
-                                runningJob?.isActive == true
-                            }
                             val displayedOutputLines = if (showInteractiveOutput) {
                                 interactiveState.lines
                             } else {
@@ -2878,14 +2973,15 @@ fun ToolDetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                if (isRunning) {
+                                if (isAnyRunActive) {
                                     Button(
                                         onClick = {
                                             if (isInteractiveRunning && interactiveSessionManager != null) {
                                                 scope.launch {
                                                     interactiveSessionManager.terminate()
                                                 }
-                                            } else {
+                                            }
+                                            if (isStandardRunning) {
                                                 runningJob?.cancel()
                                             }
                                         },
@@ -2904,7 +3000,7 @@ fun ToolDetailScreen(
                                         enabled = InteractiveSessionUiPolicy.canRunTool(
                                             isInstalled = isInstalled,
                                             isRunFormEnabled = formState.preview is CommandPreview.Ready,
-                                            isAnyRunActive = isRunning,
+                                            isAnyRunActive = isAnyRunActive,
                                         ),
                                     ) {
                                         Icon(
@@ -3300,7 +3396,10 @@ fun ToolDetailScreen(
                                         filteredFunctions = filteredR2Functions,
                                         hasTargetPath = currentRadare2FilePath.isNotBlank(),
                                         isInteractiveMode = interactiveDecision.useInteractivePty,
-                                        isAnyRunActive = runningJob?.isActive == true,
+                                        isAnyRunActive = InteractiveSessionUiPolicy.isAnyExecutionActive(
+                                            isInteractiveRunning = isInteractiveRunning,
+                                            isStandardJobActive = runningJob?.isActive == true,
+                                        ),
                                         isInstalled = isInstalled,
                                         disasmHorizontalScrollState = r2DisasmHorizontalScroll,
                                         onSelectTab = { tab ->

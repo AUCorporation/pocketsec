@@ -373,6 +373,34 @@ class InteractiveSessionUiPolicyTest {
     }
 
     @Test
+    fun isAnyExecutionActiveCoversAllBooleanCombinations() {
+        assertFalse(
+            InteractiveSessionUiPolicy.isAnyExecutionActive(
+                isInteractiveRunning = false,
+                isStandardJobActive = false,
+            )
+        )
+        assertTrue(
+            InteractiveSessionUiPolicy.isAnyExecutionActive(
+                isInteractiveRunning = true,
+                isStandardJobActive = false,
+            )
+        )
+        assertTrue(
+            InteractiveSessionUiPolicy.isAnyExecutionActive(
+                isInteractiveRunning = false,
+                isStandardJobActive = true,
+            )
+        )
+        assertTrue(
+            InteractiveSessionUiPolicy.isAnyExecutionActive(
+                isInteractiveRunning = true,
+                isStandardJobActive = true,
+            )
+        )
+    }
+
+    @Test
     fun terminalAutoScrollPolicyHandlesBottomThresholdScrolledUpEmptyAndPreviewKeys() {
         // Empty output stays pinned and hides the Jump-to-Bottom pill.
         assertTrue(TerminalAutoScrollPolicy.isNearBottom(lastVisibleIndex = null, totalItemCount = 0))

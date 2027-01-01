@@ -56,7 +56,9 @@ import com.aucorp.pocketsec.ui.components.RootEnableConfirmDialog
 import com.aucorp.pocketsec.ui.navigation.PocketSecTab
 import com.aucorp.pocketsec.ui.navigation.TabNavigationPolicy
 import com.aucorp.pocketsec.ui.screens.detail.HandoffResolution
+import com.aucorp.pocketsec.ui.screens.detail.ToolDetailRetainedState
 import com.aucorp.pocketsec.ui.screens.detail.ToolDetailScreen
+import com.aucorp.pocketsec.ui.screens.detail.ToolFormValuesSaver
 import com.aucorp.pocketsec.ui.screens.detail.ToolHandoffRequest
 import com.aucorp.pocketsec.ui.screens.detail.VisualExplorerUiPolicy
 import com.aucorp.pocketsec.ui.screens.mytools.MyToolsScreen
@@ -325,6 +327,37 @@ fun PocketSecAppRoot(container: AppContainer) {
         val currentInteractiveToolName = activeInteractiveToolName
         val currentInteractiveToolId = activeInteractiveToolId
         val currentToolId = openedToolId
+
+        // Hoist ToolDetail loading and state above the interactive terminal branch so
+        // Open Terminal -> Terminate & Exit / Detach preserves form and Explorer state.
+        var loadedDetail by remember(currentToolId) {
+            mutableStateOf<Pair<ToolManifest, String>?>(null)
+        }
+        var loadError by remember(currentToolId) { mutableStateOf<String?>(null) }
+        val retainedDetailState = remember(currentToolId) {
+            if (currentToolId != null) ToolDetailRetainedState(currentToolId) else null
+        }
+        var savedFormValues by rememberSaveable(currentToolId, stateSaver = ToolFormValuesSaver) {
+            mutableStateOf(emptyMap<String, Any>())
+        }
+
+        LaunchedEffect(currentToolId) {
+            if (currentToolId == null) return@LaunchedEffect
+            if (loadedDetail?.first?.id == currentToolId) return@LaunchedEffect
+            loadError = null
+            try {
+                loadedDetail = withContext(Dispatchers.IO) {
+                    val manifest = container.catalogRepository.loadManifest(currentToolId)
+                    val guide = container.catalogRepository.loadGuide(manifest.guidePath)
+                    manifest to guide
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                loadError = e.message ?: currentToolId
+            }
+        }
+
         if (currentInteractiveToolName != null) {
             var activeQuickCommands by remember(currentInteractiveToolId) {
                 mutableStateOf<List<InteractiveQuickCommand>>(emptyList())
@@ -357,26 +390,6 @@ fun PocketSecAppRoot(container: AppContainer) {
                 quickCommands = activeQuickCommands,
             )
         } else if (currentToolId != null) {
-            var loadedDetail by remember(currentToolId) {
-                mutableStateOf<Pair<ToolManifest, String>?>(null)
-            }
-            var loadError by remember(currentToolId) { mutableStateOf<String?>(null) }
-
-            LaunchedEffect(currentToolId) {
-                loadError = null
-                try {
-                    loadedDetail = withContext(Dispatchers.IO) {
-                        val manifest = container.catalogRepository.loadManifest(currentToolId)
-                        val guide = container.catalogRepository.loadGuide(manifest.guidePath)
-                        manifest to guide
-                    }
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (e: Exception) {
-                    loadError = e.message ?: currentToolId
-                }
-            }
-
             val detail = loadedDetail
             when {
                 detail != null -> {
@@ -402,6 +415,9 @@ fun PocketSecAppRoot(container: AppContainer) {
                             activeInteractiveToolId = manifest.id
                             activeInteractiveToolName = manifest.name
                         },
+                        retainedState = retainedDetailState,
+                        savedFormValues = savedFormValues,
+                        onSavedFormValuesChange = { savedFormValues = it },
                         pendingHandoff = pendingHandoff,
                         onHandoffConsumed = { token ->
                             if (pendingHandoff?.token == token) {

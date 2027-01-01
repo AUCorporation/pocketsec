@@ -437,11 +437,22 @@ class InteractiveToolSessionManager(
      * Idempotently shuts down any active interactive PTY session without deadlocking:
      * signals `SIGTERM` to the process group, closes the PTY master fd to unblock the reader,
      * polls briefly for graceful exit, escalates to `SIGKILL` if needed, and reaps cleanly.
+     *
+     * Launches cleanup on [scope] with [NonCancellable] + [ioDispatcher] when active so caller
+     * coroutine cancellation or timeout unblocks `join()` immediately while teardown still runs
+     * to completion without leaving stale session state.
      */
-    suspend fun terminate() = withContext(ioDispatcher) {
-        preemptActiveSession()
-        sessionMutex.withLock {
-            stopLocked()
+    suspend fun terminate() {
+        val cleanup: suspend CoroutineScope.() -> Unit = {
+            preemptActiveSession()
+            sessionMutex.withLock {
+                stopLocked()
+            }
+        }
+        if (scope.isActive) {
+            scope.launch(NonCancellable + ioDispatcher, block = cleanup).join()
+        } else {
+            withContext(NonCancellable + ioDispatcher, block = cleanup)
         }
     }
 
@@ -449,24 +460,32 @@ class InteractiveToolSessionManager(
      * Terminates the active interactive PTY session only if it belongs to [toolId].
      * Sessions belonging to unrelated tools are left untouched.
      */
-    suspend fun terminateIfMatching(toolId: String) = withContext(ioDispatcher) {
+    suspend fun terminateIfMatching(toolId: String) {
         val snapshot = activeSession
         val matchesSnapshot = (snapshot != null && snapshot.toolId == toolId) ||
             (_state.value.isRunning && _state.value.toolId == toolId)
-        if (!matchesSnapshot) return@withContext
-        if (snapshot != null && snapshot.toolId == toolId) {
-            preemptSession(snapshot)
-        }
-        sessionMutex.withLock {
-            val lockedSession = activeSession
-            val matchesLocked = (lockedSession != null && lockedSession.toolId == toolId) ||
-                (_state.value.isRunning && _state.value.toolId == toolId)
-            if (matchesLocked) {
-                if (lockedSession != null) {
-                    preemptSession(lockedSession)
-                }
-                stopLocked()
+        if (!matchesSnapshot) return
+        val cleanup: suspend CoroutineScope.() -> Unit = {
+            val currentSnapshot = activeSession
+            if (currentSnapshot != null && currentSnapshot.toolId == toolId) {
+                preemptSession(currentSnapshot)
             }
+            sessionMutex.withLock {
+                val lockedSession = activeSession
+                val matchesLocked = (lockedSession != null && lockedSession.toolId == toolId) ||
+                    (_state.value.isRunning && _state.value.toolId == toolId)
+                if (matchesLocked) {
+                    if (lockedSession != null) {
+                        preemptSession(lockedSession)
+                    }
+                    stopLocked()
+                }
+            }
+        }
+        if (scope.isActive) {
+            scope.launch(NonCancellable + ioDispatcher, block = cleanup).join()
+        } else {
+            withContext(NonCancellable + ioDispatcher, block = cleanup)
         }
     }
 

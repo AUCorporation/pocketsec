@@ -626,6 +626,197 @@ class VisualExplorerUiPolicyTest {
         )
     }
 
+    @Test
+    fun terminateAndExitLifecyclePreservesFormStateAndUnlocksControls() {
+        val sampleValuesByTool = mapOf(
+            "sftp" to mapOf("host" to "10.10.10.10", "user" to "ctf", "port" to "2222"),
+            "smbclient" to mapOf("list_host" to "10.10.10.20", "no_pass" to true),
+            "mariadb" to mapOf("host" to "10.10.10.30", "user" to "root", "port" to "3306"),
+            "psql" to mapOf("host" to "10.10.10.40", "user" to "postgres", "port" to "5432"),
+            "sqlite3" to mapOf("db_file" to "/work/app.db"),
+            "ssh" to mapOf("target" to "10.10.10.50", "user" to "alice", "port" to "22"),
+            "penelope" to mapOf("port" to "4444"),
+        )
+
+        for ((toolId, inputValues) in sampleValuesByTool) {
+            val manifest = repository.loadManifest(toolId)
+            val initial = reducer.initialState(manifest, ExecutionMode.PROOT, isLowRamDevice = false)
+            val populated = reducer.restoreValues(
+                manifest = manifest,
+                savedValues = inputValues,
+                executionMode = ExecutionMode.PROOT,
+                isLowRamDevice = false,
+            )
+            assertTrue(
+                "Expected $toolId preview ready before launching interactive session (was ${populated.preview})",
+                populated.preview is CommandPreview.Ready,
+            )
+            assertEquals(initial.executionMode, populated.executionMode)
+
+            // Save into in-memory retained state and rotation-safe codec.
+            val retained = ToolDetailRetainedState(toolId).apply {
+                formState = populated
+                lastRunWasInteractive = true
+            }
+            val encoded = ToolFormValuesCodec.encode(populated.values)
+            val decoded = ToolFormValuesCodec.decode(encoded)
+            val restoredFromRotation = reducer.restoreValues(
+                manifest = manifest,
+                savedValues = decoded,
+                executionMode = ExecutionMode.PROOT,
+                isLowRamDevice = false,
+            )
+
+            // While interactive session is Running/READY: Run and Explorer actions stay locked.
+            val runningSession = InteractiveSessionUiState(
+                toolId = toolId,
+                isRunning = true,
+                readiness = TerminalReadiness.READY,
+            )
+            assertTrue(
+                InteractiveSessionUiPolicy.isAnyExecutionActive(
+                    isInteractiveRunning = runningSession.isRunning,
+                    isStandardJobActive = false,
+                )
+            )
+            assertFalse(
+                InteractiveSessionUiPolicy.canRunTool(
+                    isInstalled = true,
+                    isRunFormEnabled = retained.formState?.preview is CommandPreview.Ready,
+                    isAnyRunActive = runningSession.isRunning,
+                )
+            )
+            assertFalse(
+                VisualExplorerUiPolicy.canTriggerFileExplorerAction(
+                    isRunning = runningSession.isRunning,
+                    isInstalled = true,
+                )
+            )
+            assertFalse(
+                VisualExplorerUiPolicy.canTriggerDbExplorerStep(
+                    isRunning = runningSession.isRunning,
+                    step = MariaDbExplorerStep.LIST_DATABASES,
+                    isInstalled = true,
+                )
+            )
+            assertFalse(
+                VisualExplorerUiPolicy.canTriggerPostgresExplorerStep(
+                    isRunning = runningSession.isRunning,
+                    step = PostgresExplorerStep.LIST_DATABASES,
+                    isInstalled = true,
+                )
+            )
+            assertFalse(
+                VisualExplorerUiPolicy.canTriggerSqliteExplorerStep(
+                    isRunning = runningSession.isRunning,
+                    step = SqliteExplorerStep.LIST_DATABASES,
+                    isInstalled = true,
+                )
+            )
+
+            // After Terminate & Exit -> Exited (1): both in-memory retained and rotation-restored
+            // states keep required inputs valid and unlock Run & Explorer actions immediately.
+            val exitedSession = InteractiveSessionUiState(
+                toolId = toolId,
+                isRunning = false,
+                readiness = TerminalReadiness.ENDED,
+                exitCode = 1,
+            )
+            val anyActiveAfterExit = InteractiveSessionUiPolicy.isAnyExecutionActive(
+                isInteractiveRunning = exitedSession.isRunning,
+                isStandardJobActive = false,
+            )
+            assertFalse(anyActiveAfterExit)
+            assertTrue(
+                "Expected retained form for $toolId to stay Ready after exit",
+                retained.formState?.preview is CommandPreview.Ready,
+            )
+            assertTrue(
+                "Expected rotation-restored form for $toolId to stay Ready after exit",
+                restoredFromRotation.preview is CommandPreview.Ready,
+            )
+            assertTrue(
+                InteractiveSessionUiPolicy.canRunTool(
+                    isInstalled = true,
+                    isRunFormEnabled = retained.formState?.preview is CommandPreview.Ready,
+                    isAnyRunActive = anyActiveAfterExit,
+                )
+            )
+            assertTrue(
+                VisualExplorerUiPolicy.canTriggerFileExplorerAction(
+                    isRunning = anyActiveAfterExit,
+                    isInstalled = true,
+                )
+            )
+            assertTrue(
+                VisualExplorerUiPolicy.canTriggerDbExplorerStep(
+                    isRunning = anyActiveAfterExit,
+                    step = MariaDbExplorerStep.LIST_DATABASES,
+                    isInstalled = true,
+                )
+            )
+            assertTrue(
+                VisualExplorerUiPolicy.canTriggerPostgresExplorerStep(
+                    isRunning = anyActiveAfterExit,
+                    step = PostgresExplorerStep.LIST_DATABASES,
+                    isInstalled = true,
+                )
+            )
+            assertTrue(
+                VisualExplorerUiPolicy.canTriggerSqliteExplorerStep(
+                    isRunning = anyActiveAfterExit,
+                    step = SqliteExplorerStep.LIST_DATABASES,
+                    isInstalled = true,
+                )
+            )
+            // Verify required inputs are actually preserved in decoded values.
+            for ((key, expected) in inputValues) {
+                assertEquals("Expected $toolId.$key preserved", expected, restoredFromRotation.values[key])
+            }
+        }
+    }
+
+    @Test
+    fun formValuesCodecExcludesSecretsAndRestoreValuesEnforcesRootLocks() {
+        val mixedValues: Map<String, Any> = linkedMapOf(
+            "host" to "10.10.10.10",
+            "no_pass" to true,
+            "password" to "super-secret",
+            "passwd" to "also-secret",
+            "api_key" to "key-123",
+            "token" to "tok-456",
+            "secret_note" to "hidden",
+            "passphrase" to "phrase-789",
+            "credential" to "cred-000",
+        )
+        val encoded = ToolFormValuesCodec.encode(mixedValues)
+        val decoded = ToolFormValuesCodec.decode(encoded)
+
+        assertEquals("10.10.10.10", decoded["host"])
+        assertEquals(true, decoded["no_pass"])
+        assertFalse("password" in decoded)
+        assertFalse("passwd" in decoded)
+        assertFalse("api_key" in decoded)
+        assertFalse("token" in decoded)
+        assertFalse("secret_note" in decoded)
+        assertFalse("passphrase" in decoded)
+        assertFalse("credential" in decoded)
+
+        // Restore root-only nmap parameters in PROOT mode: root-only values must be ignored.
+        val nmap = repository.loadManifest("nmap")
+        val rootParam = nmap.parameters.firstOrNull { it.requiresRoot }
+        if (rootParam != null) {
+            val restoredProot = reducer.restoreValues(
+                manifest = nmap,
+                savedValues = mapOf("target" to "10.0.0.1", rootParam.id to true),
+                executionMode = ExecutionMode.PROOT,
+                isLowRamDevice = false,
+            )
+            assertEquals("10.0.0.1", restoredProot.values["target"])
+            assertFalse(restoredProot.values[rootParam.id] == true)
+        }
+    }
+
     private fun resolveAssetsDir(): File {
         val candidates = listOf(
             File("src/main/assets"),

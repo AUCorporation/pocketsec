@@ -177,6 +177,13 @@ object InteractiveSessionUiPolicy {
         return isInstalled && isRunFormEnabled && !isAnyRunActive
     }
 
+    fun isAnyExecutionActive(
+        isInteractiveRunning: Boolean,
+        isStandardJobActive: Boolean,
+    ): Boolean {
+        return isInteractiveRunning || isStandardJobActive
+    }
+
     /**
      * Strict readiness gate: Open Terminal is enabled ONLY when this tool is installed, owns the
      * active session, and the PTY session is alive and confirmed ready for terminal input.
@@ -391,6 +398,7 @@ fun InteractiveToolSessionScreen(
     var inputValue by remember { mutableStateOf(TextFieldValue("")) }
     var manualMaskEnabled by remember { mutableStateOf(false) }
     var showTerminateDialog by remember { mutableStateOf(false) }
+    var isTerminating by remember { mutableStateOf(false) }
     var quickDrawerExpanded by remember(quickCommands) { mutableStateOf(false) }
 
     val effectiveMasked = InteractiveSessionUiPolicy.isSecretInputMasked(
@@ -400,6 +408,7 @@ fun InteractiveToolSessionScreen(
     )
 
     fun requestExit() {
+        if (isTerminating) return
         when (InteractiveSessionUiPolicy.resolveInteractiveBackAction(state.isRunning)) {
             InteractiveBackAction.SHOW_TERMINATE_CONFIRM -> showTerminateDialog = true
             InteractiveBackAction.EXIT_IMMEDIATELY -> onExit()
@@ -484,16 +493,23 @@ fun InteractiveToolSessionScreen(
 
     if (showTerminateDialog) {
         AlertDialog(
-            onDismissRequest = { showTerminateDialog = false },
+            onDismissRequest = { if (!isTerminating) showTerminateDialog = false },
             title = { Text(text = stringResource(R.string.interactive_terminate_title)) },
             text = { Text(text = stringResource(R.string.interactive_terminate_body)) },
             confirmButton = {
                 Button(
+                    enabled = !isTerminating,
                     onClick = {
+                        if (isTerminating) return@Button
+                        isTerminating = true
                         showTerminateDialog = false
                         scope.launch {
-                            sessionManager.terminate()
-                            onExit()
+                            try {
+                                sessionManager.terminate()
+                                onExit()
+                            } finally {
+                                isTerminating = false
+                            }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -507,6 +523,7 @@ fun InteractiveToolSessionScreen(
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(
+                        enabled = !isTerminating,
                         onClick = {
                             showTerminateDialog = false
                             onExit()
@@ -514,7 +531,10 @@ fun InteractiveToolSessionScreen(
                     ) {
                         Text(text = stringResource(R.string.interactive_session_detach))
                     }
-                    TextButton(onClick = { showTerminateDialog = false }) {
+                    TextButton(
+                        enabled = !isTerminating,
+                        onClick = { showTerminateDialog = false },
+                    ) {
                         Text(text = stringResource(R.string.interactive_terminate_stay))
                     }
                 }

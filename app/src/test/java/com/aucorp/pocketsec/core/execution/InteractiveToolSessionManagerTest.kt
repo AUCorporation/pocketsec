@@ -12,14 +12,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -656,6 +660,116 @@ class InteractiveToolSessionManagerTest {
         }
     }
 
+    @Test
+    fun terminateAndTerminateIfMatchingCompleteCleanupWhenCallerIsCancelledMidFlightAndAllowFreshRestart() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val rootfsDir = tempFolder.newFolder("rootfs-cancel-terminate")
+        val logsDir = tempFolder.newFolder("logs-cancel-terminate")
+
+        val firstHandle = FakePtyProcessHandle(pid = 9101, ignoreSigterm = true)
+        val secondHandle = FakePtyProcessHandle(pid = 9102, ignoreSigterm = true)
+        val bridge = SequentialFakePtyProcessBridge(firstHandle, secondHandle)
+
+        val manager = InteractiveToolSessionManager(
+            scope = scope,
+            backendProvider = { RecordingBackend() },
+            rootfsDir = rootfsDir,
+            outputArchiver = OutputArchiver(logsDir),
+            ptyBridge = bridge,
+            ioDispatcher = Dispatchers.IO,
+            flushIntervalMs = 20L,
+            terminateGraceMs = 200L,
+        )
+
+        try {
+            // 1. Start first session and wait until running.
+            manager.start(
+                manifest = sshManifest(),
+                argv = listOf("ssh", "10.10.10.10"),
+                displayCommand = "ssh 10.10.10.10",
+            )
+            awaitCondition("First session did not start") { manager.state.value.isRunning }
+            val firstSessionId = manager.state.value.sessionId
+
+            // 2. Invoke terminate() from a caller coroutine on the JUnit test thread and cancel it
+            //    mid-flight while stopLocked() is polling waitFor(noHang = true) during terminateGraceMs.
+            val callerThread = Thread.currentThread()
+            val callerJob = launch {
+                manager.terminate()
+            }
+            awaitCondition("Expected terminate() to enter stopLocked() grace polling") {
+                firstHandle.noHangWaitCalls.get() >= 1
+            }
+            callerJob.cancelAndJoin()
+            assertTrue("Caller coroutine must be cancelled immediately", callerJob.isCancelled)
+
+            // 3. Manager MUST still finish cleanup on scope despite caller cancellation.
+            awaitCondition("Manager did not complete cleanup after caller cancellation") {
+                !manager.state.value.isRunning &&
+                    manager.state.value.readiness == TerminalReadiness.ENDED &&
+                    manager.state.value.exitCode != null
+            }
+            assertEquals(137, manager.state.value.exitCode)
+            assertTrue(
+                "Expected [PocketSec] Session terminated diagnostic line: ${manager.state.value.lines}",
+                manager.state.value.lines.any {
+                    it.stream == StreamType.SYSTEM && it.text.startsWith("[PocketSec] Session terminated")
+                },
+            )
+            assertNotNull("Expected closeMaster() to be invoked", firstHandle.firstCloseMasterThread.get())
+            assertTrue(
+                "closeMaster() must not run synchronously on caller thread",
+                firstHandle.firstCloseMasterThread.get() !== callerThread,
+            )
+
+            // 4. A fresh start() right after terminate() succeeds cleanly and enters isRunning == true again.
+            manager.start(
+                manifest = sshManifest(),
+                argv = listOf("ssh", "10.10.10.11"),
+                displayCommand = "ssh 10.10.10.11",
+            )
+            awaitCondition("Fresh session right after terminate() did not start") {
+                manager.state.value.isRunning && manager.state.value.sessionId > firstSessionId
+            }
+            assertNull("Fresh session must clear prior exitCode", manager.state.value.exitCode)
+
+            // 5. Unrelated toolId in terminateIfMatching() leaves running session untouched.
+            manager.terminateIfMatching("nmap")
+            assertTrue("Unrelated toolId must not stop active ssh session", manager.state.value.isRunning)
+
+            // 6. Matching terminateIfMatching() cancelled mid-flight still finishes cleanup on scope.
+            val matchCallerJob = launch {
+                manager.terminateIfMatching("ssh")
+            }
+            awaitCondition("Expected terminateIfMatching() to enter stopLocked() grace polling") {
+                secondHandle.noHangWaitCalls.get() >= 1
+            }
+            matchCallerJob.cancelAndJoin()
+            assertTrue("terminateIfMatching caller must cancel immediately", matchCallerJob.isCancelled)
+
+            awaitCondition("Manager did not complete terminateIfMatching cleanup after caller cancellation") {
+                !manager.state.value.isRunning &&
+                    manager.state.value.readiness == TerminalReadiness.ENDED &&
+                    manager.state.value.exitCode != null
+            }
+            assertEquals(137, manager.state.value.exitCode)
+            assertTrue(
+                "Expected [PocketSec] Session terminated line after terminateIfMatching",
+                manager.state.value.lines.any {
+                    it.stream == StreamType.SYSTEM && it.text.startsWith("[PocketSec] Session terminated")
+                },
+            )
+            assertNotNull("Expected closeMaster() to be invoked on second handle", secondHandle.firstCloseMasterThread.get())
+            assertTrue(
+                "terminateIfMatching closeMaster() must not run synchronously on caller thread",
+                secondHandle.firstCloseMasterThread.get() !== callerThread,
+            )
+        } finally {
+            manager.terminate()
+            scope.cancel()
+        }
+    }
+
     private fun sshManifest(): ToolManifest = ToolManifest(
         id = "ssh",
         name = "SSH Client",
@@ -728,6 +842,26 @@ class InteractiveToolSessionManagerTest {
             handle.lastRows.set(rows)
             handle.lastCols.set(cols)
             return handle
+        }
+    }
+
+    private class SequentialFakePtyProcessBridge(
+        vararg handles: FakePtyProcessHandle,
+    ) : PtyProcessBridge {
+        private val queue = ArrayDeque(handles.toList())
+
+        override fun spawn(
+            executablePath: String,
+            argv: List<String>,
+            environment: Map<String, String>,
+            workingDirectory: File?,
+            rows: Int,
+            cols: Int,
+        ): PtyProcessHandle {
+            val next = synchronized(queue) { queue.removeFirst() }
+            next.lastRows.set(rows)
+            next.lastCols.set(cols)
+            return next
         }
     }
 

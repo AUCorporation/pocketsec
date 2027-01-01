@@ -108,6 +108,78 @@ class ToolFormStateReducer(
         )
     }
 
+    /**
+     * Restores non-secret saved form values onto [initialState] while enforcing `requiresRoot`,
+     * validating [ParameterType.SELECT] options, clearing bidirectional conflicts, and
+     * recomputing live preview/warnings/missing required parameters.
+     */
+    fun restoreValues(
+        manifest: ToolManifest,
+        savedValues: Map<String, Any>,
+        executionMode: ExecutionMode,
+        isLowRamDevice: Boolean,
+        suppressedParameterIds: Set<String> = emptySet(),
+    ): ToolFormState {
+        val base = initialState(
+            manifest = manifest,
+            executionMode = executionMode,
+            isLowRamDevice = isLowRamDevice,
+        )
+        if (savedValues.isEmpty()) {
+            return if (suppressedParameterIds.isEmpty()) {
+                base
+            } else {
+                recomputeState(
+                    manifest = manifest,
+                    values = base.values,
+                    executionMode = executionMode,
+                    isLowRamDevice = isLowRamDevice,
+                    suppressedParameterIds = suppressedParameterIds,
+                )
+            }
+        }
+
+        val updated = LinkedHashMap(base.values)
+        for ((paramId, rawValue) in savedValues) {
+            val parameter = manifest.findParameter(paramId) ?: continue
+            val skipForRoot = parameter.requiresRoot && executionMode != ExecutionMode.ROOT
+            when (parameter.type) {
+                ParameterType.TOGGLE -> {
+                    val enabled = rawValue as? Boolean ?: continue
+                    if (enabled && skipForRoot) continue
+                    updated[paramId] = enabled
+                    if (enabled) {
+                        clearConflicts(manifest, updated, paramId)
+                    }
+                }
+                ParameterType.TEXT, ParameterType.NUMBER, ParameterType.SELECT -> {
+                    val text = rawValue as? String ?: continue
+                    if (text.isBlank()) {
+                        updated.remove(paramId)
+                    } else {
+                        if (skipForRoot) continue
+                        if (parameter.type == ParameterType.SELECT &&
+                            parameter.options.isNotEmpty() &&
+                            text !in parameter.options
+                        ) {
+                            continue
+                        }
+                        updated[paramId] = text
+                        clearConflicts(manifest, updated, paramId)
+                    }
+                }
+            }
+        }
+
+        return recomputeState(
+            manifest = manifest,
+            values = updated,
+            executionMode = executionMode,
+            isLowRamDevice = isLowRamDevice,
+            suppressedParameterIds = suppressedParameterIds,
+        )
+    }
+
     fun onToggleChanged(
         state: ToolFormState,
         paramId: String,
