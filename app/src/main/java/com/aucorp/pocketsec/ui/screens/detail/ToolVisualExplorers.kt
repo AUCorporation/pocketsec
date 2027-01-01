@@ -59,7 +59,9 @@ import com.aucorp.pocketsec.core.explorer.RemoteFileEntry
 import com.aucorp.pocketsec.core.explorer.SearchSploitEntry
 import com.aucorp.pocketsec.core.explorer.SearchSploitExplorerResult
 import com.aucorp.pocketsec.core.explorer.SftpAskpassSidecar
+import com.aucorp.pocketsec.core.explorer.SftpPathValidator
 import com.aucorp.pocketsec.core.explorer.SmbAuthFileSidecar
+import com.aucorp.pocketsec.core.explorer.SmbPathValidator
 import com.aucorp.pocketsec.core.explorer.SqliteExplorerStep
 import com.aucorp.pocketsec.core.explorer.SqliteIdentifierValidator
 import com.aucorp.pocketsec.core.explorer.SqlmapColumn
@@ -117,6 +119,16 @@ data class SqlmapGuidedUiState(
     val selectedTable: String? = null,
     val activeStep: SqlmapGuidedStep? = null,
     val activeDisplayCommand: String? = null,
+)
+
+/**
+ * Pending user confirmation for deleting a single remote SFTP/SMB file or empty directory.
+ */
+data class PendingFileDeleteRequest(
+    val entry: RemoteFileEntry,
+    val remoteDisplayPath: String,
+    val share: String?,
+    val pathSegments: List<String>,
 )
 
 /**
@@ -218,6 +230,53 @@ object VisualExplorerUiPolicy {
         if (!isInstalled || isRunning || isInteractiveSessionRunning) return false
         if (entry != null && !entry.isSafeName) return false
         return true
+    }
+
+    fun canTriggerFileExplorerUpload(
+        isRunning: Boolean,
+        isInstalled: Boolean = true,
+        canConnect: Boolean = true,
+        skipShares: Boolean = false,
+        selectedShare: String? = null,
+        isInteractiveSessionRunning: Boolean = false,
+    ): Boolean {
+        return isInstalled &&
+            !isRunning &&
+            !isInteractiveSessionRunning &&
+            canConnect &&
+            (skipShares || !selectedShare.isNullOrBlank())
+    }
+
+    fun canTriggerFileExplorerDelete(
+        isRunning: Boolean,
+        isInstalled: Boolean = true,
+        canConnect: Boolean = true,
+        skipShares: Boolean = false,
+        selectedShare: String? = null,
+        entry: RemoteFileEntry,
+        isInteractiveSessionRunning: Boolean = false,
+    ): Boolean {
+        if (!isInstalled || isRunning || isInteractiveSessionRunning || !canConnect) return false
+        if (!skipShares && selectedShare.isNullOrBlank()) return false
+        if (entry.name == "." || entry.name == "..") return false
+        return if (skipShares) {
+            SftpPathValidator.isSafeDeletableEntry(entry)
+        } else {
+            SmbPathValidator.isSafeDeletableEntry(entry)
+        }
+    }
+
+    fun formatRemoteDeletePath(
+        skipShares: Boolean,
+        selectedShare: String?,
+        currentPath: List<String>,
+        entryName: String,
+    ): String {
+        return if (skipShares) {
+            (currentPath + entryName).joinToString("/")
+        } else {
+            (listOfNotNull(selectedShare?.takeIf { it.isNotBlank() }) + currentPath + entryName).joinToString("/")
+        }
     }
 
     fun canTriggerSqliteExplorerStep(

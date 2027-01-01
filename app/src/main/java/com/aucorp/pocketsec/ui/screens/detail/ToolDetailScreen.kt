@@ -118,6 +118,7 @@ import com.aucorp.pocketsec.core.explorer.Radare2JsonParser
 import com.aucorp.pocketsec.core.explorer.RemoteFileEntry
 import com.aucorp.pocketsec.core.explorer.RemoteFileExplorerCaps
 import com.aucorp.pocketsec.core.explorer.RemoteFileExplorerState
+import com.aucorp.pocketsec.core.explorer.RemoteUploadTooLargeException
 import com.aucorp.pocketsec.core.explorer.SearchSploitExplorerParser
 import com.aucorp.pocketsec.core.explorer.SearchSploitExplorerResult
 import com.aucorp.pocketsec.core.explorer.SftpActionBuilder
@@ -125,6 +126,7 @@ import com.aucorp.pocketsec.core.explorer.SftpAskpassSidecar
 import com.aucorp.pocketsec.core.explorer.SftpBatchFileSidecar
 import com.aucorp.pocketsec.core.explorer.SftpDownloadSidecar
 import com.aucorp.pocketsec.core.explorer.SftpListParser
+import com.aucorp.pocketsec.core.explorer.SftpPathValidator
 import com.aucorp.pocketsec.core.explorer.SmbAuthFileSidecar
 import com.aucorp.pocketsec.core.explorer.SmbClientActionBuilder
 import com.aucorp.pocketsec.core.explorer.SmbClientParser
@@ -136,6 +138,7 @@ import com.aucorp.pocketsec.core.explorer.SqliteJsonParser
 import com.aucorp.pocketsec.core.explorer.SqlmapGuidedActionBuilder
 import com.aucorp.pocketsec.core.explorer.SqlmapGuidedExplorerParser
 import com.aucorp.pocketsec.core.explorer.SqlmapGuidedStep
+import com.aucorp.pocketsec.data.files.StagedRemoteUpload
 import com.aucorp.pocketsec.data.files.WorkspaceFileRepository
 import com.aucorp.pocketsec.domain.CommandBuildException
 import com.aucorp.pocketsec.domain.InteractiveExecutionPolicy
@@ -530,8 +533,15 @@ fun ToolDetailScreen(
         r2DisasmHorizontalScroll.scrollTo(0)
     }
     var pendingDownloadEntry by remember(manifest.id) { mutableStateOf<RemoteFileEntry?>(null) }
+    var pendingDeleteRequest by remember(manifest.id) { mutableStateOf<PendingFileDeleteRequest?>(null) }
     var sftpAuthInteractiveHint by remember(manifest.id) {
         mutableStateOf(scopedRetainedState?.sftpAuthInteractiveHint)
+    }
+
+    LaunchedEffect(isInteractiveRunning) {
+        if (isInteractiveRunning) {
+            pendingDeleteRequest = null
+        }
     }
 
     // Non-saveable transient credential inputs (never persisted to Android Bundle or logs).
@@ -622,6 +632,7 @@ fun ToolDetailScreen(
                 runningJob = null
                 fileExplorerState = RemoteFileExplorerState()
                 sftpAuthInteractiveHint = null
+                pendingDeleteRequest = null
             }
             scopedRetainedState?.fileTrackedConnectionKey = currentSmbConnectionKey
         }
@@ -1481,6 +1492,7 @@ fun ToolDetailScreen(
         runningJob = prepJob
     }
 
+
     fun triggerSqliteExplorerStep(
         step: SqliteExplorerStep,
         database: String?,
@@ -1761,6 +1773,7 @@ fun ToolDetailScreen(
         runningJob = prepJob
     }
 
+
     fun triggerSftpBrowse(pathSegments: List<String>) {
         try {
             ToolExecutionGuard.requireInstalled(manifest, isModuleInstalledCheck)
@@ -1885,6 +1898,7 @@ fun ToolDetailScreen(
         }
         runningJob = prepJob
     }
+
 
     fun triggerSmbBrowse(
         share: String?,
@@ -2026,6 +2040,466 @@ fun ToolDetailScreen(
             }
         }
         runningJob = prepJob
+    }
+
+    val uploadDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null || !isFileExplorer) return@rememberLauncherForActivityResult
+        try {
+            ToolExecutionGuard.requireInstalled(manifest, isModuleInstalledCheck)
+        } catch (exception: ModuleNotInstalledException) {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    exception.message ?: resources.getString(R.string.module_not_installed_banner)
+                )
+            }
+            return@rememberLauncherForActivityResult
+        }
+        if (!isRootfsReady) {
+            scope.launch {
+                snackbarHostState.showSnackbar(resources.getString(R.string.form_runtime_required))
+            }
+            return@rememberLauncherForActivityResult
+        }
+        val anyActiveUpload = InteractiveSessionUiPolicy.isAnyExecutionActive(
+            isInteractiveRunning = isInteractiveRunning,
+            isStandardJobActive = runningJob?.isActive == true,
+        )
+        val canConnectFileAction = if (isSftp) {
+            !(formState.values["host"] as? String).isNullOrBlank()
+        } else {
+            !(formState.values["list_host"] as? String).isNullOrBlank()
+        }
+        val share = fileExplorerState.selectedShare
+        if (!VisualExplorerUiPolicy.canTriggerFileExplorerUpload(
+                isRunning = anyActiveUpload,
+                isInstalled = isInstalled,
+                canConnect = canConnectFileAction,
+                skipShares = isSftp,
+                selectedShare = share,
+                isInteractiveSessionRunning = isInteractiveRunning,
+            )
+        ) {
+            return@rememberLauncherForActivityResult
+        }
+
+        val capturedConnectionKey = currentSmbConnectionKey
+        val pathSegments = fileExplorerState.currentPath
+        val baseValuesSnapshot = formState.values
+        val passwordSnapshot = credentialPassword
+        val domainSnapshot = smbDomain.trim()
+        val noPassSnapshot = smbNoPass
+        val smbHost = (baseValuesSnapshot["list_host"] as? String).orEmpty().trim()
+        val smbPort = (baseValuesSnapshot["port"] as? String)?.trim()?.toIntOrNull()
+        val smbUserSnapshot = (baseValuesSnapshot["user"] as? String)?.trim().orEmpty()
+
+        lastRunWasInteractive = false
+        scopedRetainedState?.lastRunWasInteractive = false
+        fileExplorerState = fileExplorerState.copy(
+            activeOperation = resources.getString(R.string.explorer_files_uploading),
+            lastError = null,
+        )
+
+        var uploadJob: Job? = null
+        uploadJob = scope.launch {
+            val stagedRef = AtomicReference<StagedRemoteUpload?>(null)
+            var batchSidecar: SftpBatchFileSidecar? = null
+            var askpassSidecar: SftpAskpassSidecar? = null
+            var authSidecar: SmbAuthFileSidecar? = null
+            var lastExitCode: Int? = null
+            var uploadSucceeded = false
+
+            try {
+                val staged = workspaceFileRepository.stageRemoteUploadFromUri(
+                    context = context,
+                    uri = uri,
+                    validateRemoteFileName = if (isSftp) {
+                        SftpPathValidator::validatePathSegment
+                    } else {
+                        SmbPathValidator::validatePathSegment
+                    },
+                    maxBytes = RemoteFileExplorerCaps.MAX_UPLOAD_BYTES,
+                    onStaged = { stagedRef.set(it) },
+                )
+                stagedRef.set(staged)
+                fileExplorerState = fileExplorerState.copy(
+                    activeOperation = resources.getString(R.string.explorer_files_uploading),
+                    lastError = null,
+                )
+
+                val argv: List<String>
+                val extraEnv: Map<String, String>
+                if (isSftp) {
+                    val batchLines = SftpActionBuilder.buildUploadBatchLines(
+                        currentPath = pathSegments,
+                        stagedGuestPath = staged.sidecar.guestFilePath,
+                        remoteFileName = staged.remoteFileName,
+                    )
+                    batchSidecar = withContext(Dispatchers.IO) {
+                        SftpBatchFileSidecar.create(rootfsDir, batchLines)
+                    }
+                    if (passwordSnapshot.isNotEmpty()) {
+                        askpassSidecar = withContext(Dispatchers.IO) {
+                            SftpAskpassSidecar.create(rootfsDir, passwordSnapshot)
+                        }
+                    }
+                    argv = SftpActionBuilder.buildUploadCommand(
+                        manifest = manifest,
+                        baseValues = baseValuesSnapshot,
+                        batchSidecar = batchSidecar,
+                        isInstalled = isModuleInstalledCheck,
+                        useAskpass = askpassSidecar != null,
+                    )
+                    extraEnv = askpassSidecar?.buildEnvironment().orEmpty()
+                } else {
+                    if (!noPassSnapshot && smbUserSnapshot.isNotBlank() &&
+                        (passwordSnapshot.isNotEmpty() || domainSnapshot.isNotBlank())
+                    ) {
+                        authSidecar = withContext(Dispatchers.IO) {
+                            SmbAuthFileSidecar.create(
+                                rootfsDir = rootfsDir,
+                                username = smbUserSnapshot,
+                                password = passwordSnapshot,
+                                domain = domainSnapshot.ifBlank { null },
+                            )
+                        }
+                    }
+                    argv = SmbClientActionBuilder.buildUploadCommand(
+                        host = smbHost,
+                        share = share.orEmpty(),
+                        pathSegments = pathSegments,
+                        stagedGuestPath = staged.sidecar.guestFilePath,
+                        remoteFileName = staged.remoteFileName,
+                        port = smbPort,
+                        noPass = noPassSnapshot,
+                        user = smbUserSnapshot.ifBlank { null },
+                        authSidecar = authSidecar,
+                    )
+                    extraEnv = emptyMap()
+                }
+
+                logStore.clear()
+                outputDirty.set(false)
+                outputLines = emptyList()
+
+                val config = ExecutionConfig(
+                    mode = executionMode,
+                    workingDirectory = ExecutionConfig.DEFAULT_WORKING_DIRECTORY,
+                    rootfsPath = withContext(Dispatchers.IO) { rootfsDir.canonicalPath },
+                    extraEnvironment = extraEnv,
+                )
+                executionBackend.execute(argv, config, logStore).collect { event ->
+                    if (event is ExecutionEvent.Exited) {
+                        lastExitCode = event.exitCode
+                        logStore.append(
+                            LogLine(
+                                timestampMs = System.currentTimeMillis(),
+                                stream = StreamType.SYSTEM,
+                                text = resources.getString(R.string.form_exit_code, event.exitCode),
+                            )
+                        )
+                    }
+                }
+                outputLines = logStore.snapshot()
+
+                if (lastExitCode == 0) {
+                    uploadSucceeded = true
+                } else {
+                    val detail = resources.getString(R.string.form_exit_code, lastExitCode ?: -1)
+                    val msg = resources.getString(R.string.explorer_files_upload_failed, detail)
+                    fileExplorerState = fileExplorerState.copy(lastError = msg)
+                    snackbarHostState.showSnackbar(msg)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: RemoteUploadTooLargeException) {
+                val msg = resources.getString(R.string.explorer_files_upload_too_large)
+                fileExplorerState = fileExplorerState.copy(lastError = msg)
+                snackbarHostState.showSnackbar(msg)
+            } catch (e: Exception) {
+                val detail = e.message ?: e::class.java.simpleName
+                val msg = resources.getString(R.string.explorer_files_upload_failed, detail)
+                fileExplorerState = fileExplorerState.copy(lastError = msg)
+                snackbarHostState.showSnackbar(msg)
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    stagedRef.get()?.sidecar?.cleanup()
+                    batchSidecar?.cleanup()
+                    askpassSidecar?.cleanup()
+                    authSidecar?.cleanup()
+                }
+                if (runningJob === uploadJob) {
+                    runningJob = null
+                    fileExplorerState = fileExplorerState.copy(activeOperation = null)
+                }
+            }
+
+            if (uploadSucceeded) {
+                val uploadedName = stagedRef.get()?.remoteFileName
+                if (uploadedName != null) {
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            resources.getString(R.string.explorer_files_upload_succeeded, uploadedName)
+                        )
+                    }
+                }
+                if (VisualExplorerUiPolicy.fileConnectionKey(manifest.id, formState.values, smbDomain) ==
+                    capturedConnectionKey
+                ) {
+                    if (isSftp) {
+                        triggerSftpBrowse(pathSegments = pathSegments)
+                    } else if (!share.isNullOrBlank()) {
+                        triggerSmbBrowse(share = share, pathSegments = pathSegments)
+                    }
+                }
+            }
+        }
+        runningJob = uploadJob
+    }
+
+    fun triggerRemoteDelete(request: PendingFileDeleteRequest) {
+        try {
+            ToolExecutionGuard.requireInstalled(manifest, isModuleInstalledCheck)
+        } catch (exception: ModuleNotInstalledException) {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    exception.message ?: resources.getString(R.string.module_not_installed_banner)
+                )
+            }
+            return
+        }
+        if (!isRootfsReady) {
+            scope.launch {
+                snackbarHostState.showSnackbar(resources.getString(R.string.form_runtime_required))
+            }
+            return
+        }
+        val anyActive = InteractiveSessionUiPolicy.isAnyExecutionActive(
+            isInteractiveRunning = isInteractiveRunning,
+            isStandardJobActive = runningJob?.isActive == true,
+        )
+        val canConnectFileAction = if (isSftp) {
+            !(formState.values["host"] as? String).isNullOrBlank()
+        } else {
+            !(formState.values["list_host"] as? String).isNullOrBlank()
+        }
+        if (!VisualExplorerUiPolicy.canTriggerFileExplorerDelete(
+                isRunning = anyActive,
+                isInstalled = isInstalled,
+                canConnect = canConnectFileAction,
+                skipShares = isSftp,
+                selectedShare = request.share,
+                entry = request.entry,
+                isInteractiveSessionRunning = isInteractiveRunning,
+            )
+        ) {
+            return
+        }
+
+        val capturedConnectionKey = currentSmbConnectionKey
+        val baseValuesSnapshot = formState.values
+        val passwordSnapshot = credentialPassword
+        val domainSnapshot = smbDomain.trim()
+        val noPassSnapshot = smbNoPass
+        val smbHost = (baseValuesSnapshot["list_host"] as? String).orEmpty().trim()
+        val smbPort = (baseValuesSnapshot["port"] as? String)?.trim()?.toIntOrNull()
+        val smbUserSnapshot = (baseValuesSnapshot["user"] as? String)?.trim().orEmpty()
+
+        lastRunWasInteractive = false
+        scopedRetainedState?.lastRunWasInteractive = false
+        fileExplorerState = fileExplorerState.copy(
+            activeOperation = resources.getString(R.string.explorer_files_deleting, request.entry.name),
+            lastError = null,
+        )
+
+        var deleteJob: Job? = null
+        deleteJob = scope.launch {
+            var batchSidecar: SftpBatchFileSidecar? = null
+            var askpassSidecar: SftpAskpassSidecar? = null
+            var authSidecar: SmbAuthFileSidecar? = null
+            var lastExitCode: Int? = null
+            var deleteSucceeded = false
+
+            try {
+                val argv: List<String>
+                val extraEnv: Map<String, String>
+                if (isSftp) {
+                    val batchLines = SftpActionBuilder.buildDeleteBatchLines(
+                        currentPath = request.pathSegments,
+                        entryName = request.entry.name,
+                        isDirectory = request.entry.isDirectory,
+                    )
+                    batchSidecar = withContext(Dispatchers.IO) {
+                        SftpBatchFileSidecar.create(rootfsDir, batchLines)
+                    }
+                    if (passwordSnapshot.isNotEmpty()) {
+                        askpassSidecar = withContext(Dispatchers.IO) {
+                            SftpAskpassSidecar.create(rootfsDir, passwordSnapshot)
+                        }
+                    }
+                    argv = SftpActionBuilder.buildDeleteCommand(
+                        manifest = manifest,
+                        baseValues = baseValuesSnapshot,
+                        batchSidecar = batchSidecar,
+                        isInstalled = isModuleInstalledCheck,
+                        useAskpass = askpassSidecar != null,
+                    )
+                    extraEnv = askpassSidecar?.buildEnvironment().orEmpty()
+                } else {
+                    if (!noPassSnapshot && smbUserSnapshot.isNotBlank() &&
+                        (passwordSnapshot.isNotEmpty() || domainSnapshot.isNotBlank())
+                    ) {
+                        authSidecar = withContext(Dispatchers.IO) {
+                            SmbAuthFileSidecar.create(
+                                rootfsDir = rootfsDir,
+                                username = smbUserSnapshot,
+                                password = passwordSnapshot,
+                                domain = domainSnapshot.ifBlank { null },
+                            )
+                        }
+                    }
+                    argv = SmbClientActionBuilder.buildDeleteCommand(
+                        host = smbHost,
+                        share = request.share.orEmpty(),
+                        pathSegments = request.pathSegments,
+                        entryName = request.entry.name,
+                        isDirectory = request.entry.isDirectory,
+                        port = smbPort,
+                        noPass = noPassSnapshot,
+                        user = smbUserSnapshot.ifBlank { null },
+                        authSidecar = authSidecar,
+                    )
+                    extraEnv = emptyMap()
+                }
+
+                logStore.clear()
+                outputDirty.set(false)
+                outputLines = emptyList()
+
+                val config = ExecutionConfig(
+                    mode = executionMode,
+                    workingDirectory = ExecutionConfig.DEFAULT_WORKING_DIRECTORY,
+                    rootfsPath = withContext(Dispatchers.IO) { rootfsDir.canonicalPath },
+                    extraEnvironment = extraEnv,
+                )
+                executionBackend.execute(argv, config, logStore).collect { event ->
+                    if (event is ExecutionEvent.Exited) {
+                        lastExitCode = event.exitCode
+                        logStore.append(
+                            LogLine(
+                                timestampMs = System.currentTimeMillis(),
+                                stream = StreamType.SYSTEM,
+                                text = resources.getString(R.string.form_exit_code, event.exitCode),
+                            )
+                        )
+                    }
+                }
+                val finalLines = logStore.snapshot()
+                outputLines = finalLines
+
+                if (lastExitCode == 0) {
+                    deleteSucceeded = true
+                } else {
+                    val isDirNotEmpty = request.entry.isDirectory && finalLines.any { line ->
+                        val lower = line.text.lowercase()
+                        "directory_not_empty" in lower || "not empty" in lower
+                    }
+                    val detail = if (isDirNotEmpty) {
+                        resources.getString(R.string.explorer_files_delete_dir_not_empty)
+                    } else {
+                        resources.getString(R.string.form_exit_code, lastExitCode ?: -1)
+                    }
+                    val msg = resources.getString(R.string.explorer_files_delete_failed, detail)
+                    fileExplorerState = fileExplorerState.copy(lastError = msg)
+                    snackbarHostState.showSnackbar(msg)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                val detail = e.message ?: e::class.java.simpleName
+                val msg = resources.getString(R.string.explorer_files_delete_failed, detail)
+                fileExplorerState = fileExplorerState.copy(lastError = msg)
+                snackbarHostState.showSnackbar(msg)
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    batchSidecar?.cleanup()
+                    askpassSidecar?.cleanup()
+                    authSidecar?.cleanup()
+                }
+                if (runningJob === deleteJob) {
+                    runningJob = null
+                    fileExplorerState = fileExplorerState.copy(activeOperation = null)
+                }
+            }
+
+            if (deleteSucceeded) {
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        resources.getString(R.string.explorer_files_delete_succeeded, request.entry.name)
+                    )
+                }
+                if (VisualExplorerUiPolicy.fileConnectionKey(manifest.id, formState.values, smbDomain) ==
+                    capturedConnectionKey
+                ) {
+                    if (isSftp) {
+                        triggerSftpBrowse(pathSegments = request.pathSegments)
+                    } else if (!request.share.isNullOrBlank()) {
+                        triggerSmbBrowse(share = request.share, pathSegments = request.pathSegments)
+                    }
+                }
+            }
+        }
+        runningJob = deleteJob
+    }
+
+    val activeDeleteRequest = pendingDeleteRequest
+    if (activeDeleteRequest != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDeleteRequest = null },
+            title = {
+                Text(
+                    text = stringResource(
+                        if (activeDeleteRequest.entry.isDirectory) {
+                            R.string.explorer_files_delete_dir_title
+                        } else {
+                            R.string.explorer_files_delete_file_title
+                        }
+                    )
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(
+                        if (activeDeleteRequest.entry.isDirectory) {
+                            R.string.explorer_files_delete_dir_body
+                        } else {
+                            R.string.explorer_files_delete_file_body
+                        },
+                        activeDeleteRequest.remoteDisplayPath,
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDeleteRequest = null
+                        triggerRemoteDelete(activeDeleteRequest)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Text(text = stringResource(R.string.action_delete))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteRequest = null }) {
+                    Text(text = stringResource(R.string.action_cancel))
+                }
+            },
+        )
     }
 
     fun triggerSqlmapGuidedStep(
@@ -3307,10 +3781,69 @@ fun ToolDetailScreen(
                                         isInstalled = isInstalled,
                                         onListShares = {
                                             if (isSftp) {
-                                                triggerSftpBrowse(pathSegments = emptyList())
+                                                triggerSftpBrowse(pathSegments = fileExplorerState.currentPath)
                                             } else {
-                                                triggerSmbBrowse(share = null, pathSegments = emptyList())
+                                                val share = fileExplorerState.selectedShare
+                                                if (share == null) {
+                                                    triggerSmbBrowse(share = null, pathSegments = emptyList())
+                                                } else {
+                                                    triggerSmbBrowse(
+                                                        share = share,
+                                                        pathSegments = fileExplorerState.currentPath,
+                                                    )
+                                                }
                                             }
+                                        },
+                                        onUploadFile = {
+                                            val skipShares =
+                                                VisualExplorerUiPolicy.shouldSkipSharesForFileExplorer(manifest)
+                                            if (!VisualExplorerUiPolicy.canTriggerFileExplorerUpload(
+                                                    isRunning = runningJob?.isActive == true,
+                                                    isInstalled = isInstalled,
+                                                    canConnect = canConnectFile,
+                                                    skipShares = skipShares,
+                                                    selectedShare = fileExplorerState.selectedShare,
+                                                    isInteractiveSessionRunning = isInteractiveRunning,
+                                                )
+                                            ) {
+                                                return@fileExplorerItems
+                                            }
+                                            try {
+                                                uploadDocumentLauncher.launch(arrayOf("*/*"))
+                                            } catch (_: ActivityNotFoundException) {
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar(
+                                                        resources.getString(R.string.form_file_picker_unavailable)
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onDeleteEntry = { entry ->
+                                            val skipShares =
+                                                VisualExplorerUiPolicy.shouldSkipSharesForFileExplorer(manifest)
+                                            if (!VisualExplorerUiPolicy.canTriggerFileExplorerDelete(
+                                                    isRunning = runningJob?.isActive == true,
+                                                    isInstalled = isInstalled,
+                                                    canConnect = canConnectFile,
+                                                    skipShares = skipShares,
+                                                    selectedShare = fileExplorerState.selectedShare,
+                                                    entry = entry,
+                                                    isInteractiveSessionRunning = isInteractiveRunning,
+                                                )
+                                            ) {
+                                                return@fileExplorerItems
+                                            }
+                                            pendingDeleteRequest = PendingFileDeleteRequest(
+                                                entry = entry,
+                                                remoteDisplayPath = VisualExplorerUiPolicy.formatRemoteDeletePath(
+                                                    skipShares = skipShares,
+                                                    selectedShare = fileExplorerState.selectedShare,
+                                                    currentPath = fileExplorerState.currentPath,
+                                                    entryName = entry.name,
+                                                ),
+                                                share = fileExplorerState.selectedShare,
+                                                pathSegments = fileExplorerState.currentPath,
+                                            )
                                         },
                                         onOpenShare = { share ->
                                             if (!isSftp) {
@@ -3356,12 +3889,26 @@ fun ToolDetailScreen(
                                             }
                                         },
                                         onNavigateShares = {
+                                            if (InteractiveSessionUiPolicy.isAnyExecutionActive(
+                                                    isInteractiveRunning = isInteractiveRunning,
+                                                    isStandardJobActive = runningJob?.isActive == true,
+                                                )
+                                            ) {
+                                                return@fileExplorerItems
+                                            }
                                             fileExplorerState = fileExplorerState.copy(
                                                 selectedShare = null,
                                                 currentPath = emptyList(),
                                             )
                                         },
                                         onNavigateUp = {
+                                            if (InteractiveSessionUiPolicy.isAnyExecutionActive(
+                                                    isInteractiveRunning = isInteractiveRunning,
+                                                    isStandardJobActive = runningJob?.isActive == true,
+                                                )
+                                            ) {
+                                                return@fileExplorerItems
+                                            }
                                             val parent = fileExplorerState.currentPath.dropLast(1)
                                             if (isSftp) {
                                                 triggerSftpBrowse(pathSegments = parent)

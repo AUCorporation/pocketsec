@@ -319,6 +319,20 @@
     <string name="explorer_files_download_failed">Download failed: %1$s</string>
     <string name="explorer_files_download_too_large">Download cancelled: file exceeds 25 MiB safe limit.</string>
     <string name="explorer_files_download_picker_unavailable">No document save picker available on this device.</string>
+    <string name="explorer_files_upload_file">Upload File…</string>
+    <string name="explorer_files_uploading">Uploading file…</string>
+    <string name="explorer_files_upload_succeeded">Uploaded %1$s.</string>
+    <string name="explorer_files_upload_failed">Upload failed: %1$s</string>
+    <string name="explorer_files_upload_too_large">Upload cancelled: file exceeds 25 MiB safe limit.</string>
+    <string name="explorer_files_delete_cd">Delete %1$s</string>
+    <string name="explorer_files_delete_file_title">Delete remote file?</string>
+    <string name="explorer_files_delete_dir_title">Delete empty directory?</string>
+    <string name="explorer_files_delete_file_body">Permanently delete "%1$s" on the remote server? This action cannot be undone.</string>
+    <string name="explorer_files_delete_dir_body">Permanently delete empty directory "%1$s" on the remote server? Only empty directories can be removed, and this action cannot be undone.</string>
+    <string name="explorer_files_deleting">Deleting %1$s…</string>
+    <string name="explorer_files_delete_succeeded">Deleted %1$s.</string>
+    <string name="explorer_files_delete_failed">Delete failed: %1$s</string>
+    <string name="explorer_files_delete_dir_not_empty">Directory is not empty; only empty directories can be deleted.</string>
 
     <!-- Radare2 Binary Explorer & Interactive Quick Commands -->
     <string name="explorer_r2_tab_sections">Sections</string>

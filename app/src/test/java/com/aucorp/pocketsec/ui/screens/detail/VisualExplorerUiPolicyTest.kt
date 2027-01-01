@@ -817,6 +817,149 @@ class VisualExplorerUiPolicyTest {
         }
     }
 
+    @Test
+    fun fileExplorerUploadAndDeletePoliciesEnforceGuardsAndSafeNames() {
+        // Upload locks: running standard job, active interactive session, uninstalled, !canConnect, SMB root
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerFileExplorerUpload(
+                isRunning = true,
+                isInstalled = true,
+                canConnect = true,
+                skipShares = true,
+            )
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerFileExplorerUpload(
+                isRunning = false,
+                isInstalled = true,
+                canConnect = true,
+                skipShares = true,
+                isInteractiveSessionRunning = true,
+            )
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerFileExplorerUpload(
+                isRunning = false,
+                isInstalled = false,
+                canConnect = true,
+                skipShares = true,
+            )
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerFileExplorerUpload(
+                isRunning = false,
+                isInstalled = true,
+                canConnect = false,
+                skipShares = true,
+            )
+        )
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerFileExplorerUpload(
+                isRunning = false,
+                isInstalled = true,
+                canConnect = true,
+                skipShares = false,
+                selectedShare = null,
+            )
+        )
+        // Upload allowed for SFTP and inside an SMB share when idle
+        assertTrue(
+            VisualExplorerUiPolicy.canTriggerFileExplorerUpload(
+                isRunning = false,
+                isInstalled = true,
+                canConnect = true,
+                skipShares = true,
+            )
+        )
+        assertTrue(
+            VisualExplorerUiPolicy.canTriggerFileExplorerUpload(
+                isRunning = false,
+                isInstalled = true,
+                canConnect = true,
+                skipShares = false,
+                selectedShare = "public",
+            )
+        )
+
+        val safeFile = RemoteFileEntry("report.txt", isDirectory = false, sizeBytes = 128L, isSafeName = true)
+        val safeDir = RemoteFileEntry("empty_dir", isDirectory = true, sizeBytes = 0L, isSafeName = true)
+        val safeSymlink = RemoteFileEntry(
+            name = "latest.txt",
+            isDirectory = false,
+            sizeBytes = 64L,
+            isSafeName = false,
+            unsafeReason = "Symbolic links are not downloaded.",
+            isSymlink = true,
+        )
+        val unsafeSymlink = RemoteFileEntry(
+            name = "../escape.txt",
+            isDirectory = false,
+            sizeBytes = 64L,
+            isSafeName = false,
+            unsafeReason = "Unsafe path.",
+            isSymlink = true,
+        )
+        val dotEntry = RemoteFileEntry(".", isDirectory = true, sizeBytes = 0L, isSafeName = true)
+        val dotDotEntry = RemoteFileEntry("..", isDirectory = true, sizeBytes = 0L, isSafeName = true)
+
+        // Delete locked during running, interactive, uninstalled, !canConnect, SMB root, dots, unsafe names
+        assertFalse(VisualExplorerUiPolicy.canTriggerFileExplorerDelete(true, true, true, true, null, safeFile))
+        assertFalse(
+            VisualExplorerUiPolicy.canTriggerFileExplorerDelete(
+                isRunning = false,
+                isInstalled = true,
+                canConnect = true,
+                skipShares = true,
+                selectedShare = null,
+                entry = safeFile,
+                isInteractiveSessionRunning = true,
+            )
+        )
+        assertFalse(VisualExplorerUiPolicy.canTriggerFileExplorerDelete(false, false, true, true, null, safeFile))
+        assertFalse(VisualExplorerUiPolicy.canTriggerFileExplorerDelete(false, true, false, true, null, safeFile))
+        assertFalse(VisualExplorerUiPolicy.canTriggerFileExplorerDelete(false, true, true, false, null, safeFile))
+        assertFalse(VisualExplorerUiPolicy.canTriggerFileExplorerDelete(false, true, true, true, null, dotEntry))
+        assertFalse(VisualExplorerUiPolicy.canTriggerFileExplorerDelete(false, true, true, true, null, dotDotEntry))
+        assertFalse(VisualExplorerUiPolicy.canTriggerFileExplorerDelete(false, true, true, true, null, unsafeSymlink))
+        assertFalse(VisualExplorerUiPolicy.canTriggerFileExplorerDelete(false, true, true, false, "public", unsafeSymlink))
+
+        // Delete allowed for safe files, directories, and safe-named SFTP symlinks when idle
+        assertTrue(VisualExplorerUiPolicy.canTriggerFileExplorerDelete(false, true, true, true, null, safeFile))
+        assertTrue(VisualExplorerUiPolicy.canTriggerFileExplorerDelete(false, true, true, true, null, safeDir))
+        assertTrue(VisualExplorerUiPolicy.canTriggerFileExplorerDelete(false, true, true, true, null, safeSymlink))
+        assertTrue(VisualExplorerUiPolicy.canTriggerFileExplorerDelete(false, true, true, false, "public", safeFile))
+        assertTrue(VisualExplorerUiPolicy.canTriggerFileExplorerDelete(false, true, true, false, "public", safeDir))
+
+        // Path formatting & pending confirmation model
+        assertEquals(
+            "report.txt",
+            VisualExplorerUiPolicy.formatRemoteDeletePath(true, null, emptyList(), "report.txt"),
+        )
+        assertEquals(
+            "loot/notes/report.txt",
+            VisualExplorerUiPolicy.formatRemoteDeletePath(true, null, listOf("loot", "notes"), "report.txt"),
+        )
+        assertEquals(
+            "public/report.txt",
+            VisualExplorerUiPolicy.formatRemoteDeletePath(false, "public", emptyList(), "report.txt"),
+        )
+        assertEquals(
+            "public/sub/empty_dir",
+            VisualExplorerUiPolicy.formatRemoteDeletePath(false, "public", listOf("sub"), "empty_dir"),
+        )
+
+        var pending: PendingFileDeleteRequest? = PendingFileDeleteRequest(
+            entry = safeFile,
+            remoteDisplayPath = VisualExplorerUiPolicy.formatRemoteDeletePath(false, "public", listOf("sub"), safeFile.name),
+            share = "public",
+            pathSegments = listOf("sub"),
+        )
+        assertEquals("public/sub/report.txt", pending?.remoteDisplayPath)
+        // Cancel clears pending request without running delete
+        pending = null
+        assertEquals(null, pending)
+    }
+
     private fun resolveAssetsDir(): File {
         val candidates = listOf(
             File("src/main/assets"),

@@ -13,8 +13,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -436,6 +440,8 @@ fun LazyListScope.fileExplorerItems(
     isInteractiveSessionRunning: Boolean = false,
     canOpenInteractiveTerminal: Boolean = false,
     onOpenInteractiveTerminal: () -> Unit = {},
+    onUploadFile: () -> Unit = {},
+    onDeleteEntry: (RemoteFileEntry) -> Unit = {},
 ) {
     val selectedShare = state.selectedShare
     val showDirectoryListing = skipShares || selectedShare != null
@@ -443,6 +449,14 @@ fun LazyListScope.fileExplorerItems(
         isInteractiveSessionRunning = isInteractiveSessionRunning,
     ) == VisualExplorerUiPolicy.HybridExplorerEmptyStateMode.PAUSED_FOR_LIVE_SESSION
     val actionsEnabled = isInstalled && !isRunning && !isInteractiveSessionRunning && canConnect
+    val uploadEnabled = VisualExplorerUiPolicy.canTriggerFileExplorerUpload(
+        isRunning = isRunning,
+        isInstalled = isInstalled,
+        canConnect = canConnect,
+        skipShares = skipShares,
+        selectedShare = selectedShare,
+        isInteractiveSessionRunning = isInteractiveSessionRunning,
+    )
 
     item(key = "file_header", contentType = "file_header") {
         Column(
@@ -466,6 +480,7 @@ fun LazyListScope.fileExplorerItems(
                     }
                 },
                 backLabel = when {
+                    isRunning || isInteractiveSessionRunning -> null
                     skipShares && state.currentPath.isNotEmpty() -> stringResource(R.string.explorer_files_up)
                     !skipShares && selectedShare != null -> {
                         if (state.currentPath.isNotEmpty()) {
@@ -477,6 +492,7 @@ fun LazyListScope.fileExplorerItems(
                     else -> null
                 },
                 onBack = when {
+                    isRunning || isInteractiveSessionRunning -> null
                     skipShares && state.currentPath.isNotEmpty() -> ({ onNavigateUp() })
                     !skipShares && selectedShare != null -> (
                         { if (state.currentPath.isNotEmpty()) onNavigateUp() else onNavigateShares() }
@@ -592,10 +608,16 @@ fun LazyListScope.fileExplorerItems(
             }
         }
     } else {
-        if (skipShares) {
-            item(key = "file_list_dir_btn", contentType = "file_actions") {
+        item(key = "file_list_dir_btn", contentType = "file_actions") {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 FilledTonalButton(enabled = actionsEnabled, onClick = onListShares) {
                     Text(text = stringResource(R.string.explorer_sftp_list_files))
+                }
+                OutlinedButton(enabled = uploadEnabled, onClick = onUploadFile) {
+                    Text(text = stringResource(R.string.explorer_files_upload_file))
                 }
             }
         }
@@ -623,6 +645,16 @@ fun LazyListScope.fileExplorerItems(
                 key = ExplorerVirtualizationKeys::remoteFileEntryKey,
                 contentType = { _, entry -> if (entry.isDirectory) "file_dir_item" else "file_item" },
             ) { _, entry ->
+                val showDeleteButton = entry.name != "." && entry.name != ".."
+                val canDeleteEntry = showDeleteButton && VisualExplorerUiPolicy.canTriggerFileExplorerDelete(
+                    isRunning = isRunning,
+                    isInstalled = isInstalled,
+                    canConnect = canConnect,
+                    skipShares = skipShares,
+                    selectedShare = selectedShare,
+                    entry = entry,
+                    isInteractiveSessionRunning = isInteractiveSessionRunning,
+                )
                 OutlinedCard(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -638,72 +670,145 @@ fun LazyListScope.fileExplorerItems(
                             }
                         ),
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                    if (entry.isDirectory) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            ExplorerBadge(
-                                text = if (entry.isDirectory) {
-                                    stringResource(R.string.explorer_files_dir_badge)
-                                } else {
-                                    stringResource(R.string.explorer_files_file_badge)
-                                },
-                                containerColor = if (entry.isDirectory) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                },
-                                contentColor = if (entry.isDirectory) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                            Text(
-                                text = entry.name,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.align(Alignment.CenterVertically),
-                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    ExplorerBadge(
+                                        text = stringResource(R.string.explorer_files_dir_badge),
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                    Text(
+                                        text = entry.name,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.align(Alignment.CenterVertically),
+                                    )
+                                }
+                                if (entry.modified.isNotBlank()) {
+                                    Text(
+                                        text = entry.modified,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (!entry.isSafeName) {
+                                    ExplorerErrorText(
+                                        message = entry.unsafeReason
+                                            ?: stringResource(R.string.explorer_files_unsafe_name),
+                                    )
+                                }
+                            }
+                            if (showDeleteButton) {
+                                IconButton(
+                                    enabled = canDeleteEntry,
+                                    onClick = { onDeleteEntry(entry) },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Delete,
+                                        contentDescription = stringResource(
+                                            R.string.explorer_files_delete_cd,
+                                            entry.name,
+                                        ),
+                                        tint = if (canDeleteEntry) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                                        },
+                                    )
+                                }
+                            }
                         }
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            if (!entry.isDirectory) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                ExplorerBadge(
+                                    text = stringResource(R.string.explorer_files_file_badge),
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = entry.name,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.align(Alignment.CenterVertically),
+                                )
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
                                 Text(
                                     text = formatExplorerFileSize(entry.sizeBytes),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                if (entry.modified.isNotBlank()) {
+                                    Text(
+                                        text = entry.modified,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
-                            if (entry.modified.isNotBlank()) {
-                                Text(
-                                    text = entry.modified,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            if (!entry.isSafeName) {
+                                ExplorerErrorText(
+                                    message = entry.unsafeReason
+                                        ?: stringResource(R.string.explorer_files_unsafe_name),
                                 )
                             }
-                        }
-                        if (!entry.isSafeName) {
-                            ExplorerErrorText(
-                                message = entry.unsafeReason ?: stringResource(R.string.explorer_files_unsafe_name),
-                            )
-                        }
-                        if (!entry.isDirectory) {
-                            OutlinedButton(
-                                enabled = isInstalled && !isRunning && !isInteractiveSessionRunning && canConnect,
-                                onClick = {
-                                    if (entry.isSafeName) onDownloadFile(entry) else onUnsafeEntryClick(entry)
-                                },
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(text = stringResource(R.string.explorer_files_save_to_device))
+                                OutlinedButton(
+                                    enabled = isInstalled && !isRunning && !isInteractiveSessionRunning && canConnect,
+                                    onClick = {
+                                        if (entry.isSafeName) onDownloadFile(entry) else onUnsafeEntryClick(entry)
+                                    },
+                                ) {
+                                    Text(text = stringResource(R.string.explorer_files_save_to_device))
+                                }
+                                if (showDeleteButton) {
+                                    IconButton(
+                                        enabled = canDeleteEntry,
+                                        onClick = { onDeleteEntry(entry) },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Delete,
+                                            contentDescription = stringResource(
+                                                R.string.explorer_files_delete_cd,
+                                                entry.name,
+                                            ),
+                                            tint = if (canDeleteEntry) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                                            },
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
