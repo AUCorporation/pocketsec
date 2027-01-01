@@ -598,7 +598,7 @@ class InteractiveToolSessionManagerTest {
                 "u0_a194@127.0.0.1's password: " to "\r\nsqlite> ",
             )
             for ((pwPrompt, normalPrompt) in roundTrips) {
-                handle.pushOutput(pwPrompt)
+                handle.pushOutput("\r\n$pwPrompt")
                 awaitCondition("Expected isSecretInputActive for '$pwPrompt'") {
                     manager.state.value.isPasswordPromptActive && manager.state.value.isSecretInputActive
                 }
