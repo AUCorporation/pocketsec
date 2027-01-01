@@ -242,6 +242,70 @@ class SftpFileExplorerTest {
     }
 
     @Test
+    fun listParserParsesRealOpenSshSftpOutputWithQuestionMarkLinksAclNumericIdsSpacesAndIsoDates(): Unit = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val lines = listOf(
+            LogLine(1L, StreamType.STDOUT, "sftp> ls -la\r"),
+            LogLine(2L, StreamType.STDOUT, "drwx------    ? u0_a194  u0_a194      3452 Dec 27 12:45 .\r"),
+            LogLine(3L, StreamType.STDOUT, "drwx------    ? u0_a194  u0_a194      3452 Dec 27 12:45 ..\r"),
+            LogLine(4L, StreamType.STDOUT, "drwx------    ? u0_a194  u0_a194      3452 Jan  1 11:35 .ssh\r"),
+            LogLine(5L, StreamType.STDOUT, "-rw-------    ? u0_a194  u0_a194       360 Dec 27 12:45 p.phtml\r"),
+            LogLine(6L, StreamType.STDOUT, "drwx------    ? u0_a194  u0_a194      4096 Dec 27 12:45 storage\r"),
+            LogLine(7L, StreamType.STDOUT, "  -rw-r--r--+   1 1000     1000         2048 Feb  5  2024 my notes file.txt  \r\n"),
+            LogLine(8L, StreamType.STDOUT, "lrwxrwxrwx    ? ?        ?              18 Jan  1 11:35 current_log -> /var/log/auth.log\r"),
+            LogLine(9L, StreamType.STDOUT, "-rw-r--r--    1 0        0             512 2026-01-15 08:30:45 iso_report.log\n"),
+        )
+
+        val parsed = SftpListParser.parseLogLinesAsync(lines, dispatcher = dispatcher)
+        assertFalse(parsed.truncated)
+        assertFalse(parsed.authRequiresInteractiveHint)
+        assertEquals(6, parsed.entries.size)
+
+        val sshDir = parsed.entries[0]
+        assertEquals(".ssh", sshDir.name)
+        assertTrue(sshDir.isDirectory)
+        assertEquals(3452L, sshDir.sizeBytes)
+        assertEquals("Jan  1 11:35", sshDir.modified)
+        assertTrue(sshDir.isSafeName)
+
+        val phpFile = parsed.entries[1]
+        assertEquals("p.phtml", phpFile.name)
+        assertFalse(phpFile.isDirectory)
+        assertEquals(360L, phpFile.sizeBytes)
+        assertEquals("Dec 27 12:45", phpFile.modified)
+        assertTrue(phpFile.isSafeName)
+
+        val storageDir = parsed.entries[2]
+        assertEquals("storage", storageDir.name)
+        assertTrue(storageDir.isDirectory)
+        assertEquals(4096L, storageDir.sizeBytes)
+        assertEquals("Dec 27 12:45", storageDir.modified)
+        assertTrue(storageDir.isSafeName)
+
+        val aclSpacedFile = parsed.entries[3]
+        assertEquals("my notes file.txt", aclSpacedFile.name)
+        assertFalse(aclSpacedFile.isDirectory)
+        assertEquals(2048L, aclSpacedFile.sizeBytes)
+        assertEquals("Feb  5  2024", aclSpacedFile.modified)
+        assertTrue(aclSpacedFile.isSafeName)
+
+        val symlinkEntry = parsed.entries[4]
+        assertEquals("current_log", symlinkEntry.name)
+        assertFalse(symlinkEntry.isDirectory)
+        assertEquals(18L, symlinkEntry.sizeBytes)
+        assertEquals("Jan  1 11:35", symlinkEntry.modified)
+        assertFalse("Symlink must be marked unsafe", symlinkEntry.isSafeName)
+        assertNotNull(symlinkEntry.unsafeReason)
+
+        val isoEntry = parsed.entries[5]
+        assertEquals("iso_report.log", isoEntry.name)
+        assertFalse(isoEntry.isDirectory)
+        assertEquals(512L, isoEntry.sizeBytes)
+        assertEquals("2026-01-15 08:30:45", isoEntry.modified)
+        assertTrue(isoEntry.isSafeName)
+    }
+
+    @Test
     fun askpassSidecarAndActionBuilderSupportPasswordModeWithoutLeakingSecrets(): Unit {
         val rootfs = tempFolder.newFolder("rootfs-sftp-askpass")
         val secretPassword = "Sftp#Pass 2026!$"

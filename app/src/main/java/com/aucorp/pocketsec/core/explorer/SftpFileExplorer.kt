@@ -379,7 +379,7 @@ data class SftpListParseResult(
 object SftpListParser {
 
     private val POSIX_LS_REGEX = Regex(
-        """^([dlcbps-][rwxstST-]{9}[.+@]?)\s+\d+\s+\S+\s+\S+\s+(\d+)\s+((?:[A-Z][a-z]{2}\s+\d{1,2}\s+(?:\d{2}:\d{2}|\d{4}))|(?:\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}))\s+(.+)$"""
+        """^([dlcbps-][rwxstST-]{9}[.+@]?)\s+(?:\d+|\?)\s+\S+\s+\S+\s+(\d+)\s+((?:[A-Z][a-z]{2}\s+\d{1,2}\s+(?:\d{2}:\d{2}|\d{4}))|(?:\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?))\s+(.+)$"""
     )
 
     private val AUTH_INTERACTIVE_HINTS: List<String> = listOf(
@@ -408,12 +408,12 @@ object SftpListParser {
         var truncated = false
 
         for (rawLine in stdoutLines) {
-            val trimmed = rawLine.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("sftp>") || trimmed.startsWith("total ")) {
+            val cleaned = rawLine.trimEnd('\r', '\n').trimStart()
+            if (cleaned.isEmpty() || cleaned.startsWith("sftp>") || cleaned.startsWith("total ")) {
                 continue
             }
 
-            val match = POSIX_LS_REGEX.matchEntire(trimmed) ?: continue
+            val match = POSIX_LS_REGEX.matchEntire(cleaned) ?: continue
             val perms = match.groupValues[1]
             val sizeBytes = match.groupValues[2].toLongOrNull() ?: 0L
             val modified = match.groupValues[3].trim()
